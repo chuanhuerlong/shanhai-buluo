@@ -1,6 +1,11 @@
 package com.shanhai.tribe.ui.battle
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint
+import android.graphics.Path as AndroidPath
+import android.graphics.RectF
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -9,7 +14,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,24 +38,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shanhai.tribe.core.config.GameConfig
@@ -66,9 +71,6 @@ import com.shanhai.tribe.core.render.drawWorldTextBacked
 import com.shanhai.tribe.core.render.withWorld
 import com.shanhai.tribe.ui.ArtAssets
 import com.shanhai.tribe.ui.GameStore
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 import com.shanhai.tribe.ui.component.NineSliceImage
 import com.shanhai.tribe.ui.component.RoundButton
 import com.shanhai.tribe.ui.component.SLICE_CARD
@@ -85,6 +87,11 @@ import com.shanhai.tribe.ui.theme.C
 import com.shanhai.tribe.ui.theme.beastChar
 import com.shanhai.tribe.ui.theme.beastColor
 import com.shanhai.tribe.ui.theme.buildingColor
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private class Floater(val kind: BattleEngine.EventKind, val x: Float, val y: Float, val value: Float) {
     val bornAt = System.currentTimeMillis()
@@ -101,13 +108,15 @@ fun BattleScreen(store: GameStore) {
         return
     }
     var selected by remember { mutableStateOf<BeastType?>(null) }
+    var selectedBuildingId by remember { mutableStateOf<Int?>(null) }
+    var invalidCell by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var invalidAt by remember { mutableStateOf(0L) }
+    var lastFxFrame by remember { mutableStateOf(-1L) }
     val floaters = remember { mutableStateListOf<Floater>() }
-    /** HUD 占位带（窗口像素）：战斗世界适配进两者之间的可视带，避免被遮挡 */
-    var hudBottomPx by remember { mutableStateOf(Float.NaN) }
-    var trayTopPx by remember { mutableStateOf(Float.NaN) }
 
     LaunchedEffect(store.frame) {
-        if (store.battleFx.isNotEmpty()) {
+        if (lastFxFrame != store.frame && store.battleFx.isNotEmpty()) {
+            lastFxFrame = store.frame
             for (e in store.battleFx) {
                 when (e.kind) {
                     BattleEngine.EventKind.HIT_BUILDING,
@@ -124,78 +133,98 @@ fun BattleScreen(store: GameStore) {
     }
 
     Box(Modifier.fillMaxSize()) {
-        // 游戏画布铺满全屏（含系统栏区域），世界坐标经统一 Viewport 等比映射，
-        // 并适配进 HUD 与部署托盘之间的可视带
-        BattleCanvas(store, battle, tm, context, floaters, selected, hudBottomPx, trayTopPx) { vx ->
+        BattleCanvas(
+            store, battle, tm, context, floaters, selected, selectedBuildingId,
+            invalidCell, invalidAt
+        ) { gx, gy ->
             if (store.battlePaused) {
                 store.battlePaused = false
                 return@BattleCanvas
             }
-            // 点击部署：优先部署已选兵种，其次按阵型顺序（先锋→中坚→后阵），最后回退任意可部署
-            val type = selected?.takeIf { battle.canDeploy(it) }
-                ?: store.state.formation.firstOrNull { it != null && battle.canDeploy(it) }
-                ?: BeastType.entries.firstOrNull { battle.canDeploy(it) }
-            if (type != null && store.deploy(type, vx)) {
-                if (battle.canDeploy(type)) selected = type else selected = null
+            val building = battle.buildingAt(gx, gy)
+            if (building != null) {
+                selectedBuildingId = building.id
+                if (!battle.started) {
+                    invalidCell = gx to gy
+                    invalidAt = System.currentTimeMillis()
+                    store.showToast("建筑占位及周围 1 格为红区，无法部署")
+                }
+                return@BattleCanvas
+            }
+            if (battle.started) {
+                selectedBuildingId = null
+                return@BattleCanvas
+            }
+            val type = selected
+            if (type == null) {
+                store.showToast("先点选底部异兽卡，再点空地部署")
+                return@BattleCanvas
+            }
+            if (store.deploy(type, gx, gy)) {
+                if (!battle.canDeploy(type)) selected = null
+            } else {
+                invalidCell = gx to gy
+                invalidAt = System.currentTimeMillis()
             }
         }
-        // HUD 层：避开系统栏（手势条/刘海）+ 四边安全边距
-        BoxWithConstraints(
-            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
-        ) {
-            Column(
-                Modifier.fillMaxSize().padding(horizontal = maxWidth * 0.05f, vertical = maxHeight * 0.02f)
-            ) {
-                Box(Modifier.onGloballyPositioned { hudBottomPx = it.boundsInWindow().bottom }) {
-                    BattleHud(store, battle)
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            BattleHud(store, battle)
+            Spacer(Modifier.weight(1f))
+            DeployTray(
+                store, battle, selected,
+                onSelect = { selected = if (selected == it) null else it },
+                onStart = {
+                    if (battle.startCombat()) {
+                        selected = null
+                        selectedBuildingId = null
+                    }
                 }
-                Spacer(Modifier.weight(1f))
-                Box(Modifier.onGloballyPositioned { trayTopPx = it.boundsInWindow().top }) {
-                    DeployTray(store, battle, selected) { selected = it }
-                }
-            }
+            )
         }
         battle.result?.let { ResultOverlay(store, it) }
     }
 }
 
-// ---------------- 顶部 HUD：暂停 / 倒计时+星级 / 速度 ----------------
-
 @Composable
 private fun BattleHud(store: GameStore, battle: BattleEngine) {
-    // BoxWithConstraints 子组合不会随父级重组合，需在此直接订阅帧状态驱动 HUD 刷新
     store.frame
-    Row(
-        Modifier.fillMaxWidth().height(56.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        RoundButton(
-            if (store.battlePaused) "续" else "暂",
-            size = 44.dp, fontSize = 16.sp,
-            onClick = { store.battlePaused = !store.battlePaused }
-        )
+    Row(Modifier.fillMaxWidth().height(58.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (battle.started) {
+            RoundButton(
+                if (store.battlePaused) "续" else "暂",
+                size = 44.dp, fontSize = 16.sp,
+                onClick = { store.battlePaused = !store.battlePaused }
+            )
+        } else {
+            RoundButton("撤", size = 44.dp, fontSize = 16.sp, onClick = { store.leaveBattle() })
+        }
         Column(Modifier.weight(1f).padding(horizontal = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             val t = battle.timeLeft.toInt().coerceAtLeast(0)
             Text(
-                "${t / 60}:${(t % 60).toString().padStart(2, '0')}",
-                style = uiTextStyle(16.sp, if (t < 30) C.RED else C.TEXT, true),
-                modifier = Modifier.textBacking(alpha = 0.5f, corner = 5, padH = 6, padV = 1)
+                if (battle.started) "${t / 60}:${(t % 60).toString().padStart(2, '0')}" else "部署阶段",
+                style = uiTextStyle(17.sp, if (battle.started && t < 30) C.RED else C.GOLD, true),
+                modifier = Modifier.textBacking(alpha = 0.55f, corner = 5, padH = 8, padV = 1)
             )
             Text(
-                "灵露 ${battle.dew.toInt()} · 我方 ${battle.units.size} · 敌建 ${battle.buildings.count { !it.dead }} · 剩时≥40%二星，少阵亡三星",
+                if (battle.started)
+                    "灵露 ${battle.dew.toInt()} · 我方 ${battle.units.size} · 敌建 ${battle.buildings.count { !it.dead }}"
+                else
+                    "已部署 ${battle.deployedCount} · 灵露 ${battle.dew.toInt()} · 红区不可部署",
                 color = C.TEXT_DIM, fontSize = 9.sp, maxLines = 1,
                 modifier = Modifier.textBacking(alpha = 0.5f, corner = 4, padH = 6, padV = 1)
             )
         }
-        RoundButton(
-            if (store.battleSpeed >= 2f) "2x" else "1x",
-            size = 44.dp, fontSize = 14.sp,
-            onClick = { store.battleSpeed = if (store.battleSpeed >= 2f) 1f else 2f }
-        )
+        if (battle.started) {
+            RoundButton(
+                if (store.battleSpeed >= 2f) "2x" else "1x",
+                size = 44.dp, fontSize = 14.sp,
+                onClick = { store.battleSpeed = if (store.battleSpeed >= 2f) 1f else 2f }
+            )
+        } else {
+            RoundButton("驻", size = 44.dp, fontSize = 14.sp, onClick = { store.leaveBattle() })
+        }
     }
 }
-
-// ---------------- 战斗画布 ----------------
 
 @Composable
 private fun BattleCanvas(
@@ -205,150 +234,70 @@ private fun BattleCanvas(
     context: Context,
     floaters: List<Floater>,
     selected: BeastType?,
-    hudBottomPx: Float,
-    trayTopPx: Float,
-    onTap: (Float) -> Unit
+    selectedBuildingId: Int?,
+    invalidCell: Pair<Int, Int>?,
+    invalidAt: Long,
+    onTap: (Int, Int) -> Unit
 ) {
+    val ground = rememberBattleGround(context)
     Canvas(
-        // pointerInput 的块在首帧创建时捕获 inset（此时为 NaN）；必须把 inset 列入键，
-        // 布局测量完成后重启手势块，否则点击会按无 HUD 带的旧映射换算而落空
-        Modifier.fillMaxSize().pointerInput(battle, hudBottomPx, trayTopPx) {
+        Modifier.fillMaxSize().pointerInput(battle) {
             detectTapGestures { off ->
                 val vp = Viewport.create(size.width.toFloat(), size.height.toFloat())
-                val w = vp.screenToWorld(
-                    off.x, off.y, GameConfig.BATTLE_W, GameConfig.BATTLE_H,
-                    topInsetOf(vp, hudBottomPx),
-                    bottomInsetOf(vp, size.height.toFloat(), trayTopPx)
+                val world = vp.screenToWorld(off.x, off.y, GameConfig.BATTLE_W, GameConfig.BATTLE_H)
+                val (fx, fy) = GameConfig.battleWorldToGridF(
+                    world.x - GameConfig.BATTLE_ORIGIN_X,
+                    world.y - GameConfig.BATTLE_ORIGIN_Y
                 )
-                if (w.x <= GameConfig.DEPLOY_X_MAX) onTap(w.x)
+                val gx = fx.roundToInt()
+                val gy = fy.roundToInt()
+                if (gx in 0 until GameConfig.BATTLE_GRID_N && gy in 0 until GameConfig.BATTLE_GRID_N) onTap(gx, gy)
             }
         }
     ) {
-        val vp = Viewport.create(size.width, size.height)
-        // 背景图先按 Crop 铺满整个画布，覆盖宽高比适配留下的两侧 letterbox 带（不露黑）
-        val chapter = GameConfig.levelConfig(store.battleLevelId).chapter
+        store.frame
+        val chapter = battle.level.chapter
         ArtAssets.background(context, GameConfig.chapterBg(chapter))?.let { drawBgCover(it) }
-        val topInset = topInsetOf(vp, hudBottomPx)
-        val bottomInset = bottomInsetOf(vp, size.height, trayTopPx)
-        withWorld(vp, GameConfig.BATTLE_W, GameConfig.BATTLE_H, topInset, bottomInset) {
-            drawBattleScene(store, battle, vp, tm, context, floaters, selected, topInset, bottomInset)
+        drawRect(Color(0x33000000))
+        val vp = Viewport.create(size.width, size.height)
+        withWorld(vp, GameConfig.BATTLE_W, GameConfig.BATTLE_H) {
+            translate(GameConfig.BATTLE_ORIGIN_X, GameConfig.BATTLE_ORIGIN_Y) {
+                drawBattleScene(store, battle, tm, context, ground, floaters, selected, selectedBuildingId, invalidCell, invalidAt)
+            }
         }
     }
 }
 
-private fun topInsetOf(vp: Viewport, hudBottomPx: Float): Float =
-    hudBottomPx.takeUnless { it.isNaN() }?.div(vp.scale) ?: 0f
-
-private fun bottomInsetOf(vp: Viewport, canvasH: Float, trayTopPx: Float): Float =
-    trayTopPx.takeUnless { it.isNaN() }?.let { (canvasH - it) / vp.scale } ?: 0f
-
 private fun DrawScope.drawBattleScene(
     store: GameStore,
     battle: BattleEngine,
-    vp: Viewport,
     tm: TextMeasurer,
     context: Context,
+    ground: ImageBitmap?,
     floaters: List<Floater>,
     selected: BeastType?,
-    topInset: Float,
-    bottomInset: Float
+    selectedBuildingId: Int?,
+    invalidCell: Pair<Int, Int>?,
+    invalidAt: Long
 ) {
-    // 在绘制块内订阅帧状态：Canvas 仅在绘制块读取的快照状态变化时重绘
-    store.frame
-    // 章节背景：地面线在素材 82% 高度处，对齐世界 BATTLE_GROUND
-    val chapter = GameConfig.levelConfig(store.battleLevelId).chapter
-    val bg = ArtAssets.background(context, GameConfig.chapterBg(chapter))
-    if (bg != null) {
-        val k = GameConfig.BATTLE_GROUND / (bg.height * 0.82f)
-        withTransform({
-            translate((GameConfig.BATTLE_W - bg.width * k) / 2f, 0f)
-            scale(k, k, Offset.Zero)
-        }) {
-            drawImage(bg)
-        }
-    } else {
-        drawRect(
-            Brush.verticalGradient(listOf(Color(0xFF3A5870), Color(0xFF24384A))),
-            size = Size(GameConfig.BATTLE_W, GameConfig.BATTLE_GROUND)
-        )
-        val m = Path().apply {
-            moveTo(0f, GameConfig.BATTLE_GROUND)
-            lineTo(380f, 420f); lineTo(760f, GameConfig.BATTLE_GROUND)
-            lineTo(1300f, 380f); lineTo(GameConfig.BATTLE_W, GameConfig.BATTLE_GROUND)
-            close()
-        }
-        drawPath(m, Color(0xFF22323F))
-    }
-    // 地面
-    drawRect(C.GROUND, topLeft = Offset(0f, GameConfig.BATTLE_GROUND), size = Size(GameConfig.BATTLE_W, GameConfig.BATTLE_H - GameConfig.BATTLE_GROUND))
-    drawRect(C.GROUND_DARK, topLeft = Offset(0f, GameConfig.BATTLE_GROUND + 26f), size = Size(GameConfig.BATTLE_W, GameConfig.BATTLE_H - GameConfig.BATTLE_GROUND - 26f))
-    // 部署区
-    drawRect(C.DEPLOY_ZONE, topLeft = Offset(0f, 0f), size = Size(GameConfig.DEPLOY_X_MAX, GameConfig.BATTLE_H))
-    // 敌方建筑（贴图，脚底锚点，血条 ui_hp_bar 悬浮头顶）
-    val hpBarImg = ArtAssets.ui(context, "hp_bar")
     val battleT = battle.level.timeLimitSec - battle.timeLeft
-    for (b in battle.buildings) {
-        if (b.dead) continue
-        val w = if (b.type == BuildingType.TOWN_HALL) 110f else 74f
-        // 受击抖动：±3 世界像素，id 做相位（不用 Random）
-        val jx = if (b.hitFlash > 0f) 3f * b.hitFlash * sin(battleT * 45f + b.id * 2.17f) else 0f
-        val jy = if (b.hitFlash > 0f) 3f * b.hitFlash * cos(battleT * 38f + b.id * 1.61f) else 0f
-        // 待机光效：alpha 微脉冲 ≤±5%，id 相位错开各栋
-        val glow = 1f + 0.05f * sin(battleT * 1.2f + b.id * 0.7f)
-        val img = ArtAssets.building(context, GameConfig.buildingConfig(b.type).art)
-        if (img != null) {
-            withTransform({
-                translate(b.x + jx, b.y + jy)
-                scale(w / img.width, w / img.height, Offset.Zero)
-                translate(-img.width / 2f, -img.height.toFloat())
-            }) {
-                drawImage(img, alpha = glow)
-            }
-        } else {
-            drawRect(buildingColor(b.type), topLeft = Offset(b.x + jx - w / 2, b.y + jy - 70f), size = Size(w, 70f))
-            val roof = Path().apply {
-                moveTo(b.x + jx - w / 2 - 10f, b.y + jy - 68f); lineTo(b.x + jx, b.y + jy - 92f); lineTo(b.x + jx + w / 2 + 10f, b.y + jy - 68f); close()
-            }
-            drawPath(roof, buildingColor(b.type).copy(alpha = 0.75f))
-        }
-        // 灼烧
-        if (b.burnLeft > 0) drawCircle(Color(0x88FF6A3D), radius = 22f, center = Offset(b.x, b.y - w + 20f))
-        // 血条（贴图按比例裁剪）
-        val hpRatio = (b.hp / b.maxHp).coerceIn(0f, 1f)
-        drawUiBarWorld(hpBarImg, b.x, b.y - w - 34f, 64f, 18f, hpRatio)
-        if (b.type == BuildingType.TOWN_HALL) {
-            drawWorldTextBacked(tm, "大殿", b.x, b.y + 22f, 13.sp, C.GOLD, true)
-        }
+    drawGround(ground)
+    if (!battle.started) drawDeployRedZones(battle)
+    selectedBuildingId?.let { id -> battle.buildings.firstOrNull { it.id == id && !it.dead } }?.let { b ->
+        if (b.rangeCells > 0f) drawRangeCells(b)
     }
-    // 异兽单位（贴图，脚底锚点，朝左翻转，血条 ui_hp_bar 悬浮头顶）
-    // 血条高度换算：世界单位 = 4 屏幕像素 / 复合缩放，保证渲染后恒为 4px
-    val barH = 4f / (vp.scale * vp.fit(GameConfig.BATTLE_W, GameConfig.BATTLE_H, topInset, bottomInset).scale)
-    for (u in battle.units) {
-        drawCircle(Color(0x33000000), radius = 17f, center = Offset(u.x, u.y + 16f))
-        val img = ArtAssets.beast(context, GameConfig.beastConfig(u.type).art)
-        if (img != null) {
-            drawBeastSprite(img, u, battleT)
-        } else {
-            val color = beastColor(u.type)
-            drawCircle(color, radius = 16f, center = Offset(u.x, u.y))
-            drawCircle(Color(0xFF20303F), radius = 16f, center = Offset(u.x, u.y), style = androidx.compose.ui.graphics.drawscope.Stroke(2.4f))
-            drawWorldText(tm, beastChar(u.type), u.x, u.y - 9f, 13.sp, Color.White, true)
-        }
-        if (u.shield > 0f) drawCircle(C.DEW, radius = 20f, center = Offset(u.x, u.y), style = androidx.compose.ui.graphics.drawscope.Stroke(2.5f))
-        val hpRatio = (u.hp / u.maxHp).coerceIn(0f, 1f)
-        if (hpBarImg != null) {
-            drawUiBarWorld(hpBarImg, u.x, u.y - 88f, 46f, 12f, hpRatio)
-        } else {
-            drawRect(C.HP_BG, topLeft = Offset(u.x - 16f, u.y - 26f), size = Size(32f, barH))
-            drawRect(C.HP, topLeft = Offset(u.x - 16f, u.y - 26f), size = Size(32f * hpRatio, barH))
-        }
+
+    for (b in battle.buildings.filter { !it.dead }.sortedBy { it.gy + it.gx }) {
+        drawBattleBuilding(b, battleT, tm, context, b.id == selectedBuildingId)
     }
-    // 弹道
+    for (u in battle.units.sortedBy { it.gy + it.gx }) {
+        drawBattleUnit(u, battleT, tm, context)
+    }
     for (p in battle.projectiles) {
         drawCircle(Color(0xFFFFE082), radius = 5f, center = Offset(p.x, p.y))
-        drawCircle(Color(0x88FFE082), radius = 9f, center = Offset(p.x, p.y))
+        drawCircle(Color(0x88FFE082), radius = 10f, center = Offset(p.x, p.y))
     }
-    // 飘字
+
     val now = System.currentTimeMillis()
     for (f in floaters) {
         val age = (now - f.bornAt) / 1000f
@@ -359,66 +308,193 @@ private fun DrawScope.drawBattleScene(
             BattleEngine.EventKind.BURN -> "灼烧" to Color(0xFFFF6A3D)
             else -> "-${f.value.toInt()}" to Color(0xFFFF9A9A)
         }
-        drawWorldText(tm, txt, f.x, f.y - 46f - age * 30f, 13.sp, c.copy(alpha = alpha), true)
+        drawWorldText(tm, txt, f.x, f.y - 58f - age * 30f, 14.sp, c.copy(alpha = alpha), true)
     }
-    // 部署引导
-    if (battle.result == null && !store.battlePaused) {
-        val hint = if (selected != null)
-            "点击左侧部署区，派出${GameConfig.beastConfig(selected).name}"
-        else "点击左侧部署区派出异兽（自动选择可部署兵种）"
-        drawWorldText(tm, hint, GameConfig.DEPLOY_X_MAX / 2f, 120f, 15.sp, C.GOLD, true)
+
+    invalidCell?.let { (gx, gy) ->
+        val age = (now - invalidAt) / 1000f
+        if (age < 0.65f) {
+            val alpha = (1f - age / 0.65f).coerceIn(0f, 1f)
+            val (cx, cy) = GameConfig.battleGridToWorld(gx, gy)
+            drawPath(battleCell(cx, cy), Color(0xCCFF4040).copy(alpha = alpha))
+            drawPath(battleCell(cx, cy), Color(0xFFFF9090).copy(alpha = alpha), style = Stroke(3f))
+        }
     }
-    // 暂停遮罩
+
+    if (!battle.started && battle.result == null) {
+        val hint = if (selected != null) "点空地连续部署${GameConfig.beastConfig(selected).name} · 再点卡片取消"
+        else "先点底部异兽卡，再点空地部署 · 点建筑查看射程"
+        drawWorldTextBacked(tm, hint, 0f, 360f, 17.sp, C.GOLD, true)
+    }
     if (store.battlePaused && battle.result == null) {
-        drawRect(Color(0x66000000), size = Size(GameConfig.BATTLE_W, GameConfig.BATTLE_H))
-        drawWorldText(tm, "已暂停 · 点击战场继续", GameConfig.BATTLE_W / 2f, GameConfig.BATTLE_H / 2f, 36.sp, C.GOLD, true)
+        drawRect(Color(0x66000000), topLeft = Offset(-1000f, -540f), size = Size(2000f, 1080f))
+        drawWorldText(tm, "已暂停 · 点击战场继续", 0f, -20f, 34.sp, C.GOLD, true)
     }
 }
 
-// ---------------- 异兽贴图 ----------------
-
-/** 脚底锚点绘制异兽贴图：呼吸 / 行进起伏 / 蓄力后仰 / 前冲 / 受击闪白，朝左时水平翻转（共享实现 SpriteDraw） */
-private fun DrawScope.drawBeastSprite(
-    img: androidx.compose.ui.graphics.ImageBitmap,
-    u: BattleEngine.Unit,
-    battleT: Float
-) {
-    val w = 80f
-    val march = u.state == BattleEngine.UnitState.March
-    // 出场缩放
-    val pop = if (u.state == BattleEngine.UnitState.Spawn) {
-        0.3f + 0.7f * (u.stateTime / 0.25f).coerceIn(0f, 1f)
-    } else 1f
-    // 蓄力后仰 8°（Windup 0-0.3）
-    val lean = if (u.state == BattleEngine.UnitState.Windup) {
-        8f * (u.attackAnimT / 0.3f).coerceIn(0f, 1f)
-    } else 0f
-    // 前冲 20 世界像素（Hit 0.3-0.5）→ 回位（Recover 0.5-1.0）
-    val lunge = when {
-        u.state == BattleEngine.UnitState.Hit && u.attackAnimT >= 0.3f ->
-            20f * ((u.attackAnimT - 0.3f) / 0.2f).coerceIn(0f, 1f)
-        u.state == BattleEngine.UnitState.Recover ->
-            20f * (1f - (u.attackAnimT - 0.5f) / 0.5f).coerceIn(0f, 1f)
-        else -> 0f
+private fun DrawScope.drawGround(ground: ImageBitmap?) {
+    if (ground != null) {
+        val w = ground.width / 1.5f
+        val h = ground.height / 1.5f
+        drawImage(
+            ground,
+            dstOffset = IntOffset((-w / 2f).roundToInt(), (-h / 2f).roundToInt()),
+            dstSize = IntSize(w.roundToInt(), h.roundToInt())
+        )
+        return
     }
-    drawBeast(
-        img, u.x, u.y, w, battleT,
-        facing = u.facing,
-        bobAmp = if (march) 2f else 0f,
-        pop = pop,
-        leanDeg = lean,
-        lunge = lunge,
-        flashAlpha = u.hitFlash * 0.7f
+    val n = GameConfig.BATTLE_GRID_N
+    for (gy in 0 until n) for (gx in 0 until n) {
+        val (cx, cy) = GameConfig.battleGridToWorld(gx, gy)
+        drawPath(battleCell(cx, cy), if ((gx + gy) % 2 == 0) C.GROUND else C.GROUND_DARK)
+    }
+}
+
+private fun DrawScope.drawDeployRedZones(battle: BattleEngine) {
+    val n = GameConfig.BATTLE_GRID_N
+    for (b in battle.buildings) {
+        if (b.dead) continue
+        for (gy in (b.gy - 1).coerceAtLeast(0) until (b.gy + b.fh + 1).coerceAtMost(n)) {
+            for (gx in (b.gx - 1).coerceAtLeast(0) until (b.gx + b.fw + 1).coerceAtMost(n)) {
+                val (cx, cy) = GameConfig.battleGridToWorld(gx, gy)
+                val inside = gx in b.gx until b.gx + b.fw && gy in b.gy until b.gy + b.fh
+                drawPath(battleCell(cx, cy), if (inside) Color(0x55FF4040) else Color(0x33FF4040))
+                drawPath(battleCell(cx, cy), Color(0x66FF6A6A), style = Stroke(1f))
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawRangeCells(b: BattleEngine.Building) {
+    val n = GameConfig.BATTLE_GRID_N
+    for (gy in 0 until n) for (gx in 0 until n) {
+        if (hypot(gx - b.centerX, gy - b.centerY) <= b.rangeCells) {
+            val (cx, cy) = GameConfig.battleGridToWorld(gx, gy)
+            drawPath(battleCell(cx, cy), Color(0x2BFF9A3C))
+        }
+    }
+    val (cx, cy) = GameConfig.battleGridToWorld(b.centerX, b.centerY)
+    val rw = GameConfig.BATTLE_TILE_W * GameConfig.SQRT2 * b.rangeCells
+    val rh = GameConfig.BATTLE_TILE_H * GameConfig.SQRT2 * b.rangeCells
+    drawOval(
+        Color(0xCCFF9A3C),
+        topLeft = Offset(cx - rw / 2f, cy - rh / 2f),
+        size = Size(rw, rh),
+        style = Stroke(2.5f)
     )
 }
 
-// ---------------- 部署托盘（高 88dp）：ui_card + 冷却遮罩 + 撤退 ----------------
+private fun DrawScope.drawBattleBuilding(
+    b: BattleEngine.Building,
+    battleT: Float,
+    tm: TextMeasurer,
+    context: Context,
+    selected: Boolean
+) {
+    val cfg = GameConfig.buildingConfig(b.type)
+    val (cx, cy) = b.x to b.y
+    val hw = GameConfig.BATTLE_TILE_W * (b.fw + b.fh) / 4f
+    val hh = GameConfig.BATTLE_TILE_H * (b.fw + b.fh) / 4f
+    val jx = if (b.hitFlash > 0f) 3f * b.hitFlash * sin(battleT * 45f + b.id * 2.17f) else 0f
+    val jy = if (b.hitFlash > 0f) 3f * b.hitFlash * cos(battleT * 38f + b.id * 1.61f) else 0f
+    val slab = Path().apply {
+        moveTo(cx, cy - hh - 6f)
+        lineTo(cx + hw + 6f, cy)
+        lineTo(cx, cy + hh + 6f)
+        lineTo(cx - hw - 6f, cy)
+        close()
+    }
+    drawPath(slab, if (selected) Color(0x66D9B36A) else Color(0x50443626))
+    drawPath(slab, if (selected) C.GOLD else Color(0x66352818), style = Stroke(2f))
+
+    val artW = GameConfig.BATTLE_TILE_W * b.fw * 1.08f
+    val img = ArtAssets.buildingIso(context, cfg.art)
+    val artH = if (img != null) artW * img.height / img.width else artW * 0.62f
+    if (img != null) {
+        withTransform({
+            translate(cx + jx, cy + hh + jy)
+            scale(artW / img.width, artH / img.height, Offset.Zero)
+            translate(-img.width / 2f, -img.height.toFloat())
+        }) {
+            drawImage(img)
+        }
+    } else {
+        drawRoundRect(
+            buildingColor(b.type),
+            topLeft = Offset(cx + jx - artW / 2f, cy + hh + jy - artH),
+            size = Size(artW, artH),
+            cornerRadius = CornerRadius(8f)
+        )
+    }
+    if (b.burnLeft > 0f) drawCircle(Color(0x88FF6A3D), radius = 20f, center = Offset(cx, cy - artH + 20f))
+    val hpBarImg = ArtAssets.ui(context, "hp_bar")
+    drawUiBarWorld(hpBarImg, cx, cy - hh - artH - 16f, 72f, 18f, (b.hp / b.maxHp).coerceIn(0f, 1f))
+    if (selected) {
+        val mode = when (cfg.airGround) {
+            GameConfig.AirGround.AIR -> "仅空军"
+            GameConfig.AirGround.GROUND -> "仅地面"
+            GameConfig.AirGround.BOTH -> "无差别"
+        }
+        drawWorldTextBacked(tm, "${cfg.name} Lv.${b.level} · $mode", cx, cy - hh - artH - 48f, 14.sp, C.GOLD, true)
+    }
+}
+
+private fun DrawScope.drawBattleUnit(u: BattleEngine.Unit, battleT: Float, tm: TextMeasurer, context: Context) {
+    val cfg = GameConfig.beastConfig(u.type)
+    val lift = if (u.flying) 22f else 0f
+    drawCircle(Color(0x33000000), radius = if (u.flying) 13f else 18f, center = Offset(u.x, u.y + 12f))
+    val img = ArtAssets.beast(context, cfg.art)
+    if (img != null) {
+        val w = 82f
+        val march = u.state == BattleEngine.UnitState.March
+        val pop = if (u.state == BattleEngine.UnitState.Spawn) {
+            0.3f + 0.7f * (u.stateTime / 0.25f).coerceIn(0f, 1f)
+        } else 1f
+        val lean = if (u.state == BattleEngine.UnitState.Windup) {
+            8f * (u.attackAnimT / 0.3f).coerceIn(0f, 1f)
+        } else 0f
+        val lunge = when {
+            u.state == BattleEngine.UnitState.Hit && u.attackAnimT >= 0.3f ->
+                14f * ((u.attackAnimT - 0.3f) / 0.2f).coerceIn(0f, 1f)
+            u.state == BattleEngine.UnitState.Recover ->
+                14f * (1f - (u.attackAnimT - 0.5f) / 0.5f).coerceIn(0f, 1f)
+            else -> 0f
+        }
+        drawBeast(
+            img, u.x, u.y - lift, w, battleT,
+            facing = if (cfg.artFacesRight) -u.facing else u.facing,
+            bobAmp = if (march) 2.5f else 0f,
+            pop = pop, leanDeg = lean, lunge = lunge,
+            flashAlpha = u.hitFlash * 0.7f
+        )
+    } else {
+        drawCircle(beastColor(u.type), radius = 17f, center = Offset(u.x, u.y - lift))
+        drawWorldText(tm, beastChar(u.type), u.x, u.y - lift - 10f, 14.sp, Color.White, true)
+    }
+    if (u.shield > 0f) drawCircle(C.DEW, radius = 22f, center = Offset(u.x, u.y - lift), style = Stroke(2.5f))
+    val hpBarImg = ArtAssets.ui(context, "hp_bar")
+    drawUiBarWorld(hpBarImg, u.x, u.y - lift - 92f, 48f, 12f, (u.hp / u.maxHp).coerceIn(0f, 1f))
+}
+
+private fun battleCell(cx: Float, cy: Float): Path = Path().apply {
+    moveTo(cx, cy - GameConfig.BATTLE_TILE_H / 2f)
+    lineTo(cx + GameConfig.BATTLE_TILE_W / 2f, cy)
+    lineTo(cx, cy + GameConfig.BATTLE_TILE_H / 2f)
+    lineTo(cx - GameConfig.BATTLE_TILE_W / 2f, cy)
+    close()
+}
 
 @Composable
-private fun DeployTray(store: GameStore, battle: BattleEngine, selected: BeastType?, onSelect: (BeastType) -> Unit) {
+private fun DeployTray(
+    store: GameStore,
+    battle: BattleEngine,
+    selected: BeastType?,
+    onSelect: (BeastType) -> Unit,
+    onStart: () -> Unit
+) {
     store.frame
     Row(
-        Modifier.fillMaxWidth().height(88.dp).padding(vertical = 4.dp),
+        Modifier.fillMaxWidth().height(92.dp).padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
@@ -432,12 +508,12 @@ private fun DeployTray(store: GameStore, battle: BattleEngine, selected: BeastTy
                 val unlocked = GameConfig.isBeastUnlocked(store.state, type)
                 val bmp = ArtAssets.beast(LocalContext.current, cfg.art)
                 val cardImg = ArtAssets.ui(LocalContext.current, "card")
-                Box(Modifier.width(64.dp).fillMaxHeight()) {
+                Box(Modifier.width(70.dp).fillMaxHeight()) {
                     if (cardImg != null) {
                         NineSliceImage(
                             cardImg, SLICE_CARD, Modifier.fillMaxSize(),
                             colorFilter = if (unlocked && can) null else uiGrayFilter,
-                            alpha = if (unlocked && can) 1f else 0.6f
+                            alpha = if (unlocked && can) 1f else 0.55f
                         )
                     }
                     Column(
@@ -447,61 +523,67 @@ private fun DeployTray(store: GameStore, battle: BattleEngine, selected: BeastTy
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             if (bmp != null) {
                                 Image(
-                                    bitmap = bmp, contentDescription = null, modifier = Modifier.size(30.dp),
+                                    bitmap = bmp, contentDescription = null, modifier = Modifier.size(32.dp),
                                     colorFilter = if (unlocked) null else uiGrayFilter,
                                     alpha = if (unlocked) 1f else 0.6f
                                 )
                             } else {
-                                Text(beastChar(type), color = if (unlocked) androidx.compose.ui.graphics.Color.White else C.TEXT_DIM, fontSize = 14.sp)
+                                Text(beastChar(type), color = C.TEXT, fontSize = 14.sp)
                             }
                         }
+                        Text(cfg.name, color = if (unlocked) C.TEXT else C.TEXT_DIM, fontSize = 9.sp, maxLines = 1)
                         Text(
-                            cfg.name,
-                            color = if (unlocked) C.TEXT else C.TEXT_DIM,
-                            fontSize = 9.sp, maxLines = 1,
-                            modifier = Modifier.textBacking(alpha = 0.5f, corner = 4, padH = 4, padV = 1)
+                            when (cfg.targetPref) {
+                                GameConfig.TargetPref.DEFENSE -> "优先塔"
+                                GameConfig.TargetPref.RESOURCE -> "优先资源"
+                                GameConfig.TargetPref.FOLLOW_ALLY -> "跟随友军"
+                                GameConfig.TargetPref.NEAREST -> "最近目标"
+                            },
+                            color = if (can) C.GOLD else C.TEXT_DIM, fontSize = 8.sp, maxLines = 1
                         )
                         Text(
                             if (!unlocked) "未解锁" else "露${cfg.trainDew}·存${bs.count}",
-                            color = if (can) C.DEW else C.TEXT_DIM,
-                            fontSize = 8.sp, maxLines = 1,
-                            modifier = Modifier.textBacking(alpha = 0.5f, corner = 4, padH = 4, padV = 1)
+                            color = if (can) C.DEW else C.TEXT_DIM, fontSize = 8.sp, maxLines = 1
                         )
                     }
-                    // 冷却遮罩：不可部署时加深
-                    if (!can) {
-                        Box(
-                            Modifier.fillMaxSize().background(Color(0x66000000))
-                                .clickable { store.showToast("无法部署${cfg.name}") }
-                        )
+                    if (!can && !battle.started) {
+                        Box(Modifier.fillMaxSize().background(Color(0x55000000)).clickable { store.showToast("无法部署${cfg.name}") })
                     }
                     if (type == selected && can) {
-                        Box(Modifier.fillMaxSize().background(Color(0x22FFFFFF)))
+                        Box(Modifier.fillMaxSize().background(Color(0x33FFD76A)))
                     }
                 }
             }
         }
-        UiButton(
-            "撤退", UiBtnStyle.SECONDARY,
-            onClick = { store.leaveBattle() },
-            width = 96.dp, height = 56.dp, fontSize = 15.sp,
-            modifier = Modifier.padding(start = 8.dp)
-        )
+        if (!battle.started) {
+            UiButton(
+                "开战", UiBtnStyle.PRIMARY,
+                enabled = battle.deployedCount > 0,
+                onClick = onStart,
+                width = 92.dp, height = 60.dp, fontSize = 17.sp,
+                modifier = Modifier.padding(start = 8.dp)
+            )
+        } else {
+            UiButton(
+                "撤退", UiBtnStyle.SECONDARY,
+                onClick = { store.leaveBattle() },
+                width = 92.dp, height = 60.dp, fontSize = 16.sp,
+                modifier = Modifier.padding(start = 8.dp)
+            )
+        }
     }
 }
-
-// ---------------- 结算 ----------------
 
 @Composable
 private fun ResultOverlay(store: GameStore, r: BattleEngine.BattleResult) {
     Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
-        UiPanel(Modifier.width(430.dp)) {
+        UiPanel(Modifier.width(540.dp)) {
             Text(
                 if (r.won) "战 斗 胜 利" else "战 斗 失 败",
                 style = uiTextStyle(22.sp, if (r.won) C.GOLD else C.RED, true),
                 modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             StarsBadge(r.stars, locked = !r.won, modifier = Modifier.align(Alignment.CenterHorizontally), height = 30.dp)
             Spacer(Modifier.height(4.dp))
             Text(
@@ -509,13 +591,28 @@ private fun ResultOverlay(store: GameStore, r: BattleEngine.BattleResult) {
                 color = C.TEXT, fontSize = 13.sp,
                 modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center
             )
-            if (r.won) {
-                Text(
-                    "战利品：${resStr(r.reward)}",
-                    color = C.JADE, fontSize = 14.sp,
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp), textAlign = TextAlign.Center
-                )
+            Spacer(Modifier.height(8.dp))
+            Text("战利品来源", style = uiTextStyle(14.sp, C.TEXT, true))
+            if (r.lootEntries.isEmpty()) {
+                Text("未摧毁资源建筑，无资源战利品", color = C.TEXT_DIM, fontSize = 12.sp)
+            } else {
+                for (entry in r.lootEntries) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                        Text(
+                            if (entry.type == BuildingType.TOWN_HALL) entry.source
+                            else "${entry.source} Lv.${entry.level}",
+                            color = if (entry.type == BuildingType.TOWN_HALL) C.GOLD else C.TEXT,
+                            fontSize = 12.sp, modifier = Modifier.weight(1f)
+                        )
+                        Text(resStr(entry.amount), color = C.JADE, fontSize = 12.sp)
+                    }
+                }
             }
+            Text(
+                "合计：${resStr(r.reward)}",
+                color = C.GOLD, fontSize = 14.sp,
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp), textAlign = TextAlign.Center
+            )
             Spacer(Modifier.height(10.dp))
             UiButton(
                 "返回战役", UiBtnStyle.PRIMARY,
@@ -525,4 +622,71 @@ private fun ResultOverlay(store: GameStore, r: BattleEngine.BattleResult) {
             )
         }
     }
+}
+
+@Composable
+private fun rememberBattleGround(context: Context): ImageBitmap? = remember(context) {
+    renderBattleGround(context)
+}
+
+private fun renderBattleGround(context: Context): ImageBitmap? {
+    val tile = ArtAssets.tile(context, "tile_grass")?.asAndroidBitmap() ?: return null
+    val stone = ArtAssets.tile(context, "tile_stone")?.asAndroidBitmap()
+    val dirt = ArtAssets.tile(context, "tile_dirt")?.asAndroidBitmap()
+    val k = 1.5f
+    val margin = 34f
+    val minX = -GameConfig.BATTLE_TILE_W * GameConfig.BATTLE_GRID_N / 2f - margin
+    val minY = -GameConfig.BATTLE_TILE_H * GameConfig.BATTLE_GRID_N / 2f - margin
+    val worldW = GameConfig.BATTLE_TILE_W * GameConfig.BATTLE_GRID_N + margin * 2f
+    val worldH = GameConfig.BATTLE_TILE_H * GameConfig.BATTLE_GRID_N + margin * 2f
+    val bmp = Bitmap.createBitmap((worldW * k).roundToInt(), (worldH * k).roundToInt(), Bitmap.Config.ARGB_8888)
+    val cv = AndroidCanvas(bmp)
+    val filter = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    fun px(x: Float) = (x - minX) * k
+    fun py(y: Float) = (y - minY) * k
+
+    val top = GameConfig.battleGridToWorld(0, 0)
+    val right = GameConfig.battleGridToWorld(GameConfig.BATTLE_GRID_N - 1, 0)
+    val bottom = GameConfig.battleGridToWorld(GameConfig.BATTLE_GRID_N - 1, GameConfig.BATTLE_GRID_N - 1)
+    val left = GameConfig.battleGridToWorld(0, GameConfig.BATTLE_GRID_N - 1)
+    fun rim(expand: Float, drop: Float): AndroidPath = AndroidPath().apply {
+        moveTo(px(top.first), py(top.second - GameConfig.BATTLE_TILE_H / 2f - expand + drop))
+        lineTo(px(right.first + GameConfig.BATTLE_TILE_W / 2f + expand), py(right.second + drop))
+        lineTo(px(bottom.first), py(bottom.second + GameConfig.BATTLE_TILE_H / 2f + expand + drop))
+        lineTo(px(left.first - GameConfig.BATTLE_TILE_W / 2f - expand), py(left.second + drop))
+        close()
+    }
+    cv.drawPath(rim(18f, 12f), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x30201A10 })
+    cv.drawPath(rim(14f, 0f), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF4A3A28.toInt() })
+
+    val artW = GameConfig.BATTLE_TILE_W * k
+    val artH = GameConfig.BATTLE_TILE_H / (216f / 384f) * k
+    val artDy = -(230f / 384f - 0.5f) * artH
+    for (gy in 0 until GameConfig.BATTLE_GRID_N) {
+        for (gx in 0 until GameConfig.BATTLE_GRID_N) {
+            val (cx, cy) = GameConfig.battleGridToWorld(gx, gy)
+            val hash = ((gx * 73856093) xor (gy * 19349663)) and 0x7FFFFFFF
+            val img = when {
+                stone != null && hash % 89 == 0 -> stone
+                dirt != null && hash % 83 == 0 -> dirt
+                else -> tile
+            }
+            val l = px(cx - GameConfig.BATTLE_TILE_W / 2f)
+            val t = py(cy + artDy - artH / 2f)
+            cv.drawBitmap(img, null, RectF(l, t, l + artW, t + artH), filter)
+        }
+    }
+    val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x1EFFFFFF
+        strokeWidth = 1.2f * k
+    }
+    for (i in 0..GameConfig.BATTLE_GRID_N) {
+        val a = GameConfig.battleGridToWorld(i.toFloat(), 0f)
+        val b = GameConfig.battleGridToWorld(i.toFloat(), GameConfig.BATTLE_GRID_N.toFloat())
+        cv.drawLine(px(a.first), py(a.second), px(b.first), py(b.second), line)
+        val c = GameConfig.battleGridToWorld(0f, i.toFloat())
+        val d = GameConfig.battleGridToWorld(GameConfig.BATTLE_GRID_N.toFloat(), i.toFloat())
+        cv.drawLine(px(c.first), py(c.second), px(d.first), py(d.second), line)
+    }
+    return bmp.asImageBitmap()
 }

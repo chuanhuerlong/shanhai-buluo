@@ -2,31 +2,29 @@ package com.shanhai.tribe.core.engine
 
 import android.util.Log
 import com.shanhai.tribe.core.config.GameConfig
+import com.shanhai.tribe.core.config.GameConfig.AirGround
 import com.shanhai.tribe.core.config.GameConfig.LevelConfig
 import com.shanhai.tribe.core.model.BeastType
+import com.shanhai.tribe.core.model.BuildingType
 import com.shanhai.tribe.core.model.PlayerState
 import com.shanhai.tribe.core.model.Resources
-import com.shanhai.tribe.core.model.SlotRole
+import com.shanhai.tribe.core.model.SkillType
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
-/**
- * 横版战斗模拟：玩家在左侧部署区部署异兽，异兽向右推进攻击敌方建筑，
- * 敌方防御塔反击。摧毁敌方大殿即胜利。纯逻辑固定时间步，UI 驱动 [tick]。
- */
+/** 俯视网格战斗模拟：部署、寻路、目标偏好、塔防空与资源战利品均为确定性逻辑。 */
 class BattleEngine(
     val level: LevelConfig,
     private val state: PlayerState
 ) {
-    // ---------------- 实体 ----------------
-
-    /** 表现层状态机（不参与任何数值/胜负计算） */
     enum class UnitState { Spawn, March, Engage, Windup, Hit, Recover, Dead }
 
     class Unit(
         val id: Int,
         val type: BeastType,
-        var x: Float,
-        var y: Float,
+        var gx: Float,
+        var gy: Float,
         var hp: Float,
         val maxHp: Float,
         var shield: Float = 0f,
@@ -39,19 +37,19 @@ class BattleEngine(
         var skillCd: Float,
         val burnDps: Float = 0f
     ) {
+        val x: Float get() = GameConfig.battleGridToWorld(gx, gy).first
+        val y: Float get() = GameConfig.battleGridToWorld(gx, gy).second
         var burnLeft = 0f
         var dead = false
         var targetId: Int = -1
-        // ---- 表现层字段：仅服务渲染/动画，不落盘 ----
-        /** 朝向：1 右 / -1 左，由移动方向推导 */
         var facing: Int = 1
         var state: UnitState = UnitState.Spawn
-        /** 当前状态已持续时间（秒） */
         var stateTime: Float = 0f
-        /** 攻击动画进度 0→1，由攻击间隔驱动 */
         var attackAnimT: Float = 0f
-        /** 受击闪白 0→1，受击置 1 后由 [tick] 衰减 */
         var hitFlash: Float = 0f
+        var path: List<Pair<Int, Int>> = emptyList()
+        var pathIndex: Int = 0
+        var repathTimer: Float = 0f
 
         fun tick(dt: Float) {
             stateTime += dt
@@ -69,32 +67,45 @@ class BattleEngine(
 
     class Building(
         val id: Int,
-        val type: com.shanhai.tribe.core.model.BuildingType,
-        val x: Float,
-        val y: Float,
+        val type: BuildingType,
+        val level: Int,
+        val gx: Int,
+        val gy: Int,
         var hp: Float,
         val maxHp: Float,
         val damage: Float,
         val interval: Float,
         var cooldown: Float,
-        val range: Float,
-        val splash: Float
+        val rangeCells: Float,
+        val splashCells: Float,
+        val airGround: AirGround
     ) {
+        val fw: Int = GameConfig.footprint(type).first
+        val fh: Int = GameConfig.footprint(type).second
+        val centerX: Float = gx + (fw - 1) / 2f
+        val centerY: Float = gy + (fh - 1) / 2f
+        val x: Float get() = GameConfig.battleGridToWorld(centerX, centerY).first
+        val y: Float get() = GameConfig.battleGridToWorld(centerX, centerY).second
         var burnLeft = 0f
         var burnDps = 0f
         var dead = false
-        /** 受击闪白/抖动 0→1，受击置 1 后由 [tick] 衰减（4/s） */
         var hitFlash = 0f
+
+        fun distanceTo(px: Float, py: Float): Float {
+            val nx = px.coerceIn(gx.toFloat(), (gx + fw - 1).toFloat())
+            val ny = py.coerceIn(gy.toFloat(), (gy + fh - 1).toFloat())
+            return hypot(px - nx, py - ny)
+        }
     }
 
     class Projectile(
         val id: Int,
         var x: Float,
-        val y: Float,
+        var y: Float,
         val targetId: Int,
         val damage: Float,
         val speed: Float,
-        val splash: Float,
+        val splashCells: Float,
         val fromUnit: Boolean
     ) {
         var dead = false
@@ -107,8 +118,15 @@ class BattleEngine(
         val x: Float,
         val y: Float,
         val value: Float = 0f,
-        /** 关联单位 id（如 HIT_UNIT 的受击者），无关联为 -1 */
-        val unitId: Int = -1
+        val unitId: Int = -1,
+        val buildingId: Int = -1
+    )
+
+    data class LootEntry(
+        val source: String,
+        val type: BuildingType,
+        val level: Int,
+        val amount: Resources
     )
 
     data class BattleResult(
@@ -118,39 +136,48 @@ class BattleEngine(
         val reward: Resources,
         val deployed: Int,
         val lost: Int,
-        val timeLeft: Float
+        val timeLeft: Float,
+        val lootEntries: List<LootEntry>,
+        val hallBonus: Resources
     )
 
-    // ---------------- 状态 ----------------
     val units = mutableListOf<Unit>()
     val buildings = mutableListOf<Building>()
     val projectiles = mutableListOf<Projectile>()
     val events = mutableListOf<BattleEvent>()
+    val lootEntries = mutableListOf<LootEntry>()
     var timeLeft = level.timeLimitSec.toFloat()
     var dew = 120f
     var deployedCount = 0
     var lostCount = 0
     var destroyedCount = 0
     var result: BattleResult? = null
+        private set
+    var started = false
+        private set
+    var hallDestroyed = false
+        private set
     private var nextId = 1
 
     init {
         for (spawn in level.spawns) {
             val cfg = GameConfig.buildingConfig(spawn.type)
             val hp = cfg.hp[spawn.level - 1] * level.enemyHpMul
-            val isTower = spawn.type != com.shanhai.tribe.core.model.BuildingType.TOWN_HALL
-            buildings.add(Building(
-                id = nextId++, type = spawn.type, x = spawn.x,
-                y = GameConfig.BATTLE_GROUND - 95f,
-                hp = hp, maxHp = hp,
-                damage = if (isTower) cfg.damage[spawn.level - 1].toFloat() else 0f,
-                interval = cfg.atkInterval, cooldown = if (isTower) 1.2f else 0f,
-                range = cfg.range, splash = cfg.splash
-            ))
+            val tower = GameConfig.isTower(spawn.type)
+            buildings.add(
+                Building(
+                    id = nextId++, type = spawn.type, level = spawn.level,
+                    gx = spawn.gx, gy = spawn.gy, hp = hp, maxHp = hp,
+                    damage = if (tower) cfg.damage[spawn.level - 1].toFloat() else 0f,
+                    interval = cfg.atkInterval,
+                    cooldown = if (tower) 1.2f else 0f,
+                    rangeCells = cfg.rangeCells,
+                    splashCells = cfg.splashCells,
+                    airGround = cfg.airGround
+                )
+            )
         }
     }
-
-    // ---------------- 部署 ----------------
 
     private fun formationBonus(): Map<BeastType, GameConfig.FormationSlot> {
         val map = mutableMapOf<BeastType, GameConfig.FormationSlot>()
@@ -162,57 +189,67 @@ class BattleEngine(
 
     fun deployableTypes(): List<BeastType> = BeastType.entries.filter { canDeploy(it) }
 
-    /**
-     * 出生 y 分道：按阵型职责偏移（先锋前/底 +16，后阵后/顶 -16，中坚 0），
-     * 仅表现层分道；战斗数值（目标选择/弹道/溅射）全部基于 x，不受影响。
-     */
-    private fun spawnY(flying: Boolean, slotIndex: Int): Float {
-        val base = if (flying) GameConfig.BATTLE_GROUND - 130f else GameConfig.BATTLE_GROUND - 45f
-        val lane = when (GameConfig.FORMATION_SLOTS.getOrNull(slotIndex)?.role) {
-            SlotRole.VANGUARD -> 16f
-            SlotRole.REAR -> -16f
-            else -> 0f
-        }
-        return base + lane
-    }
-
     fun canDeploy(type: BeastType): Boolean {
-        if (result != null) return false
+        if (started || result != null) return false
         val bs = state.beast(type)
         val cfg = GameConfig.beastConfig(type)
         return bs.count > 0 && GameConfig.isBeastUnlocked(state, type) && dew >= cfg.trainDew
     }
 
-    fun deploy(type: BeastType, x: Float): Boolean {
-        if (!canDeploy(type)) return false
-        val tx = x.coerceIn(60f, GameConfig.DEPLOY_X_MAX)
+    fun isDeployBlocked(gx: Int, gy: Int): Boolean {
+        if (gx !in 0 until GameConfig.BATTLE_GRID_N || gy !in 0 until GameConfig.BATTLE_GRID_N) return true
+        for (b in buildings) {
+            if (b.dead) continue
+            if (gx >= b.gx - 1 && gx < b.gx + b.fw + 1 && gy >= b.gy - 1 && gy < b.gy + b.fh + 1) return true
+        }
+        return units.any { !it.dead && hypot(it.gx - gx, it.gy - gy) < 0.45f }
+    }
+
+    fun canDeployAt(gx: Int, gy: Int): Boolean = canDeployTypesAt(gx, gy)
+
+    private fun canDeployTypesAt(gx: Int, gy: Int): Boolean =
+        !started && result == null && !isDeployBlocked(gx, gy)
+
+    fun buildingAt(gx: Int, gy: Int): Building? = buildings.firstOrNull { b ->
+        !b.dead && gx >= b.gx && gx < b.gx + b.fw && gy >= b.gy && gy < b.gy + b.fh
+    }
+
+    fun deploy(type: BeastType, gx: Int, gy: Int): Boolean {
+        if (!canDeploy(type) || !canDeployAt(gx, gy)) return false
         val cfg = GameConfig.beastConfig(type)
         val bs = state.beast(type)
         val slot = formationBonus()[type]
-        val hp = (cfg.hp(bs.level, bs.stars) * GameConfig.defenseHpBonus(state) * (slot?.hpMul ?: 1f))
+        val hp = cfg.hp(bs.level, bs.stars) * GameConfig.defenseHpBonus(state) * (slot?.hpMul ?: 1f)
         val atk = cfg.atk(bs.level, bs.stars) * (slot?.atkMul ?: 1f)
         val interval = cfg.atkInterval / (slot?.atkSpeedMul ?: 1f)
-        val range = cfg.range + (slot?.rangeAdd ?: 0f)
+        val range = cfg.battleRangeCells + (slot?.rangeAdd ?: 0f) / GameConfig.BATTLE_TILE_W
         val u = Unit(
-            id = nextId++, type = type,
-            x = tx, y = spawnY(cfg.flying, state.formation.indexOf(type)),
-            hp = hp, maxHp = hp,
-            atk = atk, interval = interval,
-            speed = cfg.moveSpeed, range = range, flying = cfg.flying,
-            skillCd = 4f
+            id = nextId++, type = type, gx = gx.toFloat(), gy = gy.toFloat(),
+            hp = hp, maxHp = hp, atk = atk, interval = interval,
+            speed = cfg.battleSpeedCells, range = range, flying = cfg.flying,
+            skillCd = 4f, burnDps = cfg.skillParam
         )
         units.add(u)
         bs.count -= 1
         dew -= cfg.trainDew
         deployedCount += 1
-        events.add(BattleEvent(EventKind.DEPLOY, tx, u.y))
+        events.add(BattleEvent(EventKind.DEPLOY, u.x, u.y))
         return true
     }
 
-    // ---------------- 主循环 ----------------
+    fun startCombat(): Boolean {
+        if (started || result != null || deployedCount == 0) return false
+        started = true
+        for (u in units) u.switchState(UnitState.March)
+        return true
+    }
 
     fun tick(dt: Float) {
         if (result != null) return
+        if (!started) {
+            for (u in units) u.tick(dt)
+            return
+        }
         timeLeft -= dt
         dew = (dew + GameConfig.BATTLE_DEW_REGEN * dt).coerceAtMost(GameConfig.BATTLE_DEW_MAX)
 
@@ -229,20 +266,20 @@ class BattleEngine(
 
     private fun tickBurns(dt: Float) {
         for (u in units) {
-            if (u.burnLeft > 0) {
+            if (u.burnLeft > 0f) {
                 u.burnLeft -= dt
                 u.hp -= u.burnDps * dt
-                if (u.hp <= 0) {
+                if (u.hp <= 0f) {
                     u.dead = true
                     u.switchState(UnitState.Dead)
                 }
             }
         }
         for (b in buildings) {
-            if (b.burnLeft > 0) {
+            if (b.burnLeft > 0f) {
                 b.burnLeft -= dt
                 b.hp -= b.burnDps * dt
-                if (b.hp <= 0) b.dead = true
+                if (b.hp <= 0f) destroyBuilding(b)
             }
         }
     }
@@ -255,28 +292,20 @@ class BattleEngine(
             }
             u.tick(dt)
             val cfg = GameConfig.beastConfig(u.type)
+            if (u.state == UnitState.Spawn && u.stateTime >= 0.25f) u.switchState(UnitState.March)
 
-            // 白泽光环：攻击加成按周围友军实时计算
-            var auraMul = 1f
-            if (cfg.skill == com.shanhai.tribe.core.model.SkillType.AURA) {
-                for (o in units) {
-                    if (!o.dead && abs(o.x - u.x) <= 150f && o !== u) { auraMul = 1f + cfg.skillParam; break }
-                }
-            }
-
-            // 技能冷却
             u.skillCd -= dt
             when (cfg.skill) {
-                com.shanhai.tribe.core.model.SkillType.SHIELD -> if (u.skillCd <= 0) {
+                SkillType.SHIELD -> if (u.skillCd <= 0f) {
                     u.shield += cfg.skillParam
                     u.skillCd = 12f
-                    events.add(BattleEvent(EventKind.SHIELD, u.x, u.y, cfg.skillParam))
+                    events.add(BattleEvent(EventKind.SHIELD, u.x, u.y, cfg.skillParam, u.id))
                 }
-                com.shanhai.tribe.core.model.SkillType.HEAL -> if (u.skillCd <= 0) {
+                SkillType.HEAL -> if (u.skillCd <= 0f) {
                     for (o in units) {
-                        if (!o.dead && abs(o.x - u.x) <= 120f) {
+                        if (!o.dead && hypot(o.gx - u.gx, o.gy - u.gy) <= 2.5f) {
                             o.hp = (o.hp + cfg.skillParam).coerceAtMost(o.maxHp)
-                            events.add(BattleEvent(EventKind.HEAL, o.x, o.y, cfg.skillParam))
+                            events.add(BattleEvent(EventKind.HEAL, o.x, o.y, cfg.skillParam, o.id))
                         }
                     }
                     u.skillCd = 10f
@@ -284,68 +313,153 @@ class BattleEngine(
                 else -> {}
             }
 
-            // 目标选择：最近的存活敌方建筑
-            val target = buildings.firstOrNull { !it.dead && it.id == u.targetId }
-                ?: buildings.filter { !it.dead }.minByOrNull { abs(it.x - u.x) }
+            val target = chooseTarget(u)
             if (target == null) {
-                u.facing = 1
-                u.x += u.speed * dt
-                u.switchState(if (u.hitFlash > 0f) UnitState.Engage else UnitState.March)
+                u.targetId = -1
+                u.switchState(UnitState.March)
                 continue
             }
-            u.targetId = target.id
+            if (u.targetId != target.id) {
+                u.targetId = target.id
+                u.path = emptyList()
+                u.pathIndex = 0
+                u.repathTimer = 0f
+            }
 
-            val dist = target.x - u.x
+            val dist = target.distanceTo(u.gx, u.gy)
             if (dist > u.range) {
-                // 穷奇狂暴：半血加速
-                val sp = if (cfg.skill == com.shanhai.tribe.core.model.SkillType.BERSERK && u.hp < u.maxHp * 0.5f)
-                    u.speed * (1f + cfg.skillParam) else u.speed
-                u.x += sp * dt
-                u.facing = if (dist > 0) 1 else -1
-                u.switchState(if (u.hitFlash > 0f) UnitState.Engage else UnitState.March)
+                moveToward(u, target, dt, cfg)
                 continue
             }
 
-            // 攻击
-            u.cooldown -= dt
-            if (u.cooldown <= 0) {
-                val dmg = u.atk * auraMul
-                target.hp -= dmg
-                events.add(BattleEvent(EventKind.HIT_BUILDING, target.x, target.y - 40f, dmg))
-                u.cooldown = u.interval
-                u.attackAnimT = 0f
-                u.switchState(UnitState.Windup)
+            u.path = emptyList()
+            u.pathIndex = 0
+            attackBuilding(u, target, cfg, dt)
+        }
+    }
 
-                // 九尾狐吸血
-                if (cfg.skill == com.shanhai.tribe.core.model.SkillType.LIFESTEAL) {
-                    u.hp = (u.hp + dmg * cfg.skillParam).coerceAtMost(u.maxHp)
-                }
-                // 朱雀灼烧
-                if (cfg.skill == com.shanhai.tribe.core.model.SkillType.BURN) {
-                    target.burnDps = cfg.skillParam
-                    target.burnLeft = 4f
-                    events.add(BattleEvent(EventKind.BURN, target.x, target.y - 40f, cfg.skillParam))
-                }
-                // 烛龙贯穿：同时命中直线下一个建筑
-                if (cfg.skill == com.shanhai.tribe.core.model.SkillType.PIERCE) {
-                    val second = buildings.filter { !it.dead && it !== target && it.x > target.x - 20f }
-                        .minByOrNull { it.x - target.x }
-                    if (second != null && second.x - target.x <= 120f) {
-                        second.hp -= dmg
-                        events.add(BattleEvent(EventKind.HIT_BUILDING, second.x, second.y - 40f, dmg))
-                    }
-                }
-                if (target.hp <= 0) {
-                    target.dead = true
-                    destroyedCount += 1
-                    events.add(BattleEvent(EventKind.BUILDING_DESTROYED, target.x, target.y, 0f))
-                    // 饕餮吞噬：击杀回血
-                    if (cfg.skill == com.shanhai.tribe.core.model.SkillType.DEVOUR) {
-                        u.hp = (u.hp + u.maxHp * cfg.skillParam).coerceAtMost(u.maxHp)
-                        events.add(BattleEvent(EventKind.HEAL, u.x, u.y, u.maxHp * cfg.skillParam))
-                    }
-                }
-            } else when (u.state) {
+    private fun chooseTarget(u: Unit): Building? {
+        val alive = buildings.filter { !it.dead }
+        if (alive.isEmpty()) return null
+        val pref = GameConfig.beastConfig(u.type).targetPref
+        if (pref == GameConfig.TargetPref.FOLLOW_ALLY) {
+            val ally = units.filter { !it.dead && it.id != u.id }
+                .minByOrNull { hypot(it.gx - u.gx, it.gy - u.gy) }
+            val allyTarget = ally?.targetId?.let { id -> alive.firstOrNull { it.id == id } }
+            if (allyTarget != null) return allyTarget
+        }
+        val preferred = when (pref) {
+            GameConfig.TargetPref.DEFENSE -> alive.filter { GameConfig.isTower(it.type) }
+            GameConfig.TargetPref.RESOURCE -> alive.filter { GameConfig.isResourceBuilding(it.type) }
+            else -> alive
+        }
+        return (preferred.ifEmpty { alive }).minByOrNull { it.distanceTo(u.gx, u.gy) }
+    }
+
+    private fun moveToward(u: Unit, target: Building, dt: Float, cfg: GameConfig.BeastConfig) {
+        val speed = if (cfg.skill == SkillType.BERSERK && u.hp < u.maxHp * 0.5f)
+            u.speed * (1f + cfg.skillParam) else u.speed
+        if (u.flying) {
+            val dx = target.centerX - u.gx
+            val dy = target.centerY - u.gy
+            val d = hypot(dx, dy)
+            if (d > 0.0001f) {
+                val step = minOf(d, speed * dt)
+                u.gx += dx / d * step
+                u.gy += dy / d * step
+                updateFacing(u, dx, dy)
+            }
+            u.switchState(UnitState.March)
+            return
+        }
+
+        u.repathTimer -= dt
+        if (u.path.isEmpty() || u.repathTimer <= 0f) {
+            u.path = findGroundPath(u, target)
+            u.pathIndex = 0
+            u.repathTimer = 0.6f
+        }
+        var remaining = speed * dt
+        while (remaining > 0f && u.pathIndex < u.path.size) {
+            val (nx, ny) = u.path[u.pathIndex]
+            val dx = nx - u.gx
+            val dy = ny - u.gy
+            val d = hypot(dx, dy)
+            if (d <= remaining) {
+                u.gx = nx.toFloat()
+                u.gy = ny.toFloat()
+                remaining -= d
+                u.pathIndex += 1
+                updateFacing(u, dx, dy)
+            } else {
+                u.gx += dx / d * remaining
+                u.gy += dy / d * remaining
+                updateFacing(u, dx, dy)
+                remaining = 0f
+            }
+        }
+        u.switchState(if (u.hitFlash > 0f) UnitState.Engage else UnitState.March)
+    }
+
+    private fun updateFacing(u: Unit, dx: Float, dy: Float) {
+        val screenDx = dx - dy
+        if (abs(screenDx) > 0.001f) u.facing = if (screenDx > 0f) 1 else -1
+    }
+
+    private fun findGroundPath(u: Unit, target: Building): List<Pair<Int, Int>> {
+        val n = GameConfig.BATTLE_GRID_N
+        val start = (u.gx.roundToInt().coerceIn(0, n - 1)) to (u.gy.roundToInt().coerceIn(0, n - 1))
+        val queue = ArrayDeque<Pair<Int, Int>>()
+        val prev = mutableMapOf<Pair<Int, Int>, Pair<Int, Int>?>()
+        val visited = mutableSetOf<Pair<Int, Int>>()
+        queue.addLast(start)
+        visited.add(start)
+        prev[start] = null
+        var goal: Pair<Int, Int>? = null
+        var fallback: Pair<Int, Int> = start
+        var fallbackDist = Float.MAX_VALUE
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            val (cx, cy) = cur
+            val dist = target.distanceTo(cx.toFloat(), cy.toFloat())
+            if (dist < fallbackDist) {
+                fallbackDist = dist
+                fallback = cur
+            }
+            if (dist <= u.range + 0.05f) {
+                goal = cur
+                break
+            }
+            for ((dx, dy) in DIRS) {
+                val nx = cx + dx
+                val ny = cy + dy
+                if (nx !in 0 until n || ny !in 0 until n) continue
+                val next = nx to ny
+                if (!visited.add(next)) continue
+                if (isGroundBlocked(nx, ny)) continue
+                prev[next] = cur
+                queue.addLast(next)
+            }
+        }
+        val end = goal ?: fallback
+        val path = mutableListOf<Pair<Int, Int>>()
+        var cur: Pair<Int, Int>? = end
+        while (cur != null && cur != start) {
+            path.add(cur)
+            cur = prev[cur]
+        }
+        path.reverse()
+        return path
+    }
+
+    private fun isGroundBlocked(gx: Int, gy: Int): Boolean = buildings.any { b ->
+        !b.dead && gx >= b.gx && gx < b.gx + b.fw && gy >= b.gy && gy < b.gy + b.fh
+    }
+
+    private fun attackBuilding(u: Unit, target: Building, cfg: GameConfig.BeastConfig, dt: Float) {
+        u.cooldown -= dt
+        if (u.cooldown > 0f) {
+            when (u.state) {
                 UnitState.Windup -> {
                     u.attackAnimT += dt / u.interval
                     if (u.attackAnimT >= 0.3f) u.switchState(UnitState.Hit)
@@ -360,22 +474,70 @@ class BattleEngine(
                 }
                 else -> u.switchState(UnitState.Engage)
             }
+            return
+        }
+
+        val aura = units.any { o ->
+            !o.dead && o.id != u.id && o.type == BeastType.BAIZE &&
+                hypot(o.gx - u.gx, o.gy - u.gy) <= 3f
+        }
+        val dmg = u.atk * if (aura) 1.2f else 1f
+        target.hp -= dmg
+        target.hitFlash = 1f
+        events.add(BattleEvent(EventKind.HIT_BUILDING, target.x, target.y - 42f, dmg, buildingId = target.id))
+        u.cooldown = u.interval
+        u.attackAnimT = 0f
+        u.switchState(UnitState.Windup)
+
+        when (cfg.skill) {
+            SkillType.LIFESTEAL -> u.hp = (u.hp + dmg * cfg.skillParam).coerceAtMost(u.maxHp)
+            SkillType.BURN -> {
+                target.burnDps = cfg.skillParam
+                target.burnLeft = 4f
+                events.add(BattleEvent(EventKind.BURN, target.x, target.y - 42f, cfg.skillParam, buildingId = target.id))
+            }
+            SkillType.PIERCE -> {
+                val second = buildings.filter { !it.dead && it.id != target.id }
+                    .minByOrNull { hypot(it.centerX - target.centerX, it.centerY - target.centerY) }
+                if (second != null && hypot(second.centerX - target.centerX, second.centerY - target.centerY) <= 2f) {
+                    second.hp -= dmg
+                    second.hitFlash = 1f
+                    events.add(BattleEvent(EventKind.HIT_BUILDING, second.x, second.y - 42f, dmg, buildingId = second.id))
+                    if (second.hp <= 0f) destroyBuilding(second)
+                }
+            }
+            else -> {}
+        }
+        if (target.hp <= 0f) {
+            destroyBuilding(target)
+            if (cfg.skill == SkillType.DEVOUR) {
+                u.hp = (u.hp + u.maxHp * cfg.skillParam).coerceAtMost(u.maxHp)
+                events.add(BattleEvent(EventKind.HEAL, u.x, u.y, u.maxHp * cfg.skillParam, u.id))
+            }
         }
     }
 
     private fun tickBuildings(dt: Float) {
         for (b in buildings) {
-            if (b.dead || b.range <= 0f) continue
-            val target = units.filter { !it.dead && abs(it.x - b.x) <= b.range }
-                .minByOrNull { abs(it.x - b.x) } ?: continue
+            if (b.dead || b.rangeCells <= 0f) continue
+            val target = units.filter { u ->
+                !u.dead && hypot(u.gx - b.centerX, u.gy - b.centerY) <= b.rangeCells &&
+                    when (b.airGround) {
+                        AirGround.AIR -> u.flying
+                        AirGround.GROUND -> !u.flying
+                        AirGround.BOTH -> true
+                    }
+            }.minByOrNull { hypot(it.gx - b.centerX, it.gy - b.centerY) } ?: continue
             b.cooldown -= dt
-            if (b.cooldown <= 0) {
+            if (b.cooldown <= 0f) {
                 b.cooldown = b.interval
-                projectiles.add(Projectile(
-                    id = nextId++, x = b.x, y = b.y - 60f,
-                    targetId = target.id, damage = b.damage, speed = 420f,
-                    splash = b.splash, fromUnit = false
-                ))
+                projectiles.add(
+                    Projectile(
+                        id = nextId++, x = b.x, y = b.y - 54f,
+                        targetId = target.id, damage = b.damage, speed = 420f,
+                        splashCells = b.splashCells, fromUnit = false
+                    )
+                )
             }
         }
     }
@@ -384,24 +546,33 @@ class BattleEngine(
         for (p in projectiles) {
             if (p.dead) continue
             val target = units.firstOrNull { it.id == p.targetId }
-            if (target == null || target.dead) { p.dead = true; continue }
+            if (target == null || target.dead) {
+                p.dead = true
+                continue
+            }
             val dx = target.x - p.x
+            val dy = target.y - p.y
+            val d = hypot(dx, dy)
             val step = p.speed * dt
-            if (abs(dx) <= step) {
+            if (d <= step) {
                 p.x = target.x
-                if (p.splash > 0f) {
-                    // 雷鼓台溅射
+                p.y = target.y
+                if (p.splashCells > 0f) {
+                    val radius = p.splashCells * GameConfig.BATTLE_TILE_W
                     for (u in units) {
-                        if (!u.dead && abs(u.x - target.x) <= p.splash) damageUnit(u, p.damage)
+                        if (!u.dead && hypot(u.x - target.x, u.y - target.y) <= radius) {
+                            damageUnit(u, p.damage)
+                            events.add(BattleEvent(EventKind.HIT_UNIT, u.x, u.y, p.damage, u.id))
+                        }
                     }
-                    events.add(BattleEvent(EventKind.HIT_UNIT, target.x, target.y, p.damage, target.id))
                 } else {
                     damageUnit(target, p.damage)
                     events.add(BattleEvent(EventKind.HIT_UNIT, target.x, target.y, p.damage, target.id))
                 }
                 p.dead = true
             } else {
-                p.x += if (dx > 0) step else -step
+                p.x += dx / d * step
+                p.y += dy / d * step
             }
         }
     }
@@ -410,8 +581,7 @@ class BattleEngine(
         if (u.shield > 0f) {
             val absorbed = minOf(u.shield, dmg)
             u.shield -= absorbed
-            val rest = dmg - absorbed
-            if (rest > 0f) u.hp -= rest
+            u.hp -= dmg - absorbed
         } else {
             u.hp -= dmg
         }
@@ -421,32 +591,38 @@ class BattleEngine(
         }
     }
 
+    private fun destroyBuilding(b: Building) {
+        if (b.dead) return
+        b.dead = true
+        b.hp = 0f
+        destroyedCount += 1
+        events.add(BattleEvent(EventKind.BUILDING_DESTROYED, b.x, b.y, buildingId = b.id))
+        if (b.type == BuildingType.TOWN_HALL) hallDestroyed = true
+        if (GameConfig.isResourceBuilding(b.type)) {
+            val amount = GameConfig.resourceLoot(b.type, b.level)
+            lootEntries.add(LootEntry(GameConfig.buildingConfig(b.type).name, b.type, b.level, amount))
+        }
+    }
+
     private fun cleanupDead() {
-        units.filter { it.dead }.forEach {
-            lostCount += 1
-            events.add(BattleEvent(EventKind.UNIT_DIED, it.x, it.y, 0f))
+        for (u in units) {
+            if (u.dead) {
+                lostCount += 1
+                events.add(BattleEvent(EventKind.UNIT_DIED, u.x, u.y, unitId = u.id))
+            }
         }
         units.removeAll { it.dead }
-        buildings.removeAll { it.dead }
         projectiles.removeAll { it.dead }
     }
 
     private fun checkEnd() {
-        val townHall = buildings.firstOrNull { it.type == com.shanhai.tribe.core.model.BuildingType.TOWN_HALL }
-        if (townHall == null || townHall.dead) {
+        if (hallDestroyed) {
             finish(true)
             return
         }
-        if (timeLeft <= 0f) {
+        if (timeLeft <= 0f || units.isEmpty()) {
             finish(false)
             return
-        }
-        // 无兵在场且库存耗尽（灵露会自动回复，不构成判负条件）
-        if (units.isEmpty()) {
-            val anyInStock = BeastType.entries.any {
-                state.beast(it).count > 0 && GameConfig.isBeastUnlocked(state, it)
-            }
-            if (!anyInStock) finish(false)
         }
     }
 
@@ -459,31 +635,35 @@ class BattleEngine(
             if (timeRatio >= 0.4f) stars = 2
             if (stars >= 2 && (deployedCount == 0 || lostCount * 5 <= deployedCount)) stars = 3
         }
+        val base = lootEntries.fold(Resources.ZERO) { acc, entry -> acc + entry.amount }
+        val hallBonus = if (hallDestroyed) base * GameConfig.BATTLE_HALL_LOOT_BONUS else Resources.ZERO
+        if (hallBonus.jade > 0 || hallBonus.wood > 0 || hallBonus.dew > 0) {
+            lootEntries.add(LootEntry("大殿征服加成", BuildingType.TOWN_HALL, 1, hallBonus))
+        }
         result = BattleResult(
-            won = won,
-            stars = stars,
-            destroyed = destroyedCount,
-            reward = if (won) level.reward * stars.toFloat() else Resources.ZERO,
-            deployed = deployedCount,
-            lost = lostCount,
-            timeLeft = timeLeft
+            won = won, stars = stars, destroyed = destroyedCount,
+            reward = base + hallBonus, deployed = deployedCount, lost = lostCount,
+            timeLeft = timeLeft, lootEntries = lootEntries.toList(), hallBonus = hallBonus
         )
-        events.add(BattleEvent(if (won) EventKind.WIN else EventKind.LOSE, 1000f, 400f, stars.toFloat()))
+        events.add(BattleEvent(if (won) EventKind.WIN else EventKind.LOSE, 0f, 0f, stars.toFloat()))
         applyResult()
     }
 
-    /** 结算写入玩家状态（幂等） */
     private fun applyResult() {
         val r = result ?: return
         state.destroyedTotal += r.destroyed
         EconomyEngine.bumpTask(state, "destroy_6", r.destroyed)
+        state.resources = state.resources + r.reward
+        state.earnedTotal = state.earnedTotal + r.reward
         if (!r.won) return
         state.winsTotal += 1
         EconomyEngine.bumpTask(state, "win_1", 1)
         EconomyEngine.bumpTask(state, "win_3", 1)
         val best = state.levelStars[level.id] ?: 0
         if (r.stars > best) state.levelStars[level.id] = r.stars
-        state.resources = state.resources + r.reward
-        state.earnedTotal = state.earnedTotal + r.reward
+    }
+
+    private companion object {
+        val DIRS = listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)
     }
 }

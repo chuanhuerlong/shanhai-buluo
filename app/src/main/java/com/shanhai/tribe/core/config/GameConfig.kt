@@ -117,9 +117,33 @@ object GameConfig {
     const val BATTLE_DEW_MAX = 200f
     const val BATTLE_DEW_REGEN = 10f
     const val BATTLE_W = 2000f
-    const val BATTLE_H = 900f
-    const val BATTLE_GROUND = 700f
-    const val DEPLOY_X_MAX = 420f
+    const val BATTLE_H = 1080f
+    const val BATTLE_GRID_N = 18
+    const val BATTLE_TILE_W = 64f
+    const val BATTLE_TILE_H = 32f
+    const val BATTLE_ORIGIN_X = BATTLE_W / 2f
+    const val BATTLE_ORIGIN_Y = BATTLE_H / 2f + 10f
+    /** 资源建筑被摧毁时返还的储量：每小时产量 × 2 小时 */
+    const val BATTLE_RESOURCE_HOURS = 2f
+    /** 大殿被摧毁时，对资源建筑战利品的额外加成 */
+    const val BATTLE_HALL_LOOT_BONUS = 0.2f
+
+    fun battleGridToWorld(gx: Int, gy: Int): Pair<Float, Float> =
+        battleGridToWorld(gx.toFloat(), gy.toFloat())
+
+    /** 战斗格中心 → 以战场中心为原点的世界坐标 */
+    fun battleGridToWorld(gx: Float, gy: Float): Pair<Float, Float> =
+        ((gx - gy) * BATTLE_TILE_W / 2f) to
+            ((gx + gy - (BATTLE_GRID_N - 1)) * BATTLE_TILE_H / 2f)
+
+    fun battleWorldToGridF(wx: Float, wy: Float): Pair<Float, Float> {
+        val a = wx / (BATTLE_TILE_W / 2f)
+        val b = wy / (BATTLE_TILE_H / 2f) + (BATTLE_GRID_N - 1)
+        return ((a + b) / 2f) to ((b - a) / 2f)
+    }
+
+    enum class TargetPref { DEFENSE, RESOURCE, NEAREST, FOLLOW_ALLY }
+    enum class AirGround { AIR, GROUND, BOTH }
 
     // ---------------- 建筑 ----------------
     data class BuildingConfig(
@@ -141,12 +165,12 @@ object GameConfig {
         val damage: IntArray = IntArray(0),
         /** 攻击间隔(秒)（防御塔） */
         val atkInterval: Float = 1f,
-        /** 射程（防御塔，战斗世界单位） */
-        val range: Float = 0f,
-        /** 基地视图射程圈（防御塔，格数） */
+        /** 射程（防御塔，格数；基地与战斗共用） */
         val rangeCells: Float = 0f,
-        /** 溅射半径（雷鼓台） */
-        val splash: Float = 0f,
+        /** 溅射半径（雷鼓台，格数） */
+        val splashCells: Float = 0f,
+        /** 防御塔可攻击目标：空军 / 地面 / 无差别 */
+        val airGround: AirGround = AirGround.BOTH,
         /** 每级解锁的异兽（异兽巢），下标 = 等级-1 */
         val unlockBeasts: Array<List<BeastType>> = emptyArray()
     )
@@ -206,19 +230,19 @@ object GameConfig {
             name = "青鸾塔", desc = "单体远程，射速快", art = "qingluanta", maxLevel = 8,
             hp = genHp(350, 250, 8),
             cost = genCost(400, 300, 0, 1.6, 8), timeSec = genTime(30, 1.4, 8),
-            damage = genInt(10, 1.35, 8), atkInterval = 0.8f, range = 200f, rangeCells = 7f
+            damage = genInt(10, 1.35, 8), atkInterval = 0.8f, rangeCells = 7f, airGround = AirGround.AIR
         ),
         BuildingType.LEI_DRUM to BuildingConfig(
             name = "雷鼓台", desc = "雷电溅射伤害", art = "leigutai", maxLevel = 8,
             hp = genHp(400, 300, 8),
             cost = genCost(500, 400, 0, 1.6, 8), timeSec = genTime(45, 1.4, 8),
-            damage = genInt(28, 1.35, 8), atkInterval = 2.0f, range = 180f, rangeCells = 5f, splash = 60f
+            damage = genInt(28, 1.35, 8), atkInterval = 2.0f, rangeCells = 5f, splashCells = 1.2f, airGround = AirGround.BOTH
         ),
         BuildingType.XUANWU_CANNON to BuildingConfig(
             name = "玄龟炮", desc = "远程重炮，伤害极高", art = "xuangui", maxLevel = 8,
             hp = genHp(700, 350, 8),
             cost = genCost(600, 500, 0, 1.6, 8), timeSec = genTime(60, 1.4, 8),
-            damage = genInt(85, 1.35, 8), atkInterval = 3.5f, range = 260f, rangeCells = 6f
+            damage = genInt(85, 1.35, 8), atkInterval = 3.5f, rangeCells = 6f, airGround = AirGround.GROUND
         )
     )
 
@@ -279,13 +303,21 @@ object GameConfig {
         val trainSec: Int,
         val unlockNestLevel: Int,
         val flying: Boolean = false,
-        val ranged: Boolean = false
+        val ranged: Boolean = false,
+        val targetPref: TargetPref = TargetPref.NEAREST,
+        /** 原始贴图是否朝右；默认朝左，由呈现层按移动方向翻转 */
+        val artFacesRight: Boolean = false
     ) {
         val maxLevel = 10
         val maxStars = 5
 
         fun hp(level: Int, stars: Int) = baseHp * hpMul(level, stars)
         fun atk(level: Int, stars: Int) = baseAtk * hpMul(level, stars)
+        /** 近战按建筑占位边缘 1.15 格判定，远程沿用原射程并换算为格 */
+        val battleRangeCells: Float
+            get() = if (ranged) range / BATTLE_TILE_W else 1.15f
+        val battleSpeedCells: Float
+            get() = moveSpeed / BATTLE_TILE_W
         private fun hpMul(level: Int, stars: Int): Float =
             (Math.pow(1.12, (level - 1).toDouble()) * Math.pow(1.20, (stars - 1).toDouble())).toFloat()
     }
@@ -293,35 +325,35 @@ object GameConfig {
     val BEASTS: Map<BeastType, BeastConfig> = mapOf(
         BeastType.NINE_TAIL_FOX to BeastConfig(
             "九尾狐", "灵巧的近战刺客", "jiuweihu", "魅影", "攻击吸血 30%", SkillType.LIFESTEAL, 0.30f,
-            90f, 26f, 1.2f, 150f, 30f, 35, 20, 1
+            90f, 26f, 1.2f, 150f, 30f, 35, 20, 1, targetPref = TargetPref.RESOURCE
         ),
         BeastType.QIONGQI to BeastConfig(
             "穷奇", "凶戾的狂暴战士", "qiongqi", "凶戾", "生命低于 50% 时攻速移速 +50%", SkillType.BERSERK, 0.50f,
-            160f, 34f, 0.9f, 110f, 30f, 60, 30, 2
+            160f, 34f, 0.9f, 110f, 30f, 60, 30, 2, targetPref = TargetPref.DEFENSE
         ),
         BeastType.TAOTIE to BeastConfig(
             "饕餮", "吞噬万物的重装坦克", "taotie", "吞噬", "击杀目标回复 30% 最大生命", SkillType.DEVOUR, 0.30f,
-            420f, 20f, 0.7f, 90f, 30f, 80, 45, 3
+            420f, 20f, 0.7f, 90f, 30f, 80, 45, 3, targetPref = TargetPref.RESOURCE
         ),
         BeastType.XUANWU to BeastConfig(
             "玄武", "身负龟甲的超重装", "xuanwu", "龟甲", "每 12 秒获得吸收 120 伤害的护盾", SkillType.SHIELD, 120f,
-            650f, 16f, 0.6f, 70f, 30f, 110, 60, 3
+            650f, 16f, 0.6f, 70f, 30f, 110, 60, 3, targetPref = TargetPref.NEAREST, artFacesRight = true
         ),
         BeastType.YINGLONG to BeastConfig(
             "应龙", "呼风唤雨的飞龙", "yinglong", "行云布雨", "每 10 秒治疗周围友军 50 点", SkillType.HEAL, 50f,
-            200f, 30f, 0.8f, 130f, 30f, 95, 50, 4, flying = true
+            200f, 30f, 0.8f, 130f, 30f, 95, 50, 4, flying = true, targetPref = TargetPref.NEAREST
         ),
         BeastType.ZHUQUE to BeastConfig(
             "朱雀", "浴火而生的飞行射手", "zhuque", "浴火", "攻击附加灼烧：4 秒内每秒 8 点伤害", SkillType.BURN, 8f,
-            140f, 38f, 0.7f, 110f, 160f, 120, 70, 4, flying = true, ranged = true
+            140f, 38f, 0.7f, 110f, 160f, 120, 70, 4, flying = true, ranged = true, targetPref = TargetPref.NEAREST
         ),
         BeastType.ZHULONG to BeastConfig(
             "烛龙", "睁眼为昼的远程法师", "zhulong", "昼夜", "攻击直线贯穿，同时命中 2 个目标", SkillType.PIERCE, 2f,
-            110f, 55f, 0.5f, 85f, 220f, 130, 80, 5, ranged = true
+            110f, 55f, 0.5f, 85f, 220f, 130, 80, 5, ranged = true, targetPref = TargetPref.DEFENSE
         ),
         BeastType.BAIZE to BeastConfig(
             "白泽", "通晓万物的祥瑞之兽", "baize", "祥瑞", "光环：周围友军攻击 +20%", SkillType.AURA, 0.20f,
-            150f, 12f, 0.9f, 100f, 140f, 100, 55, 6, ranged = true
+            150f, 12f, 0.9f, 100f, 140f, 100, 55, 6, ranged = true, targetPref = TargetPref.FOLLOW_ALLY
         )
     )
 
@@ -379,7 +411,7 @@ object GameConfig {
         } ?: false
 
     // ---------------- 关卡 ----------------
-    data class EnemySpawn(val type: BuildingType, val level: Int, val x: Float)
+    data class EnemySpawn(val type: BuildingType, val level: Int, val gx: Int, val gy: Int)
 
     data class LevelConfig(
         val id: Int,
@@ -387,8 +419,7 @@ object GameConfig {
         val chapter: Int,
         val enemyHpMul: Float,
         val timeLimitSec: Int,
-        val spawns: List<EnemySpawn>,
-        val reward: Resources
+        val spawns: List<EnemySpawn>
     )
 
     val CHAPTER_NAMES = listOf("青丘之丘", "雷泽之地", "昆仑之墟", "不周之巅")
@@ -406,50 +437,30 @@ object GameConfig {
         "不周山脚", "风雪隘口", "断崖栈道", "天柱残迹", "混沌裂隙", "不周之巅"
     )
 
-    private fun tower(type: BuildingType, lv: Int) = EnemySpawn(type, lv, 0f)
+    private fun tower(type: BuildingType, lv: Int, gx: Int, gy: Int) = EnemySpawn(type, lv, gx, gy)
 
     val LEVELS: List<LevelConfig> = buildList {
         for (id in 1..24) {
             val ch = (id - 1) / 6
             val k = (id - 1) % 6
-            val towers = when (ch) {
-                0 -> if (k < 2) listOf(
-                    tower(BuildingType.QINGLUAN_TOWER, 1),
-                    tower(BuildingType.QINGLUAN_TOWER, 1)
-                ) else listOf(
-                    tower(BuildingType.QINGLUAN_TOWER, 1 + k / 2),
-                    tower(BuildingType.QINGLUAN_TOWER, 1 + k / 2),
-                    tower(BuildingType.LEI_DRUM, 1)
-                )
-                1 -> listOf(
-                    tower(BuildingType.QINGLUAN_TOWER, 2 + k / 2),
-                    tower(BuildingType.QINGLUAN_TOWER, 2 + k / 2),
-                    tower(BuildingType.LEI_DRUM, 2 + k / 3),
-                    tower(BuildingType.LEI_DRUM, 2 + k / 3),
-                    tower(BuildingType.XUANWU_CANNON, 1 + k / 4)
-                )
-                2 -> listOf(
-                    tower(BuildingType.QINGLUAN_TOWER, 3 + k / 2),
-                    tower(BuildingType.QINGLUAN_TOWER, 3 + k / 2),
-                    tower(BuildingType.LEI_DRUM, 3 + k / 3),
-                    tower(BuildingType.LEI_DRUM, 3 + k / 3),
-                    tower(BuildingType.XUANWU_CANNON, 2 + k / 3),
-                    tower(BuildingType.XUANWU_CANNON, 2 + k / 3)
-                )
-                else -> listOf(
-                    tower(BuildingType.QINGLUAN_TOWER, 4 + k / 2),
-                    tower(BuildingType.QINGLUAN_TOWER, 4 + k / 2),
-                    tower(BuildingType.LEI_DRUM, 4 + k / 3),
-                    tower(BuildingType.LEI_DRUM, 4 + k / 3),
-                    tower(BuildingType.XUANWU_CANNON, 3 + k / 2),
-                    tower(BuildingType.XUANWU_CANNON, 3 + k / 2)
-                )
-            }
+            val towerLevel = 1 + ch
             val spawns = buildList {
-                towers.forEachIndexed { i, t ->
-                    add(t.copy(x = 620f + i * 170f))
+                add(EnemySpawn(BuildingType.JADE_MINE, towerLevel, 1, 2))
+                add(EnemySpawn(BuildingType.WOOD_LODGE, towerLevel, 13, 2))
+                add(EnemySpawn(BuildingType.DEW_SPRING, towerLevel, 2, 13))
+                add(tower(BuildingType.QINGLUAN_TOWER, towerLevel + k / 3, 6, 5))
+                add(tower(BuildingType.QINGLUAN_TOWER, towerLevel + k / 3, 11, 5))
+                if (k >= 2 || ch >= 1) add(tower(BuildingType.LEI_DRUM, towerLevel, 6, 12))
+                if (ch >= 1) add(tower(BuildingType.XUANWU_CANNON, towerLevel, 12, 12))
+                if (ch >= 2) {
+                    add(tower(BuildingType.QINGLUAN_TOWER, towerLevel, 2, 7))
+                    add(tower(BuildingType.QINGLUAN_TOWER, towerLevel, 14, 7))
                 }
-                add(EnemySpawn(BuildingType.TOWN_HALL, ch + 1, 1740f))
+                if (ch >= 3) {
+                    add(tower(BuildingType.LEI_DRUM, towerLevel, 8, 3))
+                    add(tower(BuildingType.XUANWU_CANNON, towerLevel, 8, 14))
+                }
+                add(EnemySpawn(BuildingType.TOWN_HALL, towerLevel, 8, 8))
             }
             add(
                 LevelConfig(
@@ -458,14 +469,41 @@ object GameConfig {
                     chapter = ch + 1,
                     enemyHpMul = 1f + 0.35f * (id - 1),
                     timeLimitSec = BATTLE_TIME.toInt(),
-                    spawns = spawns,
-                    reward = Resources(150 + 45 * id, 130 + 40 * id, 50 + 15 * id)
+                    spawns = spawns
                 )
             )
         }
     }
 
     fun levelConfig(id: Int) = LEVELS.first { it.id == id }
+
+    fun isResourceBuilding(type: BuildingType): Boolean =
+        type == BuildingType.JADE_MINE || type == BuildingType.WOOD_LODGE || type == BuildingType.DEW_SPRING
+
+    fun isTower(type: BuildingType): Boolean =
+        type == BuildingType.QINGLUAN_TOWER || type == BuildingType.LEI_DRUM || type == BuildingType.XUANWU_CANNON
+
+    /** 单座资源建筑的储量战利品 */
+    fun resourceLoot(type: BuildingType, level: Int): Resources {
+        if (!isResourceBuilding(type)) return Resources.ZERO
+        val cfg = buildingConfig(type)
+        val perHour = cfg.producePerHour.getOrElse(level - 1) { cfg.producePerHour.lastOrNull() ?: 0 }
+        val amount = (perHour * BATTLE_RESOURCE_HOURS).toInt()
+        return when (cfg.produceType) {
+            ResourceType.JADE -> Resources(jade = amount)
+            ResourceType.WOOD -> Resources(wood = amount)
+            ResourceType.DEW -> Resources(dew = amount)
+            null -> Resources.ZERO
+        }
+    }
+
+    /** 关卡详情中的理论战利品：资源建筑储量 + 大殿征服加成 */
+    fun lootPreview(level: LevelConfig): Resources {
+        var base = Resources.ZERO
+        for (sp in level.spawns) base += resourceLoot(sp.type, sp.level)
+        val bonus = if (level.spawns.any { it.type == BuildingType.TOWN_HALL }) base * BATTLE_HALL_LOOT_BONUS else Resources.ZERO
+        return base + bonus
+    }
 
     // ---------------- 每日任务 ----------------
     data class DailyTaskDef(

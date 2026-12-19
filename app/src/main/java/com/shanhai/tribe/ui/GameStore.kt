@@ -118,8 +118,7 @@ class GameStore(private val context: Context) {
                 }
                 BattleEngine.EventKind.HIT_BUILDING -> {
                     Audio.manager.play(SoundId.HIT_BUILDING)
-                    // 事件无 buildingId：按 x 匹配受击建筑（建筑 x 唯一）
-                    b.buildings.firstOrNull { kotlin.math.abs(it.x - e.x) < 0.5f }?.hitFlash = 1f
+                    b.buildings.firstOrNull { it.id == e.buildingId }?.hitFlash = 1f
                 }
                 BattleEngine.EventKind.BUILDING_DESTROYED -> Audio.manager.play(SoundId.EXPLODE)
                 BattleEngine.EventKind.HEAL, BattleEngine.EventKind.SHIELD -> Audio.manager.play(SoundId.HEAL)
@@ -151,6 +150,8 @@ class GameStore(private val context: Context) {
     fun startBattle(levelId: Int) {
         battle = BattleEngine(GameConfig.levelConfig(levelId), state)
         battleLevelId = levelId
+        battlePaused = false
+        battleSpeed = 1f
         screen = Screen.BATTLE
     }
 
@@ -162,12 +163,14 @@ class GameStore(private val context: Context) {
         screen = Screen.CAMPAIGN
     }
 
-    fun deploy(type: BeastType, x: Float): Boolean {
+    fun deploy(type: BeastType, gx: Int, gy: Int): Boolean {
         val b = battle ?: return false
-        return if (b.deploy(type, x)) {
+        return if (b.deploy(type, gx, gy)) {
             true
         } else {
             if (state.beast(type).count <= 0) showToast("没有可部署的${GameConfig.beastConfig(type).name}")
+            else if (b.started) showToast("战斗已经开始")
+            else if (b.isDeployBlocked(gx, gy)) showToast("建筑占位及周围 1 格为红区，无法部署")
             else showToast("灵露不足")
             false
         }
