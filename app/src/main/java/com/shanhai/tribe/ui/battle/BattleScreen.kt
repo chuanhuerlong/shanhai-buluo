@@ -46,7 +46,6 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -68,7 +67,9 @@ import com.shanhai.tribe.ui.GameStore
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import com.shanhai.tribe.ui.component.NineSliceImage
 import com.shanhai.tribe.ui.component.RoundButton
+import com.shanhai.tribe.ui.component.SLICE_CARD
 import com.shanhai.tribe.ui.component.StarsBadge
 import com.shanhai.tribe.ui.component.UiBtnStyle
 import com.shanhai.tribe.ui.component.UiButton
@@ -425,9 +426,8 @@ private fun DeployTray(store: GameStore, battle: BattleEngine, selected: BeastTy
                 val cardImg = ArtAssets.ui(LocalContext.current, "card")
                 Box(Modifier.width(64.dp).fillMaxHeight()) {
                     if (cardImg != null) {
-                        Image(
-                            bitmap = cardImg, contentDescription = null, modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.FillBounds,
+                        NineSliceImage(
+                            cardImg, SLICE_CARD, Modifier.fillMaxSize(),
                             colorFilter = if (unlocked && can) null else uiGrayFilter,
                             alpha = if (unlocked && can) 1f else 0.6f
                         )

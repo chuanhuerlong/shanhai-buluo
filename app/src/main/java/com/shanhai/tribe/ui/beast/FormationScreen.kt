@@ -248,7 +248,7 @@ private fun FormationSlotCard(
             .onGloballyPositioned { onPositioned(it.boundsInWindow()) }
             .then(if (border != null) Modifier.border(border, RoundedCornerShape(12.dp)) else Modifier)
             .clickable { onClick() },
-        padding = 6.dp
+        paddingH = 12.dp, paddingV = 12.dp
     ) {
         Text(
             "${slot.role.label} ${i + 1}号",
@@ -303,7 +303,7 @@ private fun FormationPreview(store: GameStore, type: BeastType, slotIndex: Int?,
     val interval = baseInterval / (slot?.atkSpeedMul ?: 1f)
     val range = baseRange + (slot?.rangeAdd ?: 0f)
 
-    UiPanel(modifier.fillMaxWidth(), padding = 8.dp) {
+    UiPanel(modifier.fillMaxWidth(), paddingH = 16.dp, paddingV = 12.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "${cfg.name}  Lv.${bs.level}",
@@ -392,7 +392,7 @@ private fun BeastListCard(
                 )
             }
             .clickable { onClick() },
-        padding = 6.dp
+        paddingH = 12.dp, paddingV = 10.dp
     ) {
         Box(Modifier.fillMaxWidth().height(34.dp), contentAlignment = Alignment.Center) {
             if (img != null) {

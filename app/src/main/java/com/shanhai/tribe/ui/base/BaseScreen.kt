@@ -71,6 +71,8 @@ import com.shanhai.tribe.ui.component.UiBarKind
 import com.shanhai.tribe.ui.component.UiButton
 import com.shanhai.tribe.ui.component.UiBtnStyle
 import com.shanhai.tribe.ui.component.UiCard
+import com.shanhai.tribe.ui.component.NineSliceImage
+import com.shanhai.tribe.ui.component.SLICE_RESBAR
 import com.shanhai.tribe.ui.component.UiPanel
 import com.shanhai.tribe.ui.component.drawUiBarWorld
 import com.shanhai.tribe.ui.component.gapStr
@@ -183,11 +185,11 @@ private fun ResBar(
     val bmp = ArtAssets.ui(LocalContext.current, "resource_bar")
     Box(mod.height(40.dp)) {
         if (bmp != null) {
-            Image(bitmap = bmp, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds)
+            NineSliceImage(bmp, SLICE_RESBAR, Modifier.fillMaxSize())
         } else {
             Box(Modifier.fillMaxSize().background(C.PANEL, RoundedCornerShape(12.dp)))
         }
-        Row(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
             ResIcon(iconId, name, size = 20.dp)
             Column(Modifier.weight(1f).padding(start = 6.dp)) {
                 Text("$value/$cap", style = uiTextStyle(16.sp, C.TEXT, true), maxLines = 1)
@@ -377,7 +379,7 @@ private fun BottomBar(store: GameStore, onBuild: () -> Unit) {
 @Composable
 private fun BuildModeBar(store: GameStore) {
     Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-        UiPanel(Modifier.weight(1f).fillMaxSize(), padding = 10.dp) {
+        UiPanel(Modifier.weight(1f).fillMaxSize(), paddingH = 16.dp, paddingV = 12.dp) {
             Text("建造模式：点击空地放置", style = uiTextStyle(14.sp, C.GOLD, true))
         }
         Spacer(Modifier.width(8.dp))
@@ -387,7 +389,7 @@ private fun BuildModeBar(store: GameStore) {
 
 @Composable
 private fun BuildPanel(store: GameStore, onPick: (BuildingType) -> Unit, onClose: () -> Unit) {
-    UiPanel(Modifier.fillMaxWidth(), padding = 12.dp) {
+    UiPanel(Modifier.fillMaxWidth(), paddingH = 16.dp, paddingV = 12.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("选择建筑（每种限一座）", style = uiTextStyle(16.sp, C.GOLD, true), modifier = Modifier.weight(1f))
             UiButton("关闭", UiBtnStyle.SECONDARY, onClick = onClose, width = 76.dp, height = 40.dp, fontSize = 13.sp)
@@ -401,7 +403,7 @@ private fun BuildPanel(store: GameStore, onPick: (BuildingType) -> Unit, onClose
                 val bmp = ArtAssets.building(LocalContext.current, cfg.art)
                 UiCard(
                     Modifier.width(84.dp).clickable(enabled = !owned) { onPick(type) },
-                    padding = 8.dp
+                    paddingH = 12.dp, paddingV = 10.dp
                 ) {
                     Box(Modifier.fillMaxWidth().height(32.dp), contentAlignment = Alignment.Center) {
                         if (bmp != null) {
@@ -443,7 +445,7 @@ private fun BuildingInfoPanel(store: GameStore, b: BuildingState) {
     val now = System.currentTimeMillis()
     val inProgress = b.buildStartAt > 0
     val shake = rememberShake()
-    UiPanel(Modifier.fillMaxWidth(), padding = 12.dp) {
+    UiPanel(Modifier.fillMaxWidth(), paddingH = 16.dp, paddingV = 12.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val bmp = ArtAssets.building(LocalContext.current, cfg.art)
             Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {

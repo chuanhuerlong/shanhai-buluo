@@ -91,7 +91,7 @@ fun BeastScreen(store: GameStore) {
                     val pct = if (t.durationMs > 0) (1f - leftMs.toFloat() / t.durationMs).coerceIn(0f, 1f) else 0f
                     val cfg = GameConfig.beastConfig(t.type)
                     val bmp = ArtAssets.beast(LocalContext.current, cfg.art)
-                    UiCard(Modifier.width(160.dp), padding = 8.dp) {
+                    UiCard(Modifier.width(160.dp), paddingH = 12.dp, paddingV = 10.dp) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (bmp != null) {
                                 Image(bitmap = bmp, contentDescription = null, modifier = Modifier.size(24.dp))
@@ -154,7 +154,7 @@ private fun BeastMiniCard(store: GameStore, type: BeastType, selected: Boolean, 
         Modifier.fillMaxWidth()
             .then(if (selected) Modifier.border(2.dp, C.GOLD, RoundedCornerShape(12.dp)) else Modifier)
             .clickable { onClick() },
-        padding = 8.dp
+        paddingH = 12.dp, paddingV = 10.dp
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
@@ -191,7 +191,7 @@ private fun BeastDetailPanel(store: GameStore, type: BeastType, mod: Modifier = 
     val bs = s.beast(type)
     val unlocked = GameConfig.isBeastUnlocked(s, type)
     val shake = rememberShake()
-    UiPanel(mod.fillMaxHeight(), padding = 14.dp) {
+    UiPanel(mod.fillMaxHeight(), paddingH = 20.dp, paddingV = 16.dp) {
         Row {
             // 大图
             Box(Modifier.size(110.dp), contentAlignment = Alignment.Center) {

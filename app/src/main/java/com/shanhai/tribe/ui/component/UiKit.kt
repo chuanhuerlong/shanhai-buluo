@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -38,15 +39,17 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -57,11 +60,13 @@ import com.shanhai.tribe.core.model.Resources
 import com.shanhai.tribe.ui.ArtAssets
 import com.shanhai.tribe.ui.theme.C
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * 控件规范（美术包 UI-控件与布局.md）：
- * 按钮 = 贴图框 + 文字居中；按下缩放 0.96 + 亮度降低；禁用灰度 60% 不可点；
- * 血条/进度条按比例裁剪宽度显示（clipRect），不缩放填充色。
+ * 按钮 = 九宫格贴图框 + 文字安全区居中；按下缩放 0.96 + 亮度降低；禁用灰度 60% 不可点；
+ * 血条/进度条按比例裁剪宽度显示（clipRect），不缩放填充色；
+ * 全部控件框禁止 FillBounds 硬拉伸：角块保持源像素原样，边单向拉伸，中心填充。
  */
 
 /** 禁用灰度滤镜（饱和度 0） */
@@ -78,8 +83,142 @@ fun uiTextStyle(fontSize: TextUnit, color: Color, bold: Boolean = true): TextSty
     shadow = Shadow(C.INK, Offset.Zero, 2f)
 )
 
+// ---------------- 九宫格（NineSlice） ----------------
+
+/** 九宫格切割边距（源像素）：左 / 上 / 右 / 下 */
+class NineSlice(val l: Int, val t: Int, val r: Int, val b: Int)
+
+/** 主/次按钮 525×291：左右 90、上下 70 */
+val SLICE_BTN = NineSlice(90, 70, 90, 70)
+
+/** 圆形按钮 497×474：四边 80 */
+val SLICE_ROUND = NineSlice(80, 80, 80, 80)
+
+/** 面板 500×403：左右 70、上下 60 */
+val SLICE_PANEL = NineSlice(70, 60, 70, 60)
+
+/** 卡框 442×514：四边 60 */
+val SLICE_CARD = NineSlice(60, 60, 60, 60)
+
+/** 资源条 527×192：左右 70、上下 50 */
+val SLICE_RESBAR = NineSlice(70, 50, 70, 50)
+
+/** 血条/进度条 530×177：左右 60、上下 40 */
+val SLICE_BAR = NineSlice(60, 40, 60, 40)
+
+/** 按贴图名取九宫格边距 */
+fun uiSlice(art: String): NineSlice = when (art) {
+    "btn_primary", "btn_secondary" -> SLICE_BTN
+    "btn_round" -> SLICE_ROUND
+    "panel" -> SLICE_PANEL
+    "card" -> SLICE_CARD
+    "resource_bar" -> SLICE_RESBAR
+    "hp_bar", "progress_bar" -> SLICE_BAR
+    else -> NineSlice(0, 0, 0, 0)
+}
+
+/**
+ * 九宫格绘制：4 角保持源像素原样，4 边沿对应方向拉伸，中心填充。
+ * 目标过小时整体等比缩小角块（保证中心区至少保留 12.5%，圆钮/细条不被压碎）。
+ */
+fun DrawScope.drawNineSlice(
+    img: ImageBitmap,
+    slice: NineSlice,
+    dstW: Float = size.width,
+    dstH: Float = size.height,
+    alpha: Float = 1f,
+    colorFilter: ColorFilter? = null
+) {
+    val sw = img.width
+    val sh = img.height
+    if (dstW <= 0f || dstH <= 0f) return
+    // 边距非法或图过小时退回整图拉伸
+    if (slice.l + slice.r + slice.t + slice.b == 0 || sw <= slice.l + slice.r || sh <= slice.t + slice.b) {
+        drawImage(
+            img, dstOffset = IntOffset.Zero,
+            dstSize = IntSize(dstW.roundToInt(), dstH.roundToInt()),
+            alpha = alpha, colorFilter = colorFilter
+        )
+        return
+    }
+    val l = slice.l.toFloat(); val t = slice.t.toFloat()
+    val r = slice.r.toFloat(); val b = slice.b.toFloat()
+    val s = minOf(1f, dstW * 0.875f / (l + r), dstH * 0.875f / (t + b))
+    val cl = l * s; val ct = t * s; val cr = r * s; val cb = b * s
+    val cw = dstW - cl - cr; val ch = dstH - ct - cb
+    // 边界取整后再取差，避免相邻块出现 1px 缝隙/重叠
+    val xs = intArrayOf(0, cl.roundToInt(), (cl + cw).roundToInt(), dstW.roundToInt())
+    val ys = intArrayOf(0, ct.roundToInt(), (ct + ch).roundToInt(), dstH.roundToInt())
+    val srcXs = intArrayOf(0, slice.l, sw - slice.r, sw)
+    val srcYs = intArrayOf(0, slice.t, sh - slice.b, sh)
+    for (row in 0..2) for (col in 0..2) {
+        val dw = xs[col + 1] - xs[col]
+        val dh = ys[row + 1] - ys[row]
+        val ssw = srcXs[col + 1] - srcXs[col]
+        val ssh = srcYs[row + 1] - srcYs[row]
+        if (dw <= 0 || dh <= 0 || ssw <= 0 || ssh <= 0) continue
+        drawImage(
+            img,
+            srcOffset = IntOffset(srcXs[col], srcYs[row]),
+            srcSize = IntSize(ssw, ssh),
+            dstOffset = IntOffset(xs[col], ys[row]),
+            dstSize = IntSize(dw, dh),
+            alpha = alpha, colorFilter = colorFilter
+        )
+    }
+}
+
+/** 九宫格贴图控件：替代 Image + FillBounds 的硬拉伸 */
+@Composable
+fun NineSliceImage(
+    img: ImageBitmap,
+    slice: NineSlice,
+    modifier: Modifier = Modifier,
+    alpha: Float = 1f,
+    colorFilter: ColorFilter? = null
+) {
+    Canvas(modifier) { drawNineSlice(img, slice, alpha = alpha, colorFilter = colorFilter) }
+}
+
+// ---------------- 按钮 ----------------
+
 enum class UiBtnStyle(val art: String) {
     PRIMARY("btn_primary"), SECONDARY("btn_secondary"), ROUND("btn_round")
+}
+
+/** 按钮文字：水平内边距 = 宽的 18%（两侧），垂直 = 高的 22%（上下），单行，超出自动缩字号 */
+@Composable
+private fun ButtonLabel(
+    text: String,
+    enabled: Boolean,
+    fontSize: TextUnit,
+    minFontSize: TextUnit = 7.sp
+) {
+    val style = uiTextStyle(fontSize, if (enabled) C.TEXT else C.TEXT_DIM, true)
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val availW = with(density) { maxWidth.toPx() * 0.64f }
+        val availH = with(density) { maxHeight.toPx() * 0.56f }
+        val fs = remember(text, fontSize, enabled, availW, availH) {
+            var f = fontSize
+            var m = measurer.measure(text, style.copy(fontSize = f), maxLines = 1, softWrap = false)
+            while (f.value > minFontSize.value && (m.size.width > availW || m.size.height > availH)) {
+                f = f * 0.9f
+                m = measurer.measure(text, style.copy(fontSize = f), maxLines = 1, softWrap = false)
+            }
+            f
+        }
+        Text(
+            text,
+            style = style.copy(fontSize = fs),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(0.64f)
+        )
+    }
 }
 
 @Composable
@@ -93,13 +232,19 @@ fun UiButton(
     height: Dp = 48.dp,
     fontSize: TextUnit = 16.sp
 ) {
+    // 按钮最小高度：主 52dp / 次 44dp（圆形按钮不限），过小调用点自动放大
+    val minH = when (style) {
+        UiBtnStyle.PRIMARY -> 52.dp
+        UiBtnStyle.SECONDARY -> 44.dp
+        UiBtnStyle.ROUND -> 0.dp
+    }
     val bmp = ArtAssets.ui(LocalContext.current, style.art)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     Box(
         modifier
             .let { if (width != null) it.width(width) else it }
-            .height(height)
+            .height(maxOf(height, minH))
             .graphicsLayer {
                 val s = if (pressed && enabled) 0.96f else 1f
                 scaleX = s
@@ -109,9 +254,10 @@ fun UiButton(
         contentAlignment = Alignment.Center
     ) {
         if (bmp != null) {
-            Image(
-                bitmap = bmp, contentDescription = null, modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.FillBounds,
+            NineSliceImage(
+                bmp,
+                uiSlice(style.art),
+                Modifier.fillMaxSize(),
                 colorFilter = if (enabled) null else uiGrayFilter,
                 alpha = if (enabled) 1f else 0.6f
             )
@@ -124,13 +270,14 @@ fun UiButton(
             )
         }
         if (pressed && enabled) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.18f)))
+            Box(
+                Modifier.fillMaxSize().background(
+                    Color.Black.copy(alpha = 0.18f),
+                    if (style == UiBtnStyle.ROUND) CircleShape else RoundedCornerShape(12.dp)
+                )
+            )
         }
-        Text(
-            text,
-            style = uiTextStyle(fontSize, if (enabled) C.TEXT else C.TEXT_DIM, true),
-            textAlign = TextAlign.Center
-        )
+        ButtonLabel(text, enabled, fontSize)
     }
 }
 
@@ -173,9 +320,8 @@ fun RoundIconButton(
         contentAlignment = Alignment.Center
     ) {
         if (frame != null) {
-            Image(
-                bitmap = frame, contentDescription = null, modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.FillBounds,
+            NineSliceImage(
+                frame, SLICE_ROUND, Modifier.fillMaxSize(),
                 colorFilter = if (enabled) null else uiGrayFilter,
                 alpha = if (enabled) 1f else 0.6f
             )
@@ -197,49 +343,55 @@ fun RoundIconButton(
     }
 }
 
-/** 面板（ui_panel 贴图背景 + 内边距） */
+// ---------------- 面板 / 卡框 ----------------
+
+/** 面板（ui_panel 九宫格背景 + 内边距：水平 24dp / 垂直 20dp） */
 @Composable
 fun UiPanel(
     modifier: Modifier = Modifier,
-    padding: Dp = 16.dp,
+    paddingH: Dp = 24.dp,
+    paddingV: Dp = 20.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val img = ArtAssets.ui(LocalContext.current, "panel")
     Box(modifier) {
         // matchParentSize：背景贴合 Box 实际尺寸，不参与 Box 测量，避免把面板撑成整屏
         if (img != null) {
-            Image(bitmap = img, contentDescription = null, modifier = Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
+            NineSliceImage(img, SLICE_PANEL, Modifier.matchParentSize())
         } else {
             Box(Modifier.matchParentSize().background(C.PANEL, RoundedCornerShape(12.dp)))
         }
-        Column(Modifier.fillMaxWidth().padding(padding), content = content)
+        Column(Modifier.fillMaxWidth().padding(horizontal = paddingH, vertical = paddingV), content = content)
     }
 }
 
-/** 卡框（ui_card 贴图背景） */
+/** 卡框（ui_card 九宫格背景 + 内边距：水平 24dp / 垂直 20dp） */
 @Composable
 fun UiCard(
     modifier: Modifier = Modifier,
-    padding: Dp = 10.dp,
+    paddingH: Dp = 24.dp,
+    paddingV: Dp = 20.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val img = ArtAssets.ui(LocalContext.current, "card")
     Box(modifier) {
         if (img != null) {
-            Image(bitmap = img, contentDescription = null, modifier = Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
+            NineSliceImage(img, SLICE_CARD, Modifier.matchParentSize())
         } else {
             Box(Modifier.matchParentSize().background(C.PANEL, RoundedCornerShape(12.dp)))
         }
-        Column(Modifier.fillMaxWidth().padding(padding), content = content)
+        Column(Modifier.fillMaxWidth().padding(horizontal = paddingH, vertical = paddingV), content = content)
     }
 }
+
+// ---------------- 条形控件 ----------------
 
 enum class UiBarKind(val art: String, val fallback: Color) {
     HP("hp_bar", C.HP),
     PROGRESS("progress_bar", C.GOLD)
 }
 
-/** 条形控件：贴图作底槽，填充按比例裁剪宽度显示（不缩放填充色） */
+/** 条形控件：九宫格贴图作底槽，填充按比例裁剪宽度显示（不缩放填充色） */
 @Composable
 fun UiBar(
     ratio: Float,
@@ -250,15 +402,11 @@ fun UiBar(
     val img = ArtAssets.ui(LocalContext.current, kind.art)
     Canvas(modifier.fillMaxWidth().height(height)) {
         val r = ratio.coerceIn(0f, 1f)
-        val w = size.width.toInt()
-        val h = size.height.toInt()
         if (img != null) {
-            drawImage(
-                img, dstOffset = IntOffset.Zero, dstSize = IntSize(w, h),
-                alpha = 0.4f, colorFilter = uiDimFilter
-            )
+            val slice = uiSlice(kind.art)
+            drawNineSlice(img, slice, alpha = 0.4f, colorFilter = uiDimFilter)
             clipRect(0f, 0f, size.width * r, size.height) {
-                drawImage(img, dstOffset = IntOffset.Zero, dstSize = IntSize(w, h))
+                drawNineSlice(img, slice)
             }
         } else {
             drawRoundRect(C.HP_BG, cornerRadius = CornerRadius(size.height / 2f))
@@ -269,30 +417,23 @@ fun UiBar(
     }
 }
 
-/** 世界坐标条形控件（战斗/基地画布内使用），与 [UiBar] 相同的裁剪填充规则 */
+/** 世界坐标条形控件（战斗/基地画布内使用），与 [UiBar] 相同的九宫格 + 裁剪填充规则 */
 fun DrawScope.drawUiBarWorld(
     img: ImageBitmap?,
     cx: Float,
     top: Float,
     w: Float,
     h: Float,
-    ratio: Float
+    ratio: Float,
+    slice: NineSlice = SLICE_BAR
 ) {
     val r = ratio.coerceIn(0f, 1f)
     val left = cx - w / 2f
     if (img != null) {
-        withTransform({
-            translate(left, top)
-            scale(w / img.width, h / img.height, Offset.Zero)
-        }) {
-            drawImage(img, alpha = 0.4f, colorFilter = uiDimFilter)
-        }
-        clipRect(left, top, left + w * r, top + h) {
-            withTransform({
-                translate(left, top)
-                scale(w / img.width, h / img.height, Offset.Zero)
-            }) {
-                drawImage(img)
+        withTransform({ translate(left, top) }) {
+            drawNineSlice(img, slice, dstW = w, dstH = h, alpha = 0.4f, colorFilter = uiDimFilter)
+            clipRect(0f, 0f, w * r, h) {
+                drawNineSlice(img, slice, dstW = w, dstH = h)
             }
         }
     } else {
@@ -301,7 +442,9 @@ fun DrawScope.drawUiBarWorld(
     }
 }
 
-/** 三星徽章（ui_stars）+ 星级数字，锁定态灰度 */
+// ---------------- 徽章 / 图标 / 资源行 ----------------
+
+/** 三星徽章（ui_stars）+ 星级数字，锁定态灰度；宽高比贴源图，不拉伸 */
 @Composable
 fun StarsBadge(stars: Int, locked: Boolean = false, modifier: Modifier = Modifier, height: Dp = 22.dp) {
     val img = ArtAssets.ui(LocalContext.current, "stars")
@@ -310,7 +453,7 @@ fun StarsBadge(stars: Int, locked: Boolean = false, modifier: Modifier = Modifie
         if (img != null) {
             Image(
                 bitmap = img, contentDescription = null, modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.FillBounds,
+                contentScale = ContentScale.Fit,
                 colorFilter = if (locked) uiGrayFilter else null,
                 alpha = if (locked) 0.55f else 1f
             )

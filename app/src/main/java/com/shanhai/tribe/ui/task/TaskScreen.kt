@@ -84,7 +84,7 @@ private fun DailyTasks(store: GameStore) {
         val progress = (s.dailyProgress[id] ?: 0).coerceAtMost(def.target)
         val claimed = id in s.dailyClaimed
         val canClaim = EconomyEngine.canClaimTask(s, id)
-        UiCard(Modifier.fillMaxWidth(), padding = 10.dp) {
+        UiCard(Modifier.fillMaxWidth(), paddingH = 16.dp, paddingV = 12.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ResIcon("renwu", "任务", size = 34.dp)
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
@@ -118,7 +118,7 @@ private fun Achievements(store: GameStore) {
     Text("达成条件后自动发放奖励", color = C.TEXT_DIM, fontSize = 11.sp)
     for (def in GameConfig.ACHIEVEMENTS) {
         val unlocked = def.id in s.achievements
-        UiCard(Modifier.fillMaxWidth(), padding = 10.dp) {
+        UiCard(Modifier.fillMaxWidth(), paddingH = 16.dp, paddingV = 12.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ResIcon("chengjiu", "成就", size = 34.dp, dimmed = !unlocked)
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
