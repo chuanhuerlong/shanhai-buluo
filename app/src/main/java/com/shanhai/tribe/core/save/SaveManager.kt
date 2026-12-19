@@ -20,7 +20,7 @@ import java.io.File
 object SaveManager {
 
     const val SAVE_FILE = "save.json"
-    const val SAVE_VERSION = 1
+    const val SAVE_VERSION = 2
 
     fun save(context: Context, state: PlayerState) {
         val json = toJson(state)
@@ -49,14 +49,18 @@ object SaveManager {
     fun newGame(): PlayerState {
         val s = PlayerState()
         var uid = 1
-        fun add(type: BuildingType, slot: Int) {
-            s.buildings.add(BuildingState(uid++, type, 1, slot))
+        fun add(type: BuildingType, gx: Int, gy: Int) {
+            val (fw, fh) = GameConfig.footprint(type)
+            s.buildings.add(
+                BuildingState(uid++, type, 1, gridX = gx, gridY = gy, footprintW = fw, footprintH = fh)
+            )
         }
-        add(BuildingType.TOWN_HALL, 5)
-        add(BuildingType.JADE_MINE, 1)
-        add(BuildingType.WOOD_LODGE, 2)
-        add(BuildingType.DEW_SPRING, 3)
-        add(BuildingType.BEAST_NEST, 7)
+        // 初始布局：大殿居中，资源建筑散落四周，异兽巢靠后
+        add(BuildingType.TOWN_HALL, 18, 20)
+        add(BuildingType.JADE_MINE, 8, 24)
+        add(BuildingType.WOOD_LODGE, 13, 30)
+        add(BuildingType.DEW_SPRING, 26, 27)
+        add(BuildingType.BEAST_NEST, 20, 12)
         s.nextUid = uid
         for (t in BeastType.entries) s.beasts.add(BeastState(t))
         s.beast(BeastType.NINE_TAIL_FOX).count = 2
@@ -82,7 +86,9 @@ object SaveManager {
         o.put("dailyClaimed", JSONArray(s.dailyClaimed.toList()))
         o.put("achievements", JSONArray(s.achievements.toList()))
         o.put("buildings", JSONArray().also { a -> s.buildings.forEach { b -> a.put(JSONObject().apply {
-            put("uid", b.uid); put("type", b.type.name); put("level", b.level); put("slot", b.slot)
+            put("uid", b.uid); put("type", b.type.name); put("level", b.level)
+            put("gridX", b.gridX); put("gridY", b.gridY)
+            put("footprintW", b.footprintW); put("footprintH", b.footprintH)
             put("buildStartAt", b.buildStartAt); put("buildDurationMs", b.buildDurationMs)
         }) } })
         o.put("beasts", JSONArray().also { a -> s.beasts.forEach { b -> a.put(JSONObject().apply {
@@ -122,14 +128,44 @@ object SaveManager {
         o.optJSONArray("buildings")?.let { a ->
             for (i in 0 until a.length()) {
                 val b = a.getJSONObject(i)
+                val type = enumOrDefault(b.optString("type"), BuildingType.TOWN_HALL)
+                val (fw, fh) =
+                    if (b.optInt("footprintW", 0) > 0 && b.optInt("footprintH", 0) > 0)
+                        b.optInt("footprintW") to b.optInt("footprintH")
+                    else GameConfig.footprint(type)
+                var gx = b.optInt("gridX", -1)
+                var gy = b.optInt("gridY", -1)
+                if (gx < 0 || gy < 0) {
+                    // v1 旧档：槽位制 → 网格迁移
+                    val (mx, my) = GameConfig.slotToGrid(b.optInt("slot", -1))
+                    gx = mx; gy = my
+                }
                 s.buildings.add(BuildingState(
                     uid = b.optInt("uid", 0),
-                    type = enumOrDefault(b.optString("type"), BuildingType.TOWN_HALL),
+                    type = type,
                     level = b.optInt("level", 1),
-                    slot = b.optInt("slot", -1),
+                    gridX = gx, gridY = gy,
+                    footprintW = fw, footprintH = fh,
                     buildStartAt = b.optLong("buildStartAt", 0L),
                     buildDurationMs = b.optLong("buildDurationMs", 0L)
                 ))
+            }
+        }
+        // 迁移修复：越界/重叠摆放重新找空位（坚持数据持久性，不删建筑）
+        for (b in s.buildings) {
+            val (fw, fh) = GameConfig.footprintOf(b)
+            val inBounds = b.gridX >= 0 && b.gridY >= 0 &&
+                b.gridX + fw <= GameConfig.GRID_N && b.gridY + fh <= GameConfig.GRID_N
+            val overlap = s.buildings.any { o ->
+                o.uid != b.uid && o.placed() &&
+                    GameConfig.rectsOverlap(
+                        b.gridX, b.gridY, fw, fh,
+                        o.gridX, o.gridY, GameConfig.footprintOf(o).first, GameConfig.footprintOf(o).second
+                    )
+            }
+            if (!inBounds || overlap) {
+                val (nx, ny) = GameConfig.findFreeSpot(s, b.type, b.uid)
+                b.gridX = nx; b.gridY = ny
             }
         }
         o.optJSONArray("beasts")?.let { a ->

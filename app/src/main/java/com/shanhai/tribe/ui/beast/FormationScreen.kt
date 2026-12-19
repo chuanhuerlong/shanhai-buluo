@@ -12,13 +12,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,6 +53,7 @@ import com.shanhai.tribe.ui.component.UiBtnStyle
 import com.shanhai.tribe.ui.component.UiButton
 import com.shanhai.tribe.ui.component.UiCard
 import com.shanhai.tribe.ui.component.UiPanel
+import com.shanhai.tribe.ui.component.textBacking
 import com.shanhai.tribe.ui.component.uiGrayFilter
 import com.shanhai.tribe.ui.component.uiTextStyle
 import com.shanhai.tribe.ui.theme.C
@@ -103,7 +107,7 @@ fun FormationScreen(store: GameStore) {
             .fillMaxSize()
             .onGloballyPositioned { rootBounds = it.boundsInWindow() }
     ) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Row(
                 Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -112,14 +116,18 @@ fun FormationScreen(store: GameStore) {
                 Spacer(Modifier.weight(1f))
                 Text("拖拽异兽到格子 · 点选查看加成", color = C.TEXT_DIM, fontSize = 11.sp)
             }
-            // 阵型 5 格横排（先锋×2 / 中坚×2 / 后阵×1）
+            // 阵型 5 格横排（先锋×2 / 中坚×2 / 后阵×1）；槽位卡固定宽，锁 0.86 宽高比
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.Top
             ) {
                 for (i in 0 until 5) {
                     val legal = drag?.let { GameConfig.isLegalForSlot(it.type, i) } ?: true
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        Modifier.width(110.dp).padding(horizontal = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         FormationSlotCard(
                             store, i,
                             selected = selectedSlot == i,
@@ -244,7 +252,7 @@ private fun FormationSlotCard(
     }
     UiCard(
         Modifier
-            .fillMaxWidth()
+            .width(110.dp)
             .onGloballyPositioned { onPositioned(it.boundsInWindow()) }
             .then(if (border != null) Modifier.border(border, RoundedCornerShape(12.dp)) else Modifier)
             .clickable { onClick() },
@@ -263,12 +271,15 @@ private fun FormationSlotCard(
                 Text("空", color = C.TEXT_DIM, fontSize = 11.sp)
             }
         }
-        Text(
-            if (assigned != null) GameConfig.beastConfig(assigned).name else "未指派",
-            color = if (assigned != null) C.TEXT else C.TEXT_DIM,
-            fontSize = 9.sp, maxLines = 1,
-            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
-        )
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(
+                if (assigned != null) GameConfig.beastConfig(assigned).name else "未指派",
+                color = if (assigned != null) C.TEXT else C.TEXT_DIM,
+                fontSize = 9.sp, maxLines = 1,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.textBacking(alpha = 0.5f, corner = 4, padH = 4, padV = 1)
+            )
+        }
     }
 }
 
@@ -407,18 +418,24 @@ private fun BeastListCard(
                 }
             }
         }
-        Text(
-            cfg.name,
-            color = if (unlocked) C.TEXT else C.TEXT_DIM,
-            fontSize = 9.sp, maxLines = 1,
-            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
-        )
-        Text(
-            "攻${cfg.baseAtk.toInt()} 血${cfg.baseHp.toInt()}",
-            color = if (isDragging) C.GOLD else C.TEXT_DIM,
-            fontSize = 8.sp,
-            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
-        )
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(
+                cfg.name,
+                color = if (unlocked) C.TEXT else C.TEXT_DIM,
+                fontSize = 9.sp, maxLines = 1,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.textBacking(alpha = 0.5f, corner = 4, padH = 4, padV = 1)
+            )
+        }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(
+                "攻${cfg.baseAtk.toInt()} 血${cfg.baseHp.toInt()}",
+                color = if (isDragging) C.GOLD else C.TEXT_DIM,
+                fontSize = 8.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.textBacking(alpha = 0.5f, corner = 4, padH = 4, padV = 1)
+            )
+        }
     }
 }
 

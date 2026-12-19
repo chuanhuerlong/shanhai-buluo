@@ -60,7 +60,9 @@ import com.shanhai.tribe.core.model.BeastType
 import com.shanhai.tribe.core.model.BuildingType
 import com.shanhai.tribe.core.render.SpriteDraw.drawBeast
 import com.shanhai.tribe.core.render.Viewport
+import com.shanhai.tribe.core.render.drawBgCover
 import com.shanhai.tribe.core.render.drawWorldText
+import com.shanhai.tribe.core.render.drawWorldTextBacked
 import com.shanhai.tribe.core.render.withWorld
 import com.shanhai.tribe.ui.ArtAssets
 import com.shanhai.tribe.ui.GameStore
@@ -75,6 +77,7 @@ import com.shanhai.tribe.ui.component.UiBtnStyle
 import com.shanhai.tribe.ui.component.UiButton
 import com.shanhai.tribe.ui.component.UiPanel
 import com.shanhai.tribe.ui.component.drawUiBarWorld
+import com.shanhai.tribe.ui.component.textBacking
 import com.shanhai.tribe.ui.component.uiGrayFilter
 import com.shanhai.tribe.ui.component.uiTextStyle
 import com.shanhai.tribe.ui.resStr
@@ -175,11 +178,13 @@ private fun BattleHud(store: GameStore, battle: BattleEngine) {
             val t = battle.timeLeft.toInt().coerceAtLeast(0)
             Text(
                 "${t / 60}:${(t % 60).toString().padStart(2, '0')}",
-                style = uiTextStyle(16.sp, if (t < 30) C.RED else C.TEXT, true)
+                style = uiTextStyle(16.sp, if (t < 30) C.RED else C.TEXT, true),
+                modifier = Modifier.textBacking(alpha = 0.5f, corner = 5, padH = 6, padV = 1)
             )
             Text(
                 "灵露 ${battle.dew.toInt()} · 我方 ${battle.units.size} · 敌建 ${battle.buildings.count { !it.dead }} · 剩时≥40%二星，少阵亡三星",
-                color = C.TEXT_DIM, fontSize = 9.sp, maxLines = 1
+                color = C.TEXT_DIM, fontSize = 9.sp, maxLines = 1,
+                modifier = Modifier.textBacking(alpha = 0.5f, corner = 4, padH = 6, padV = 1)
             )
         }
         RoundButton(
@@ -220,6 +225,9 @@ private fun BattleCanvas(
         }
     ) {
         val vp = Viewport.create(size.width, size.height)
+        // 背景图先按 Crop 铺满整个画布，覆盖宽高比适配留下的两侧 letterbox 带（不露黑）
+        val chapter = GameConfig.levelConfig(store.battleLevelId).chapter
+        ArtAssets.background(context, GameConfig.chapterBg(chapter))?.let { drawBgCover(it) }
         val topInset = topInsetOf(vp, hudBottomPx)
         val bottomInset = bottomInsetOf(vp, size.height, trayTopPx)
         withWorld(vp, GameConfig.BATTLE_W, GameConfig.BATTLE_H, topInset, bottomInset) {
@@ -309,7 +317,7 @@ private fun DrawScope.drawBattleScene(
         val hpRatio = (b.hp / b.maxHp).coerceIn(0f, 1f)
         drawUiBarWorld(hpBarImg, b.x, b.y - w - 34f, 64f, 18f, hpRatio)
         if (b.type == BuildingType.TOWN_HALL) {
-            drawWorldText(tm, "大殿", b.x, b.y + 22f, 13.sp, C.GOLD, true)
+            drawWorldTextBacked(tm, "大殿", b.x, b.y + 22f, 13.sp, C.GOLD, true)
         }
     }
     // 异兽单位（贴图，脚底锚点，朝左翻转，血条 ui_hp_bar 悬浮头顶）
@@ -450,12 +458,14 @@ private fun DeployTray(store: GameStore, battle: BattleEngine, selected: BeastTy
                         Text(
                             cfg.name,
                             color = if (unlocked) C.TEXT else C.TEXT_DIM,
-                            fontSize = 9.sp, maxLines = 1
+                            fontSize = 9.sp, maxLines = 1,
+                            modifier = Modifier.textBacking(alpha = 0.5f, corner = 4, padH = 4, padV = 1)
                         )
                         Text(
                             if (!unlocked) "未解锁" else "露${cfg.trainDew}·存${bs.count}",
                             color = if (can) C.DEW else C.TEXT_DIM,
-                            fontSize = 8.sp, maxLines = 1
+                            fontSize = 8.sp, maxLines = 1,
+                            modifier = Modifier.textBacking(alpha = 0.5f, corner = 4, padH = 4, padV = 1)
                         )
                     }
                     // 冷却遮罩：不可部署时加深

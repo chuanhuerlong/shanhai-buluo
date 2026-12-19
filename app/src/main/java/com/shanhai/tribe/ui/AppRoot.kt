@@ -1,5 +1,6 @@
 package com.shanhai.tribe.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,8 +13,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.shanhai.tribe.core.config.GameConfig
 import com.shanhai.tribe.ui.base.BaseScreen
 import com.shanhai.tribe.ui.battle.BattleScreen
 import com.shanhai.tribe.ui.beast.BeastScreen
@@ -42,6 +47,16 @@ fun GameApp(store: GameStore) {
         }
     }
     Box(Modifier.fillMaxSize().background(C.BG)) {
+        // 各页根背景与背景图一致：统一用基地背景图 Crop 铺满 + 半透明压暗（画布页会自行盖满）
+        val bg = ArtAssets.background(LocalContext.current, GameConfig.BASE_BG)
+        if (bg != null) {
+            Image(
+                bitmap = bg, contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+            Box(Modifier.fillMaxSize().background(Color(0x66000000)))
+        }
         when (store.screen) {
             Screen.BASE -> BaseScreen(store)
             Screen.BATTLE -> BattleScreen(store)

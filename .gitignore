@@ -19,3 +19,6 @@ local.properties
 # 系统文件
 .DS_Store
 Thumbs.db
+
+# 真机验收截图与设备存档快照（含用户数据，不入库）
+.shots/

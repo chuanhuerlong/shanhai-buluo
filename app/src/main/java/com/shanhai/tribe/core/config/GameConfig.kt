@@ -14,17 +14,103 @@ import com.shanhai.tribe.core.model.SkillType
  */
 object GameConfig {
 
-    // ---------------- 全局 ----------------
-    const val BASE_W = 1200f
-    const val BASE_H = 450f
-    const val GROUND_Y = 360f
+    // ---------------- 全局 / 基地网格 ----------------
+    /** 基地设计世界尺寸（40×40 等距菱形岛 + 外围远景边距） */
+    const val BASE_W = 2400f
+    const val BASE_H = 1350f
+    /** 基地网格边长（格） */
+    const val GRID_N = 40
+    /** 菱形格世界尺寸：宽:高 = 2:1 */
+    const val TILE_W = 48f
+    const val TILE_H = 24f
+    /** 网格原点：格(0,0) 中心的世界坐标 */
+    const val GRID_OX = 1200f
+    const val GRID_OY = 230f
+    const val SQRT2 = 1.4142135f
+    /** 基地相机缩放范围 */
+    const val CAM_ZOOM_MIN = 0.5f
+    const val CAM_ZOOM_MAX = 2.5f
+    /** 长按进入移动模式：按住时长(ms) */
+    const val LONG_PRESS_MS = 350L
+    /** 长按位移阈值（dp，超出视为平移手势，长按取消） */
+    const val LONG_PRESS_SLOP_DP = 12f
+    /** 移动模式建筑放大倍率（配合投影加深的离地效果） */
+    const val MOVE_LIFT_SCALE = 1.05f
+    /** 非法落位回弹动画时长(ms) */
+    const val MOVE_REVERT_MS = 180L
+    /** 放置模式确认/取消按钮半径（世界单位） */
+    const val PLACE_BTN_R = 26f
+    /**
+     * 地面砖贴图 384×384，顶面为 384×216（16:9）菱形；
+     * 按 2:1 网格校正绘制高度，并补偿顶面中心相对贴图中心的偏移（顶面中心在 y=230/384）。
+     */
+    const val TILE_ART_H = TILE_H / (216f / 384f)
+    const val TILE_ART_DY = -(230f / 384f - 0.5f) * TILE_ART_H
     /** 加速花费：剩余时间每满 1 分钟收 1 灵玉，至少 1 灵玉 */
     const val ACCEL_JADE_PER_MINUTE = 1
-    /** 基地建筑槽位（横排 12 格） */
-    val SLOT_POS: List<Pair<Float, Float>> = (0 until 12).map { (70f + it * 96f) to GROUND_Y }
 
     /** 仓库容量（由大殿等级决定） */
     val STORAGE_CAP: IntArray = intArrayOf(2000, 4000, 7000, 11000, 16000, 22000, 30000, 40000, 55000, 75000)
+
+    // ---------------- 基地网格换算 / 摆放 ----------------
+
+    /** 格中心 → 世界坐标 */
+    fun gridToWorld(gx: Int, gy: Int): Pair<Float, Float> =
+        (GRID_OX + (gx - gy) * TILE_W / 2f) to (GRID_OY + (gx + gy) * TILE_H / 2f)
+
+    fun gridToWorld(gx: Float, gy: Float): Pair<Float, Float> =
+        (GRID_OX + (gx - gy) * TILE_W / 2f) to (GRID_OY + (gx + gy) * TILE_H / 2f)
+
+    /** 世界坐标 → 网格浮点坐标（未取整，命中测试用） */
+    fun worldToGridF(wx: Float, wy: Float): Pair<Float, Float> {
+        val a = (wx - GRID_OX) / (TILE_W / 2f)   // gx - gy
+        val b = (wy - GRID_OY) / (TILE_H / 2f)   // gx + gy
+        return ((a + b) / 2f) to ((b - a) / 2f)
+    }
+
+    /** 建筑占格（宽×高，格） */
+    fun footprint(type: BuildingType): Pair<Int, Int> = when (type) {
+        BuildingType.TOWN_HALL -> 4 to 4
+        BuildingType.BEAST_NEST -> 4 to 3
+        BuildingType.QINGLUAN_TOWER -> 2 to 2
+        else -> 3 to 3
+    }
+
+    /** 实例占格：优先存档冗余值，缺失回退配置表 */
+    fun footprintOf(b: BuildingState): Pair<Int, Int> =
+        if (b.footprintW > 0 && b.footprintH > 0) b.footprintW to b.footprintH else footprint(b.type)
+
+    /** 占地矩形中心的世界坐标 */
+    fun buildingCenter(b: BuildingState): Pair<Float, Float> {
+        val (fw, fh) = footprintOf(b)
+        return gridToWorld(b.gridX + (fw - 1) / 2f, b.gridY + (fh - 1) / 2f)
+    }
+
+    /** 占地平台半宽/半高（世界单位） */
+    fun buildingSlabHalf(b: BuildingState): Pair<Float, Float> {
+        val (fw, fh) = footprintOf(b)
+        return TILE_W * (fw + fh) / 4f to TILE_H * (fw + fh) / 4f
+    }
+
+    fun rectsOverlap(ax: Int, ay: Int, aw: Int, ah: Int, bx: Int, by: Int, bw: Int, bh: Int): Boolean =
+        ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
+
+    /** 旧版横排槽位 → 网格坐标（存档迁移用）；越界/重叠由修复扫描兜底 */
+    fun slotToGrid(slot: Int): Pair<Int, Int> =
+        if (slot < 0) -1 to -1 else (4 + (slot % 12) * 3) to (25 + (slot % 2) * 4)
+
+    /** 按序扫描找第一个可放空位（迁移修复用） */
+    fun findFreeSpot(state: PlayerState, type: BuildingType, excludeUid: Int): Pair<Int, Int> {
+        val (fw, fh) = footprint(type)
+        for (gy in 0..GRID_N - fh) for (gx in 0..GRID_N - fw) {
+            val free = state.buildings.none {
+                it.uid != excludeUid && it.placed() &&
+                    rectsOverlap(gx, gy, fw, fh, it.gridX, it.gridY, footprintOf(it).first, footprintOf(it).second)
+            }
+            if (free) return gx to gy
+        }
+        return 0 to 0
+    }
 
     // ---------------- 战斗全局 ----------------
     const val BATTLE_TIME = 180f
@@ -55,8 +141,10 @@ object GameConfig {
         val damage: IntArray = IntArray(0),
         /** 攻击间隔(秒)（防御塔） */
         val atkInterval: Float = 1f,
-        /** 射程（防御塔） */
+        /** 射程（防御塔，战斗世界单位） */
         val range: Float = 0f,
+        /** 基地视图射程圈（防御塔，格数） */
+        val rangeCells: Float = 0f,
         /** 溅射半径（雷鼓台） */
         val splash: Float = 0f,
         /** 每级解锁的异兽（异兽巢），下标 = 等级-1 */
@@ -118,19 +206,19 @@ object GameConfig {
             name = "青鸾塔", desc = "单体远程，射速快", art = "qingluanta", maxLevel = 8,
             hp = genHp(350, 250, 8),
             cost = genCost(400, 300, 0, 1.6, 8), timeSec = genTime(30, 1.4, 8),
-            damage = genInt(10, 1.35, 8), atkInterval = 0.8f, range = 200f
+            damage = genInt(10, 1.35, 8), atkInterval = 0.8f, range = 200f, rangeCells = 7f
         ),
         BuildingType.LEI_DRUM to BuildingConfig(
             name = "雷鼓台", desc = "雷电溅射伤害", art = "leigutai", maxLevel = 8,
             hp = genHp(400, 300, 8),
             cost = genCost(500, 400, 0, 1.6, 8), timeSec = genTime(45, 1.4, 8),
-            damage = genInt(28, 1.35, 8), atkInterval = 2.0f, range = 180f, splash = 60f
+            damage = genInt(28, 1.35, 8), atkInterval = 2.0f, range = 180f, rangeCells = 5f, splash = 60f
         ),
         BuildingType.XUANWU_CANNON to BuildingConfig(
             name = "玄龟炮", desc = "远程重炮，伤害极高", art = "xuangui", maxLevel = 8,
             hp = genHp(700, 350, 8),
             cost = genCost(600, 500, 0, 1.6, 8), timeSec = genTime(60, 1.4, 8),
-            damage = genInt(85, 1.35, 8), atkInterval = 3.5f, range = 260f
+            damage = genInt(85, 1.35, 8), atkInterval = 3.5f, range = 260f, rangeCells = 6f
         )
     )
 
@@ -138,6 +226,16 @@ object GameConfig {
 
     fun townHallLevel(state: PlayerState): Int =
         state.buildings.firstOrNull { it.type == BuildingType.TOWN_HALL }?.level ?: 1
+
+    /**
+     * 同类建筑数量上限（按大殿等级）：大殿/异兽巢/祭坛各限一座；
+     * 资源建筑随大殿等级扩容；防御塔上限更高（主力防御）。
+     */
+    fun buildingMaxCount(type: BuildingType, hallLevel: Int): Int = when (type) {
+        BuildingType.TOWN_HALL, BuildingType.BEAST_NEST, BuildingType.ALTAR -> 1
+        BuildingType.JADE_MINE, BuildingType.WOOD_LODGE, BuildingType.DEW_SPRING -> 1 + hallLevel / 2
+        else -> 2 + (hallLevel - 1) / 2
+    }
 
     fun storageCap(state: PlayerState): Resources {
         val cap = STORAGE_CAP[(townHallLevel(state) - 1).coerceIn(0, STORAGE_CAP.lastIndex)]

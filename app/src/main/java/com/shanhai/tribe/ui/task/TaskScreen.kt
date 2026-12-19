@@ -7,11 +7,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,7 +36,7 @@ import com.shanhai.tribe.ui.component.UiBar
 import com.shanhai.tribe.ui.component.UiBarKind
 import com.shanhai.tribe.ui.component.UiBtnStyle
 import com.shanhai.tribe.ui.component.UiButton
-import com.shanhai.tribe.ui.component.UiCard
+import com.shanhai.tribe.ui.component.UiPanel
 import com.shanhai.tribe.ui.component.uiTextStyle
 import com.shanhai.tribe.ui.resStr
 import com.shanhai.tribe.ui.theme.C
@@ -39,7 +44,7 @@ import com.shanhai.tribe.ui.theme.C
 @Composable
 fun TaskScreen(store: GameStore) {
     store.frame
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(
             Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -84,7 +89,8 @@ private fun DailyTasks(store: GameStore) {
         val progress = (s.dailyProgress[id] ?: 0).coerceAtMost(def.target)
         val claimed = id in s.dailyClaimed
         val canClaim = EconomyEngine.canClaimTask(s, id)
-        UiCard(Modifier.fillMaxWidth(), paddingH = 16.dp, paddingV = 12.dp) {
+        // 任务行面板：最小高 72dp，左图标 / 中文字 / 右按钮，内容 padding 水平 28dp 垂直 14dp
+        UiPanel(Modifier.fillMaxWidth().heightIn(min = 72.dp), paddingH = 28.dp, paddingV = 14.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ResIcon("renwu", "任务", size = 34.dp)
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
@@ -118,18 +124,21 @@ private fun Achievements(store: GameStore) {
     Text("达成条件后自动发放奖励", color = C.TEXT_DIM, fontSize = 11.sp)
     for (def in GameConfig.ACHIEVEMENTS) {
         val unlocked = def.id in s.achievements
-        UiCard(Modifier.fillMaxWidth(), paddingH = 16.dp, paddingV = 12.dp) {
+        // 成就行面板：最小高 72dp，左图标 / 中文字 / 右奖励
+        UiPanel(Modifier.fillMaxWidth().heightIn(min = 72.dp), paddingH = 28.dp, paddingV = 14.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ResIcon("chengjiu", "成就", size = 34.dp, dimmed = !unlocked)
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                     Text(def.name, style = uiTextStyle(14.sp, if (unlocked) C.GOLD else C.TEXT, true))
                     Text(def.desc, color = C.TEXT_DIM, fontSize = 11.sp)
                 }
-                Text(
-                    if (unlocked) "✓ ${resStr(def.reward)}" else resStr(def.reward),
-                    color = if (unlocked) C.JADE else C.TEXT_DIM,
-                    fontSize = 11.sp
-                )
+                Box(Modifier.widthIn(min = 120.dp), contentAlignment = Alignment.CenterEnd) {
+                    Text(
+                        if (unlocked) "✓ ${resStr(def.reward)}" else resStr(def.reward),
+                        color = if (unlocked) C.JADE else C.TEXT_DIM,
+                        fontSize = 11.sp
+                    )
+                }
             }
         }
     }

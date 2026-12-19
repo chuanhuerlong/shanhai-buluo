@@ -10,13 +10,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -66,7 +69,7 @@ fun BeastScreen(store: GameStore) {
             BeastType.entries.firstOrNull { GameConfig.isBeastUnlocked(s, it) } ?: BeastType.NINE_TAIL_FOX
         )
     }
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         // 标题栏
         Row(
             Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp),
@@ -91,7 +94,7 @@ fun BeastScreen(store: GameStore) {
                     val pct = if (t.durationMs > 0) (1f - leftMs.toFloat() / t.durationMs).coerceIn(0f, 1f) else 0f
                     val cfg = GameConfig.beastConfig(t.type)
                     val bmp = ArtAssets.beast(LocalContext.current, cfg.art)
-                    UiCard(Modifier.width(160.dp), paddingH = 12.dp, paddingV = 10.dp) {
+                    UiCard(Modifier.width(100.dp), paddingH = 12.dp, paddingV = 10.dp) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (bmp != null) {
                                 Image(bitmap = bmp, contentDescription = null, modifier = Modifier.size(24.dp))
@@ -125,7 +128,7 @@ fun BeastScreen(store: GameStore) {
         Row(Modifier.weight(1f).padding(horizontal = 8.dp)) {
             // 左：异兽列表（ui_card 网格列）
             Column(
-                Modifier.width(190.dp).verticalScroll(rememberScrollState()),
+                Modifier.width(132.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 for (type in BeastType.entries) {
@@ -151,7 +154,7 @@ private fun BeastMiniCard(store: GameStore, type: BeastType, selected: Boolean, 
     val unlocked = GameConfig.isBeastUnlocked(s, type)
     val img = ArtAssets.beast(LocalContext.current, cfg.art)
     UiCard(
-        Modifier.fillMaxWidth()
+        Modifier.width(120.dp)
             .then(if (selected) Modifier.border(2.dp, C.GOLD, RoundedCornerShape(12.dp)) else Modifier)
             .clickable { onClick() },
         paddingH = 12.dp, paddingV = 10.dp

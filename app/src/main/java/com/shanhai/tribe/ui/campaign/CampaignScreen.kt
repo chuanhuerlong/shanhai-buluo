@@ -10,12 +10,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -43,6 +46,7 @@ import com.shanhai.tribe.ui.component.StarsBadge
 import com.shanhai.tribe.ui.component.UiBtnStyle
 import com.shanhai.tribe.ui.component.UiButton
 import com.shanhai.tribe.ui.component.UiPanel
+import com.shanhai.tribe.ui.component.textBacking
 import com.shanhai.tribe.ui.component.uiTextStyle
 import com.shanhai.tribe.ui.theme.C
 import com.shanhai.tribe.ui.theme.buildingColor
@@ -53,7 +57,7 @@ fun CampaignScreen(store: GameStore) {
     val s = store.state
     val totalStars = s.levelStars.values.sum()
     var selectedLevel by remember { mutableStateOf<Int?>(null) }
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(
             Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -130,7 +134,8 @@ private fun LevelNode(store: GameStore, id: Int, onSelect: (Int) -> Unit) {
         Text(
             cfg.name,
             color = if (unlocked) C.TEXT else C.TEXT_DIM,
-            fontSize = 9.sp, maxLines = 1
+            fontSize = 9.sp, maxLines = 1,
+            modifier = Modifier.textBacking(alpha = 0.5f, corner = 4, padH = 4, padV = 1)
         )
         StarsBadge(stars, locked = !unlocked, modifier = Modifier.padding(top = 2.dp), height = 15.dp)
     }

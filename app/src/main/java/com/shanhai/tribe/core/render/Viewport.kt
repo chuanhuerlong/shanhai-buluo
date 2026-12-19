@@ -1,12 +1,31 @@
 package com.shanhai.tribe.core.render
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
 
 /** 设计世界在视口窗口内的等比适配：缩放系数 + 居中偏移 */
 data class WorldFit(val scale: Float, val dx: Float, val dy: Float)
+
+/** 基地相机：绕设计世界中心缩放 + 平移（世界单位） */
+data class Camera(val zoom: Float = 1f, val pan: Offset = Offset.Zero) {
+    /**
+     * 钳制：zoom 限制在 [minZoom, maxZoom]；pan 保证可视窗口不越出设计世界边界，
+     * zoom <= 1 时可视区覆盖整个世界，pan 强制归零。
+     */
+    fun clamped(designW: Float, designH: Float, minZoom: Float, maxZoom: Float): Camera {
+        val z = zoom.coerceIn(minZoom, maxZoom)
+        val k = (1f - 1f / z.coerceAtLeast(1f)).coerceAtLeast(0f)
+        val hw = designW / 2f * k
+        val hh = designH / 2f * k
+        return Camera(z, Offset(pan.x.coerceIn(-hw, hw), pan.y.coerceIn(-hh, hh)))
+    }
+}
 
 /**
  * 统一视口：把"窗口世界"（高固定 1080、宽随屏幕宽高比并钳制 16:9~21:9）等比映射到屏幕。
@@ -90,4 +109,45 @@ fun DrawScope.withWorld(
             }
         }
     }
+}
+
+/**
+ * 背景图按 ContentScale.Crop 语义铺满整个画布：等比放大居中裁切，
+ * 覆盖视口适配/宽高比钳制留下的 letterbox 区域，保证不露黑。
+ * 在世界内容绘制之前调用，世界内容盖在其上。
+ */
+fun DrawScope.drawBgCover(img: ImageBitmap) {
+    val s = maxOf(size.width / img.width, size.height / img.height)
+    val w = img.width * s
+    val h = img.height * s
+    drawImage(
+        img,
+        dstOffset = IntOffset(((size.width - w) / 2f).roundToInt(), ((size.height - h) / 2f).roundToInt()),
+        dstSize = IntSize(w.roundToInt(), h.roundToInt())
+    )
+}
+
+/** 应用视口变换 + 基地相机（先平移后绕世界中心缩放）的绘制块 */
+fun DrawScope.withWorldCamera(
+    vp: Viewport, designW: Float, designH: Float, cam: Camera,
+    topInset: Float = 0f, bottomInset: Float = 0f,
+    block: DrawScope.() -> Unit
+) {
+    withWorld(vp, designW, designH, topInset, bottomInset) {
+        translate(cam.pan.x, cam.pan.y) {
+            scale(cam.zoom, cam.zoom, Offset(designW / 2f, designH / 2f)) {
+                block()
+            }
+        }
+    }
+}
+
+/** 逆相机变换：适配后的世界坐标 → 设计世界坐标（命中测试用） */
+fun Viewport.unapplyCamera(q: Offset, designW: Float, designH: Float, cam: Camera): Offset {
+    val pivotX = designW / 2f
+    val pivotY = designH / 2f
+    return Offset(
+        pivotX + (q.x - cam.pan.x - pivotX) / cam.zoom,
+        pivotY + (q.y - cam.pan.y - pivotY) / cam.zoom
+    )
 }

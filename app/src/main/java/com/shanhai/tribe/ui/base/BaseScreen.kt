@@ -5,7 +5,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,22 +39,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shanhai.tribe.core.config.GameConfig
@@ -56,33 +70,41 @@ import com.shanhai.tribe.core.engine.EconomyEngine
 import com.shanhai.tribe.core.model.BuildingState
 import com.shanhai.tribe.core.model.BuildingType
 import com.shanhai.tribe.core.model.Resources
+import com.shanhai.tribe.core.render.Camera
 import com.shanhai.tribe.core.render.Viewport
+import com.shanhai.tribe.core.render.drawBgCover
 import com.shanhai.tribe.core.render.drawWorldText
-import com.shanhai.tribe.core.render.withWorld
+import com.shanhai.tribe.core.render.drawWorldTextBacked
+import com.shanhai.tribe.core.render.unapplyCamera
+import com.shanhai.tribe.core.render.withWorldCamera
 import com.shanhai.tribe.ui.ArtAssets
 import com.shanhai.tribe.ui.GameStore
+import com.shanhai.tribe.ui.MoveState
+import com.shanhai.tribe.ui.PlaceState
 import com.shanhai.tribe.ui.Screen
 import com.shanhai.tribe.ui.component.CostRow
 import com.shanhai.tribe.ui.component.ResIcon
 import com.shanhai.tribe.ui.component.RoundButton
 import com.shanhai.tribe.ui.component.RoundIconButton
+import com.shanhai.tribe.ui.component.SLICE_RESBAR
 import com.shanhai.tribe.ui.component.UiBar
 import com.shanhai.tribe.ui.component.UiBarKind
-import com.shanhai.tribe.ui.component.UiButton
 import com.shanhai.tribe.ui.component.UiBtnStyle
+import com.shanhai.tribe.ui.component.UiButton
 import com.shanhai.tribe.ui.component.UiCard
-import com.shanhai.tribe.ui.component.NineSliceImage
-import com.shanhai.tribe.ui.component.SLICE_RESBAR
 import com.shanhai.tribe.ui.component.UiPanel
+import com.shanhai.tribe.ui.component.drawNineSlice
 import com.shanhai.tribe.ui.component.drawUiBarWorld
 import com.shanhai.tribe.ui.component.gapStr
 import com.shanhai.tribe.ui.component.rememberShake
+import com.shanhai.tribe.ui.component.textBacking
+import com.shanhai.tribe.ui.component.uiGrayFilter
 import com.shanhai.tribe.ui.component.uiTextStyle
 import com.shanhai.tribe.ui.theme.C
 import com.shanhai.tribe.ui.theme.buildingColor
-import kotlin.math.abs
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
-import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 @Composable
@@ -108,12 +130,13 @@ fun BaseScreen(store: GameStore) {
                 TopBar(store, onAdd = { buildPanelOpen = true })
                 Spacer(Modifier.weight(1f))
                 when {
-                    store.buildMode != null -> BuildModeBar(store)
+                    store.place != null -> PlaceModeBar(store)
+                    store.move != null -> MoveModeBar(store)
                     sel != null -> BuildingInfoPanel(store, sel)
                     buildPanelOpen -> BuildPanel(
                         store,
                         onPick = { type ->
-                            store.buildMode = type
+                            store.startPlace(type)
                             buildPanelOpen = false
                         },
                         onClose = { buildPanelOpen = false }
@@ -122,7 +145,13 @@ fun BaseScreen(store: GameStore) {
                 }
             }
         }
-        store.buildMode?.let { type ->
+        // 顶部操作提示（放置/移动模式）
+        val hint = when {
+            store.place != null -> "拖动预览至目标位置 · 点 ✓ 确认 / ✕ 取消"
+            store.move != null -> "移动中：松手落位 · 点空白处或「取消」退出"
+            else -> null
+        }
+        if (hint != null) {
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -132,7 +161,7 @@ fun BaseScreen(store: GameStore) {
                 color = C.PANEL
             ) {
                 Text(
-                    "点击空地放置「${GameConfig.buildingConfig(type).name}」",
+                    hint,
                     color = C.GOLD,
                     fontSize = 14.sp,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
@@ -158,15 +187,19 @@ private fun TopBar(store: GameStore, onAdd: () -> Unit) {
         // 左：玩家头像 + 等级（部落等级 = 大殿等级）
         RoundButton("山", size = 44.dp, fontSize = 18.sp, onClick = { store.showToast("部落首领") })
         val hallLv = s.buildings.firstOrNull { it.type == BuildingType.TOWN_HALL }?.level ?: 1
-        Text("Lv.$hallLv", style = uiTextStyle(14.sp, C.GOLD, true), modifier = Modifier.padding(start = 6.dp))
-        Spacer(Modifier.width(12.dp))
-        // 中：资源条 ×3（图标 + 数字 + 加号）
-        ResBar("lingyu", "灵玉", s.resources.jade, cap.jade, prod.jade, Modifier.weight(1f), onAdd)
-        Spacer(Modifier.width(8.dp))
-        ResBar("lingmu", "灵木", s.resources.wood, cap.wood, prod.wood, Modifier.weight(1f), onAdd)
-        Spacer(Modifier.width(8.dp))
-        ResBar("linglu", "灵露", s.resources.dew, cap.dew, prod.dew, Modifier.weight(1f), onAdd)
-        Spacer(Modifier.width(12.dp))
+        Text(
+            "Lv.$hallLv",
+            style = uiTextStyle(14.sp, C.GOLD, true),
+            modifier = Modifier.padding(start = 6.dp).textBacking(alpha = 0.55f, corner = 5, padH = 5, padV = 1)
+        )
+        Spacer(Modifier.weight(1f))
+        // 中：资源条 ×3（宽度随内容自适应，最小 150dp，数字不溢出）
+        ResBar("lingyu", "灵玉", s.resources.jade, cap.jade, prod.jade, onAdd)
+        Spacer(Modifier.width(10.dp))
+        ResBar("lingmu", "灵木", s.resources.wood, cap.wood, prod.wood, onAdd)
+        Spacer(Modifier.width(10.dp))
+        ResBar("linglu", "灵露", s.resources.dew, cap.dew, prod.dew, onAdd)
+        Spacer(Modifier.weight(1f))
         // 右：设置圆形按钮
         RoundButton("设", size = 44.dp, fontSize = 16.sp, onClick = { store.showToast("设置功能开发中") })
     }
@@ -179,169 +212,555 @@ private fun ResBar(
     value: Int,
     cap: Int,
     perHour: Int,
-    mod: Modifier,
     onAdd: () -> Unit
 ) {
     val bmp = ArtAssets.ui(LocalContext.current, "resource_bar")
-    Box(mod.height(40.dp)) {
-        if (bmp != null) {
-            NineSliceImage(bmp, SLICE_RESBAR, Modifier.fillMaxSize())
-        } else {
-            Box(Modifier.fillMaxSize().background(C.PANEL, RoundedCornerShape(12.dp)))
-        }
-        Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-            ResIcon(iconId, name, size = 20.dp)
-            Column(Modifier.weight(1f).padding(start = 6.dp)) {
-                Text("$value/$cap", style = uiTextStyle(16.sp, C.TEXT, true), maxLines = 1)
-                Text("+$perHour/时", color = C.TEXT_DIM, fontSize = 9.sp)
+    Row(
+        Modifier
+            .widthIn(min = 150.dp)
+            .height(40.dp)
+            .drawBehind {
+                if (bmp != null) drawNineSlice(bmp, SLICE_RESBAR) else drawRect(C.PANEL)
             }
-            Text(
-                "+",
-                style = uiTextStyle(16.sp, C.GOLD, true),
-                modifier = Modifier.clickable { onAdd() }.padding(horizontal = 6.dp)
-            )
+            .padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ResIcon(iconId, name, size = 20.dp)
+        Column(Modifier.padding(start = 6.dp)) {
+            Text("$value/$cap", style = uiTextStyle(16.sp, C.TEXT, true), maxLines = 1, softWrap = false)
+            Text("+$perHour/时", color = C.TEXT_DIM, fontSize = 9.sp, maxLines = 1)
         }
+        Text(
+            "+",
+            style = uiTextStyle(16.sp, C.GOLD, true),
+            modifier = Modifier.clickable { onAdd() }.padding(horizontal = 6.dp)
+        )
     }
 }
 
-// ---------------- 基地画布 ----------------
+// ---------------- 基地画布：手势 ----------------
+//
+// 手势分工（普通状态）：单指平移 / 双指缩放 → detectTransformGestures；
+// 点选 → detectTapGestures；长按 350ms（位移 ≤ 12dp）→ 自定义手势块进入移动模式。
+// 移动模式下：长按手势块消费全部事件（相机禁用），主指拖动吸附、第二指点空白取消、松手落位。
+// 放置模式下：单指拖动预览、双指缩放+平移相机（自定义块接管），点选命中 ✓/✕ 或移动预览。
 
 @Composable
 private fun BaseCanvas(store: GameStore, tm: TextMeasurer, context: Context) {
+    val density = LocalDensity.current
+    val longPressSlopPx = with(density) { GameConfig.LONG_PRESS_SLOP_DP.dp.toPx() }
+    val placing = store.place != null
+    val moving = store.move != null
     Canvas(
-        Modifier.fillMaxSize().pointerInput(Unit) {
-            detectTapGestures { off ->
-                val vp = Viewport.create(size.width.toFloat(), size.height.toFloat())
-                val w = vp.screenToWorld(off.x, off.y, GameConfig.BASE_W, GameConfig.BASE_H)
-                val vx = w.x
-                val vy = w.y
-                // 先判断是否点到建筑
-                val hit = store.state.buildings.firstOrNull {
-                    val p = GameConfig.SLOT_POS.getOrNull(it.slot) ?: return@firstOrNull false
-                    abs(vx - p.first) <= 40f && vy >= GameConfig.GROUND_Y - 95f && vy <= GameConfig.GROUND_Y + 12f
-                }
-                if (hit != null) {
-                    store.buildMode = null
-                    store.selectedBuildingUid = hit.uid
-                    return@detectTapGestures
-                }
-                // 建造模式下点击空槽放置
-                store.buildMode?.let { type ->
-                    val slot = GameConfig.SLOT_POS.indexOfFirst { (sx, _) ->
-                        abs(vx - sx) <= 40f && abs(vy - GameConfig.GROUND_Y) <= 46f
+        Modifier.fillMaxSize()
+            .pointerInput(placing, moving) {
+                when {
+                    placing -> placeModeGestures(store)
+                    moving -> {} // 移动模式：相机禁用，拖拽由长按手势块接管
+                    else -> detectTransformGestures { _, pan, zoom, _ ->
+                        val cam = Camera(store.camZoom * zoom, store.camPan + pan)
+                            .clamped(GameConfig.BASE_W, GameConfig.BASE_H, GameConfig.CAM_ZOOM_MIN, GameConfig.CAM_ZOOM_MAX)
+                        store.camZoom = cam.zoom
+                        store.camPan = cam.pan
                     }
-                    if (slot >= 0) store.build(type, slot)
                 }
             }
-        }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val downPos = down.position
+                    val downNanos = System.nanoTime()
+                    var moveGesturing = false
+                    var otherActive = false
+                    while (true) {
+                        // 手指静止时无指针事件：用超时等待驱动 350ms 长按计时
+                        val event = if (!moveGesturing) {
+                            val remainMs = (GameConfig.LONG_PRESS_MS -
+                                (System.nanoTime() - downNanos) / 1_000_000L).coerceAtLeast(1L)
+                            withTimeoutOrNull(remainMs) { awaitPointerEvent() }
+                        } else {
+                            awaitPointerEvent()
+                        }
+                        if (event == null) {
+                            // 350ms 静止到期：命中建筑则进入移动模式，否则放弃接管
+                            if (store.place == null && store.move == null && onLongPress(store, downPos, size)) {
+                                moveGesturing = true
+                                continue
+                            }
+                            break
+                        }
+                        val main = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (moveGesturing) {
+                            // 移动模式（本手势触发）：消费全部事件，屏蔽平移/缩放/点选
+                            event.changes.forEach { it.consume() }
+                            if (!main.pressed) {
+                                store.dropMove()
+                                break
+                            }
+                            val other = event.changes.firstOrNull { it.id != down.id && it.pressed }
+                            if (other != null) {
+                                if (!otherActive) {
+                                    otherActive = true
+                                    // 第二指点空白：取消移动（建筑回原位）
+                                    if (!hitMovingPreview(store, other.position, size)) {
+                                        store.cancelMove()
+                                        break
+                                    }
+                                }
+                            } else {
+                                otherActive = false
+                                onMoveDrag(store, main.position, size)
+                            }
+                            continue
+                        }
+                        // 长按检测阶段
+                        if (!main.pressed) break // 快速抬起 → 点选由 tap 块处理
+                        if (event.changes.any { it.isConsumed }) break // 平移/缩放手势已接管
+                        val dist = (main.position - downPos).getDistance()
+                        if (dist > longPressSlopPx) break // 位移超阈值 → 视为平移
+                        if (System.nanoTime() - downNanos >= GameConfig.LONG_PRESS_MS * 1_000_000L) {
+                            if (store.place == null && store.move == null && onLongPress(store, main.position, size)) {
+                                moveGesturing = true
+                                event.changes.forEach { it.consume() }
+                            } else {
+                                break // 长按落空（无建筑/模式冲突）：不再接管
+                            }
+                        }
+                    }
+                }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures { off ->
+                    when {
+                        store.place != null -> onPlaceTap(store, off, size)
+                        store.move == null -> onBaseTap(store, off, size)
+                    }
+                }
+            }
     ) {
         val vp = Viewport.create(size.width, size.height)
-        withWorld(vp, GameConfig.BASE_W, GameConfig.BASE_H) {
+        // 背景图按 Crop 铺满整个画布（作外围远景，覆盖视口适配留下的 letterbox 带）
+        ArtAssets.background(context, GameConfig.BASE_BG)?.let { drawBgCover(it) }
+        withWorldCamera(vp, GameConfig.BASE_W, GameConfig.BASE_H, Camera(store.camZoom, store.camPan)) {
             drawScene(store, tm, context)
         }
     }
 }
 
+/** 放置模式：单指拖动预览，双指缩放+平移相机（本块消费事件，屏蔽点选误触） */
+private suspend fun PointerInputScope.placeModeGestures(store: GameStore) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val startPos = down.position
+        var dragStarted = false
+        while (true) {
+            val event = awaitPointerEvent()
+            val pressed = event.changes.filter { it.pressed }
+            if (pressed.isEmpty()) break
+            if (pressed.size >= 2) {
+                dragStarted = true
+                val cam = Camera(
+                    store.camZoom * event.calculateZoom(),
+                    store.camPan + event.calculatePan()
+                ).clamped(GameConfig.BASE_W, GameConfig.BASE_H, GameConfig.CAM_ZOOM_MIN, GameConfig.CAM_ZOOM_MAX)
+                store.camZoom = cam.zoom
+                store.camPan = cam.pan
+                event.changes.forEach { it.consume() }
+            } else {
+                val c = pressed.first()
+                if (!dragStarted) {
+                    dragStarted = (c.position - startPos).getDistance() > viewConfiguration.touchSlop
+                }
+                if (dragStarted) {
+                    onPlaceDrag(store, c.position, size)
+                    c.consume()
+                }
+            }
+        }
+    }
+}
+
+/** 屏幕坐标 → 世界坐标（含相机逆变换） */
+private fun canvasToWorld(off: Offset, canvasSize: IntSize, store: GameStore): Offset {
+    val vp = Viewport.create(canvasSize.width.toFloat(), canvasSize.height.toFloat())
+    val q = vp.screenToWorld(off.x, off.y, GameConfig.BASE_W, GameConfig.BASE_H)
+    return vp.unapplyCamera(q, GameConfig.BASE_W, GameConfig.BASE_H, Camera(store.camZoom, store.camPan))
+}
+
+/** 世界点吸附：以占地中心对齐网格，返回左上格 */
+private fun snapToGrid(p: Offset, fw: Int, fh: Int): Pair<Int, Int> {
+    val (gxf, gyf) = GameConfig.worldToGridF(p.x, p.y)
+    return (gxf - (fw - 1) / 2f).roundToInt() to (gyf - (fh - 1) / 2f).roundToInt()
+}
+
+private fun onBaseTap(store: GameStore, off: Offset, canvasSize: IntSize) {
+    val p = canvasToWorld(off, canvasSize, store)
+    // 建筑命中（排序靠前的优先）
+    val hit = store.state.buildings
+        .filter { it.placed() }
+        .sortedByDescending { it.gridX + it.gridY }
+        .firstOrNull { hitBuilding(it, p.x, p.y) }
+    store.selectedBuildingUid = hit?.uid
+}
+
+/** 长按：命中建筑则进入移动模式。返回是否已接管手势 */
+private fun onLongPress(store: GameStore, off: Offset, canvasSize: IntSize): Boolean {
+    val p = canvasToWorld(off, canvasSize, store)
+    val hit = store.state.buildings
+        .filter { it.placed() }
+        .sortedByDescending { it.gridX + it.gridY }
+        .firstOrNull { hitBuilding(it, p.x, p.y) } ?: return false
+    store.startMove(hit.uid)
+    return true
+}
+
+private fun onMoveDrag(store: GameStore, off: Offset, canvasSize: IntSize) {
+    val m = store.move ?: return
+    val b = store.state.buildings.firstOrNull { it.uid == m.uid } ?: return
+    val p = canvasToWorld(off, canvasSize, store)
+    val (fw, fh) = GameConfig.footprintOf(b)
+    val (gx, gy) = snapToGrid(p, fw, fh)
+    store.moveDragTo(gx, gy)
+}
+
+/** 第二指落点是否命中移动中的建筑（命中则忽略该指，不取消移动） */
+private fun hitMovingPreview(store: GameStore, off: Offset, canvasSize: IntSize): Boolean {
+    val m = store.move ?: return false
+    val b = store.state.buildings.firstOrNull { it.uid == m.uid } ?: return false
+    val p = canvasToWorld(off, canvasSize, store)
+    val (fw, fh) = GameConfig.footprintOf(b)
+    val (gxf, gyf) = GameConfig.worldToGridF(p.x, p.y)
+    return gxf >= m.curGX - 0.5f && gxf <= m.curGX + fw - 0.5f &&
+        gyf >= m.curGY - 0.5f && gyf <= m.curGY + fh - 0.5f
+}
+
+private fun onPlaceDrag(store: GameStore, off: Offset, canvasSize: IntSize) {
+    val place = store.place ?: return
+    val p = canvasToWorld(off, canvasSize, store)
+    val (fw, fh) = GameConfig.footprint(place.type)
+    val (gx, gy) = snapToGrid(p, fw, fh)
+    store.movePlaceTo(gx, gy)
+}
+
+/** 放置模式点选：命中跟随预览的 ✓/✕ 按钮则确认/取消，否则预览移到该格 */
+private fun onPlaceTap(store: GameStore, off: Offset, canvasSize: IntSize) {
+    val place = store.place ?: return
+    val p = canvasToWorld(off, canvasSize, store)
+    val (cc, cd) = placeButtonsWorld(place)
+    if ((p - cc).getDistance() <= GameConfig.PLACE_BTN_R * 1.4f) {
+        store.confirmPlace()
+        return
+    }
+    if ((p - cd).getDistance() <= GameConfig.PLACE_BTN_R * 1.4f) {
+        store.cancelPlace()
+        return
+    }
+    val (fw, fh) = GameConfig.footprint(place.type)
+    val (gx, gy) = snapToGrid(p, fw, fh)
+    store.movePlaceTo(gx, gy)
+}
+
+/** 确认/取消按钮世界坐标（跟随预览，位于占地平台左右两肩上方） */
+private fun placeButtonsWorld(place: PlaceState): Pair<Offset, Offset> {
+    val (fw, fh) = GameConfig.footprint(place.type)
+    val (cx, cy) = GameConfig.gridToWorld(place.gx + (fw - 1) / 2f, place.gy + (fh - 1) / 2f)
+    val (hw, hh) = GameConfig.TILE_W * (fw + fh) / 4f to GameConfig.TILE_H * (fw + fh) / 4f
+    return Offset(cx - hw - GameConfig.PLACE_BTN_R - 8f, cy - hh - GameConfig.PLACE_BTN_R - 8f) to
+        Offset(cx + hw + GameConfig.PLACE_BTN_R + 8f, cy - hh - GameConfig.PLACE_BTN_R - 8f)
+}
+
+private fun hitBuilding(b: BuildingState, wx: Float, wy: Float): Boolean {
+    val (fw, fh) = GameConfig.footprintOf(b)
+    val (gxf, gyf) = GameConfig.worldToGridF(wx, wy)
+    return gxf >= b.gridX - 0.5f && gxf <= b.gridX + fw - 0.5f &&
+        gyf >= b.gridY - 0.5f && gyf <= b.gridY + fh - 0.5f
+}
+
+// ---------------- 基地画布：场景绘制 ----------------
+
 private fun DrawScope.drawScene(store: GameStore, tm: TextMeasurer, context: Context) {
     // 在绘制块内订阅帧状态：Canvas 仅在绘制块读取的快照状态变化时重绘
     store.frame
     val now = System.currentTimeMillis()
-    // 章节背景（青丘）：地面线在素材 82% 高度处，对齐世界 GROUND_Y
-    val bg = ArtAssets.background(context, GameConfig.BASE_BG)
-    if (bg != null) {
-        val k = GameConfig.GROUND_Y / (bg.height * 0.82f)
-        withTransform({
-            translate((GameConfig.BASE_W - bg.width * k) / 2f, 0f)
-            scale(k, k, Offset.Zero)
-        }) {
-            drawImage(bg)
-        }
-    } else {
-        drawRect(
-            Brush.verticalGradient(listOf(Color(0xFF35536B), Color(0xFF22384A))),
-            size = Size(GameConfig.BASE_W, GameConfig.GROUND_Y)
-        )
-        drawCircle(Color(0x44FFE9B0), radius = 46f, center = Offset(GameConfig.BASE_W - 150f, 84f))
-        val m = Path().apply {
-            moveTo(0f, GameConfig.GROUND_Y)
-            lineTo(170f, 210f); lineTo(330f, GameConfig.GROUND_Y)
-            lineTo(560f, 170f); lineTo(800f, GameConfig.GROUND_Y)
-            lineTo(1050f, 230f); lineTo(GameConfig.BASE_W, GameConfig.GROUND_Y)
-            close()
-        }
-        drawPath(m, Color(0xFF24384A))
-    }
-    // 地面
-    drawRect(C.GROUND, topLeft = Offset(0f, GameConfig.GROUND_Y), size = Size(GameConfig.BASE_W, GameConfig.BASE_H - GameConfig.GROUND_Y))
-    drawRect(C.GROUND_DARK, topLeft = Offset(0f, GameConfig.GROUND_Y + 22f), size = Size(GameConfig.BASE_W, GameConfig.BASE_H - GameConfig.GROUND_Y - 22f))
-    // 槽位
-    val occupied = store.state.buildings.map { it.slot }.toSet()
-    GameConfig.SLOT_POS.forEachIndexed { i, (x, y) ->
-        val active = store.buildMode != null && i !in occupied
-        drawCircle(
-            color = if (active) Color(0x99FFFFFF) else Color(0x22FFFFFF),
-            radius = 22f, center = Offset(x, y),
-            style = Stroke(1.6f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 7f)))
+    // 40×40 草砖岛 + 网格 + 泥土边缘（预渲染位图，按岛包围盒贴回世界）
+    GroundRenderer.baseGround(context)?.let { bmp ->
+        val (minX, minY, w, h) = GroundRenderer.islandRect()
+        drawImage(
+            bmp,
+            dstOffset = IntOffset(minX.roundToInt(), minY.roundToInt()),
+            dstSize = IntSize(w.roundToInt(), h.roundToInt())
         )
     }
-    // 建筑
-    store.state.buildings.forEach { drawBuilding(it, now, tm, context) }
+    // 装饰（避开建筑占地，按格哈希确定性散布）
+    drawDecor(store, context)
+    // 建筑：后 → 前，选中建筑最后绘制（压顶显示）；移动中的建筑跳过原位
+    val selUid = store.selectedBuildingUid
+    val moving = store.move
+    store.state.buildings
+        .filter { it.placed() && it.uid != moving?.uid }
+        .sortedBy { it.gridX + it.gridY }
+        .forEach { drawBuildingIso(it, now, tm, context, it.uid == selUid) }
+    // 移动预览（最上层）：绿/红占格 + 放大建筑 + 深投影；回弹动画滑回原位
+    moving?.let { m ->
+        store.state.buildings.firstOrNull { it.uid == m.uid }?.let { b ->
+            drawMovePreview(store, b, m, now, tm, context)
+        }
+    }
+    // 放置预览（最上层）：绿/红占格 + 半透明建筑 + 跟随按钮
+    store.place?.let { p -> drawPlacePreview(store, p, now, tm, context) }
 }
 
-private fun DrawScope.drawBuilding(b: BuildingState, now: Long, tm: TextMeasurer, context: Context) {
-    val (cx, cy) = GameConfig.SLOT_POS.getOrNull(b.slot) ?: return
-    val w = if (b.type == BuildingType.TOWN_HALL) 126f else 88f
+private fun DrawScope.drawDecor(store: GameStore, context: Context) {
+    val occupied = store.state.buildings.filter { it.placed() }
+    fun blocked(gx: Int, gy: Int): Boolean = occupied.any { b ->
+        val (fw, fh) = GameConfig.footprintOf(b)
+        gx >= b.gridX && gx < b.gridX + fw && gy >= b.gridY && gy < b.gridY + fh
+    }
+    for (gy in 1 until GameConfig.GRID_N - 1) {
+        for (gx in 1 until GameConfig.GRID_N - 1) {
+            if (blocked(gx, gy)) continue
+            val h = ((gx * 73856093) xor (gy * 19349663)) and 0x7FFFFFFF
+            when {
+                h % 89 == 0 -> drawDecorArt(context, "decor_pine", gx, gy, 1.7f)
+                h % 97 == 0 -> drawDecorArt(context, "decor_rock", gx, gy, 1.0f)
+                h % 83 == 0 -> drawDecorArt(context, "decor_bush", gx, gy, 1.3f)
+                h % 79 == 0 -> drawDecorArt(context, "decor_peach", gx, gy, 1.6f)
+                h % 73 == 0 -> drawDecorArt(context, "decor_bamboo", gx, gy, 1.6f)
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawDecorArt(context: Context, id: String, gx: Int, gy: Int, mult: Float) {
+    val img = ArtAssets.tile(context, id) ?: return
+    val (cx, cy) = GameConfig.gridToWorld(gx, gy)
+    val w = GameConfig.TILE_W * mult
+    val h = GameConfig.TILE_ART_H * mult
+    withTransform({
+        translate(cx, cy + GameConfig.TILE_H / 2f)
+        scale(w / img.width, h / img.height, Offset.Zero)
+        translate(-img.width / 2f, -img.height.toFloat())
+    }) {
+        drawImage(img)
+    }
+}
+
+/** 绿/红占格预览：合法绿色半透明，冲突/越界红色 */
+private fun DrawScope.drawFootprint(gx: Int, gy: Int, fw: Int, fh: Int, ok: Boolean) {
+    val fill = if (ok) Color(0x5050C878) else Color(0x50E05050)
+    for (dy in 0 until fh) {
+        for (dx in 0 until fw) {
+            val (tx, ty) = GameConfig.gridToWorld(gx + dx, gy + dy)
+            val cell = footprintCell(tx, ty)
+            drawPath(cell, fill)
+        }
+    }
+}
+
+/** 占位描边（叠加在预览贴图上方，保证绿/红信号始终可见） */
+private fun DrawScope.drawFootprintStroke(gx: Int, gy: Int, fw: Int, fh: Int, ok: Boolean) {
+    val edge = if (ok) Color(0xFF50C878) else Color(0xFFE05050)
+    for (dy in 0 until fh) {
+        for (dx in 0 until fw) {
+            val (tx, ty) = GameConfig.gridToWorld(gx + dx, gy + dy)
+            drawPath(footprintCell(tx, ty), edge, style = Stroke(2f))
+        }
+    }
+}
+
+private fun footprintCell(tx: Float, ty: Float): Path = Path().apply {
+    moveTo(tx, ty - GameConfig.TILE_H / 2f)
+    lineTo(tx + GameConfig.TILE_W / 2f, ty)
+    lineTo(tx, ty + GameConfig.TILE_H / 2f)
+    lineTo(tx - GameConfig.TILE_W / 2f, ty)
+    close()
+}
+
+private fun DrawScope.drawBuildingIso(
+    b: BuildingState,
+    now: Long,
+    tm: TextMeasurer,
+    context: Context,
+    selected: Boolean = false,
+    lifted: Boolean = false,
+    alpha: Float = 1f
+) {
+    val cfg = GameConfig.buildingConfig(b.type)
+    val (fw, fh) = GameConfig.footprintOf(b)
+    val (cx, cy) = GameConfig.buildingCenter(b)
+    val (hw, hh) = GameConfig.buildingSlabHalf(b)
     val t = now / 1000f
 
-    // 受击抖动：±3 世界像素，uid 做相位（不用 Random）
-    val jx = if (b.hitFlash > 0f) 3f * b.hitFlash * sin(now * 0.045 + b.uid * 2.17).toFloat() else 0f
-    val jy = if (b.hitFlash > 0f) 3f * b.hitFlash * cos(now * 0.038 + b.uid * 1.61).toFloat() else 0f
     // 施工生长：按进度 0.6→1
     val pct = if (b.buildStartAt > 0) ((now - b.buildStartAt).toFloat() / b.buildDurationMs).coerceIn(0f, 1f) else 1f
     val growth = if (b.buildStartAt > 0) 0.6f + 0.4f * pct else 1f
-    // 建造/升级完成 pop：400ms 正弦脉冲 1→1.1→1，脉冲结束后恒为 1
+    // 建造/升级完成 pop：400ms 正弦脉冲 1→1.1→1
     val pop = if (b.popStartAt > 0L) {
         1f + 0.1f * sin((PI * (now - b.popStartAt).coerceIn(0L, 400L) / 400f).toFloat()).toFloat()
     } else 1f
-    val total = growth * pop
+    val total = growth * pop * (if (lifted) GameConfig.MOVE_LIFT_SCALE else 1f)
     // 待机光效：alpha 微脉冲 ≤±5%，uid 相位错开各栋
     val glow = 1f + 0.05f * sin(t * 1.2f + b.uid * 0.7f)
 
-    // 底座阴影
-    drawOval(Color(0x33000000), topLeft = Offset(cx + jx - w * 0.42f * growth, cy - 8f), size = Size(w * 0.84f * growth, 16f))
-    // 贴图（脚底锚点）
-    val img = ArtAssets.building(context, GameConfig.buildingConfig(b.type).art)
+    // 移动/放置离地：加深投影（底座周围阴影环 + 底座变暗）
+    if (lifted) {
+        drawOval(
+            Color(0x40000000),
+            topLeft = Offset(cx - hw - 18f, cy - hh - 16f),
+            size = Size((hw + 18f) * 2f, (hh + 16f) * 2f)
+        )
+    }
+
+    // 占位底座（平行四边形平台，超出占地半格作视觉外沿）
+    val slab = Path().apply {
+        moveTo(cx, cy - hh - 7f)
+        lineTo(cx + hw + 7f, cy)
+        lineTo(cx, cy + hh + 7f)
+        lineTo(cx - hw - 7f, cy)
+        close()
+    }
+    drawPath(slab, when {
+        lifted -> Color(0x80302818)
+        selected -> Color(0x66D9B36A)
+        else -> Color(0x50443626)
+    })
+    drawPath(slab, if (selected && !lifted) C.GOLD else Color(0x66352818), style = Stroke(2f))
+
+    // 等距贴图：底边对齐到底座前角（建筑脚底锚点），宽度按占位宽
+    val artW = GameConfig.TILE_W * fw * total
+    val img = ArtAssets.buildingIso(context, cfg.art)
+    val artH = if (img != null) artW * img.height / img.width else artW * 0.62f
     if (img != null) {
         withTransform({
-            translate(cx + jx, cy + jy)
-            scale(w * total / img.width, w * total / img.height, Offset.Zero)
+            translate(cx, cy + hh)
+            scale(artW / img.width, artH / img.height, Offset.Zero)
             translate(-img.width / 2f, -img.height.toFloat())
         }) {
-            drawImage(img, alpha = glow)
+            drawImage(img, alpha = glow * alpha)
         }
     } else {
         drawRoundRect(
             buildingColor(b.type),
-            topLeft = Offset(cx + jx - w * total / 2f, cy + jy - w * 0.75f * total),
-            size = Size(w * total, w * 0.75f * total),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f)
+            topLeft = Offset(cx - artW / 2f, cy + hh - artH),
+            size = Size(artW, artH),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f),
+            alpha = glow * alpha
         )
     }
 
     // 施工/升级进行中：头顶进度条 + 倒计时
-    if (b.buildStartAt > 0) {
-        val pct = ((now - b.buildStartAt).toFloat() / b.buildDurationMs).coerceIn(0f, 1f)
+    if (b.buildStartAt > 0 && !lifted) {
         val leftSec = ((b.buildDurationMs - (now - b.buildStartAt)) / 1000).coerceAtLeast(0)
-        drawRect(Color(0x88000000), topLeft = Offset(cx - w / 2f, cy - w), size = Size(w, w))
         val pImg = ArtAssets.ui(context, "progress_bar")
-        drawUiBarWorld(pImg, cx, cy - w - 26f, 64f, 18f, pct)
-        drawWorldText(tm, "${leftSec}s", cx, cy - w - 40f, 11.sp, C.GOLD, true)
+        drawUiBarWorld(pImg, cx, cy - hh - 46f, 110f, 20f, pct)
+        drawWorldText(tm, "${leftSec}s", cx, cy - hh - 62f, 13.sp, C.GOLD, true)
     }
 
-    // 名称与等级
-    drawWorldText(tm, GameConfig.buildingConfig(b.type).name, cx, cy + 26f, 11.sp, C.TEXT)
+    // 平时：小等级徽章（未选中时显示）
+    if (!selected && !lifted && b.buildStartAt <= 0) {
+        val bx = cx + hw + 8f
+        val by = cy - 6f
+        drawCircle(Color(0xE01E232E), radius = 13f, center = Offset(bx, by))
+        drawCircle(C.GOLD, radius = 13f, center = Offset(bx, by), style = Stroke(1.5f))
+        val layout = tm.measure(
+            AnnotatedString("${b.level}"),
+            TextStyle(color = C.GOLD, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        )
+        drawText(layout, topLeft = Offset(bx - layout.size.width / 2f, by - layout.size.height / 2f))
+    }
+
+    if (!selected) return
+
+    // 选中：占格菱形高亮 + 防御塔射程圈 + 名称/等级标签
+    for (dy in 0 until fh) {
+        for (dx in 0 until fw) {
+            val (tx, ty) = GameConfig.gridToWorld(b.gridX + dx, b.gridY + dy)
+            val cell = Path().apply {
+                moveTo(tx, ty - GameConfig.TILE_H / 2f)
+                lineTo(tx + GameConfig.TILE_W / 2f, ty)
+                lineTo(tx, ty + GameConfig.TILE_H / 2f)
+                lineTo(tx - GameConfig.TILE_W / 2f, ty)
+                close()
+            }
+            drawPath(cell, Color(0x40FFD76A))
+            drawPath(cell, C.GOLD, style = Stroke(1.6f))
+        }
+    }
+    if (cfg.rangeCells > 0f) {
+        val rw = GameConfig.TILE_W * GameConfig.SQRT2 * cfg.rangeCells
+        val rh = GameConfig.TILE_H * GameConfig.SQRT2 * cfg.rangeCells
+        drawOval(Color(0x2EFF9A3C), topLeft = Offset(cx - rw / 2f, cy - rh / 2f), size = Size(rw, rh))
+        drawOval(Color(0xAAFF9A3C), topLeft = Offset(cx - rw / 2f, cy - rh / 2f), size = Size(rw, rh), style = Stroke(2f))
+    }
+    // 选中：名称/等级标签锚在建筑顶部上方（脚底下方会被信息面板遮挡）；
+    // 施工中不显示标签，头顶进度条/倒计时已表明身份
     if (b.buildStartAt <= 0) {
-        drawWorldText(tm, "Lv.${b.level}", cx, cy - w - 10f, 11.sp, C.GOLD, bold = true)
+        drawWorldTextBacked(tm, cfg.name, cx, cy + hh - artH - 34f, 17.sp, C.TEXT)
+        drawWorldTextBacked(tm, "Lv.${b.level}", cx, cy + hh - artH - 10f, 14.sp, C.GOLD, bold = true)
+    }
+}
+
+private fun DrawScope.drawPlacePreview(
+    store: GameStore,
+    p: PlaceState,
+    now: Long,
+    tm: TextMeasurer,
+    context: Context
+) {
+    val (fw, fh) = GameConfig.footprint(p.type)
+    val ok = EconomyEngine.canPlaceAt(store.state, p.type, p.gx, p.gy)
+    drawFootprint(p.gx, p.gy, fw, fh, ok)
+    val ghost = BuildingState(
+        uid = -1, type = p.type, level = 1,
+        gridX = p.gx, gridY = p.gy, footprintW = fw, footprintH = fh
+    )
+    drawBuildingIso(ghost, now, tm, context, selected = false, lifted = true, alpha = 0.8f)
+    drawFootprintStroke(p.gx, p.gy, fw, fh, ok)
+    // 确认/取消按钮（跟随预览）
+    val (cc, cd) = placeButtonsWorld(p)
+    drawPlaceBtn(cc, isConfirm = true)
+    drawPlaceBtn(cd, isConfirm = false)
+}
+
+private fun DrawScope.drawMovePreview(
+    store: GameStore,
+    b: BuildingState,
+    m: MoveState,
+    now: Long,
+    tm: TextMeasurer,
+    context: Context
+) {
+    val (fw, fh) = GameConfig.footprintOf(b)
+    if (m.revertAt > 0L) {
+        // 回弹动画：从落点滑回原位（缓出），结束后由帧循环清空移动状态
+        val t = ((now - m.revertAt).toFloat() / GameConfig.MOVE_REVERT_MS).coerceIn(0f, 1f)
+        val e = t * t
+        val gx = m.revertFromGX + (m.fromGX - m.revertFromGX) * e
+        val gy = m.revertFromGY + (m.fromGY - m.revertFromGY) * e
+        drawFootprint(gx.roundToInt(), gy.roundToInt(), fw, fh, ok = false)
+        drawBuildingIso(b.copy(gridX = gx.roundToInt(), gridY = gy.roundToInt()), now, tm, context, lifted = true)
+        drawFootprintStroke(gx.roundToInt(), gy.roundToInt(), fw, fh, ok = false)
+        return
+    }
+    val ok = EconomyEngine.canPlaceAt(store.state, b.type, m.curGX, m.curGY, ignoreUid = b.uid)
+    drawFootprint(m.curGX, m.curGY, fw, fh, ok)
+    drawBuildingIso(b.copy(gridX = m.curGX, gridY = m.curGY), now, tm, context, lifted = true)
+    drawFootprintStroke(m.curGX, m.curGY, fw, fh, ok)
+}
+
+/** 跟随预览的圆形确认(✓)/取消(✕)按钮（世界坐标） */
+private fun DrawScope.drawPlaceBtn(c: Offset, isConfirm: Boolean) {
+    val col = if (isConfirm) Color(0xFF3E8E5A) else Color(0xFFC94B4B)
+    drawCircle(Color(0xE01E232E), radius = GameConfig.PLACE_BTN_R + 2f, center = c)
+    drawCircle(col, radius = GameConfig.PLACE_BTN_R, center = c)
+    drawCircle(Color.White, radius = GameConfig.PLACE_BTN_R, center = c, style = Stroke(2f))
+    val r = GameConfig.PLACE_BTN_R * 0.45f
+    if (isConfirm) {
+        drawLine(Color.White, Offset(c.x - r, c.y), Offset(c.x - r * 0.35f, c.y + r * 0.6f), strokeWidth = 3.5f)
+        drawLine(Color.White, Offset(c.x - r * 0.35f, c.y + r * 0.6f), Offset(c.x + r * 0.9f, c.y - r * 0.65f), strokeWidth = 3.5f)
+    } else {
+        drawLine(Color.White, Offset(c.x - r, c.y - r), Offset(c.x + r, c.y + r), strokeWidth = 3.5f)
+        drawLine(Color.White, Offset(c.x + r, c.y - r), Offset(c.x - r, c.y + r), strokeWidth = 3.5f)
     }
 }
 
@@ -377,65 +796,126 @@ private fun BottomBar(store: GameStore, onBuild: () -> Unit) {
 }
 
 @Composable
-private fun BuildModeBar(store: GameStore) {
+private fun PlaceModeBar(store: GameStore) {
     Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
         UiPanel(Modifier.weight(1f).fillMaxSize(), paddingH = 16.dp, paddingV = 12.dp) {
-            Text("建造模式：点击空地放置", style = uiTextStyle(14.sp, C.GOLD, true))
+            Text("放置模式：拖动预览，点 ✓ 确认", style = uiTextStyle(14.sp, C.GOLD, true))
         }
         Spacer(Modifier.width(8.dp))
-        UiButton("取消", UiBtnStyle.SECONDARY, onClick = { store.buildMode = null }, width = 88.dp, height = 48.dp, fontSize = 14.sp)
+        UiButton("确认", UiBtnStyle.PRIMARY, onClick = { store.confirmPlace() }, width = 88.dp, height = 48.dp, fontSize = 14.sp)
+        Spacer(Modifier.width(8.dp))
+        UiButton("取消", UiBtnStyle.SECONDARY, onClick = { store.cancelPlace() }, width = 88.dp, height = 48.dp, fontSize = 14.sp)
     }
 }
 
 @Composable
+private fun MoveModeBar(store: GameStore) {
+    Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+        UiPanel(Modifier.weight(1f).fillMaxSize(), paddingH = 16.dp, paddingV = 12.dp) {
+            Text("移动中：拖到目标位置松手落位", style = uiTextStyle(14.sp, C.GOLD, true))
+        }
+        Spacer(Modifier.width(8.dp))
+        UiButton("取消", UiBtnStyle.SECONDARY, onClick = { store.cancelMove() }, width = 88.dp, height = 48.dp, fontSize = 14.sp)
+    }
+}
+
+// ---------------- 建造菜单（底部横排建筑卡） ----------------
+
+@Composable
 private fun BuildPanel(store: GameStore, onPick: (BuildingType) -> Unit, onClose: () -> Unit) {
+    // 订阅帧计数：资源随产出变化，卡片可负担状态需刷新
+    store.frame
+    val s = store.state
+    val hallLv = GameConfig.townHallLevel(s)
     UiPanel(Modifier.fillMaxWidth(), paddingH = 16.dp, paddingV = 12.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("选择建筑（每种限一座）", style = uiTextStyle(16.sp, C.GOLD, true), modifier = Modifier.weight(1f))
+            Text("选择建筑（大殿 Lv.$hallLv）", style = uiTextStyle(16.sp, C.GOLD, true), modifier = Modifier.weight(1f))
             UiButton("关闭", UiBtnStyle.SECONDARY, onClick = onClose, width = 76.dp, height = 40.dp, fontSize = 13.sp)
         }
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             for (type in BuildingType.entries) {
                 val cfg = GameConfig.buildingConfig(type)
-                val owned = store.state.buildings.any { it.type == type }
                 val cost = EconomyEngine.buildCost(type)
-                val bmp = ArtAssets.building(LocalContext.current, cfg.art)
-                UiCard(
-                    Modifier.width(84.dp).clickable(enabled = !owned) { onPick(type) },
-                    paddingH = 12.dp, paddingV = 10.dp
-                ) {
-                    Box(Modifier.fillMaxWidth().height(32.dp), contentAlignment = Alignment.Center) {
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp, contentDescription = null, modifier = Modifier.size(30.dp),
-                                colorFilter = if (owned) com.shanhai.tribe.ui.component.uiGrayFilter else null,
-                                alpha = if (owned) 0.6f else 1f
-                            )
-                        } else {
-                            Box(Modifier.size(30.dp).background(buildingColor(type), RoundedCornerShape(6.dp)))
-                        }
-                    }
-                    Text(
-                        if (owned) "${cfg.name}✓" else cfg.name,
-                        color = if (owned) C.TEXT_DIM else C.TEXT,
-                        fontSize = 11.sp, maxLines = 1, modifier = Modifier.fillMaxWidth(),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                    )
-                    Text(shortCost(cost), color = C.TEXT_DIM, fontSize = 9.sp)
-                }
+                val owned = s.buildings.count { it.type == type }
+                val maxCount = GameConfig.buildingMaxCount(type, hallLv)
+                val capped = owned >= maxCount
+                val affordable = s.resources.canAfford(cost)
+                val (fw, fh) = GameConfig.footprint(type)
+                BuildCard(
+                    type = type,
+                    name = cfg.name,
+                    art = cfg.art,
+                    cost = cost,
+                    fpText = "$fw×$fh",
+                    capped = capped,
+                    affordable = affordable,
+                    onClick = { onPick(type) }
+                )
             }
         }
     }
 }
 
-private fun shortCost(r: Resources): String {
-    val sb = StringBuilder()
-    if (r.jade > 0) sb.append("玉${r.jade} ")
-    if (r.wood > 0) sb.append("木${r.wood} ")
-    if (r.dew > 0) sb.append("露${r.dew}")
-    return sb.toString().trim()
+@Composable
+private fun BuildCard(
+    type: BuildingType,
+    name: String,
+    art: String,
+    cost: Resources,
+    fpText: String,
+    capped: Boolean,
+    affordable: Boolean,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val bmp = ArtAssets.buildingIso(context, art)
+    val enabled = !capped && affordable
+    val dim = !enabled
+    UiCard(
+        Modifier.width(96.dp).clickable(enabled = enabled) { onClick() },
+        paddingH = 10.dp, paddingV = 8.dp
+    ) {
+        Box(Modifier.fillMaxWidth().height(38.dp), contentAlignment = Alignment.Center) {
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp, contentDescription = name, modifier = Modifier.size(36.dp),
+                    colorFilter = if (dim) uiGrayFilter else null,
+                    alpha = if (dim) 0.55f else 1f
+                )
+            } else {
+                Box(Modifier.size(36.dp).background(buildingColor(type), RoundedCornerShape(6.dp)))
+            }
+        }
+        if (capped) {
+            Text(
+                "已达上限",
+                style = uiTextStyle(10.sp, C.GOLD, true),
+                modifier = Modifier.fillMaxWidth().textBacking(alpha = 0.5f, corner = 3, padH = 3, padV = 1),
+                textAlign = TextAlign.Center
+            )
+        } else {
+            Text(
+                name,
+                color = if (affordable) C.TEXT else C.TEXT_DIM,
+                fontSize = 11.sp, maxLines = 1, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                fpText,
+                color = C.TEXT_DIM, fontSize = 9.sp, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        CostRow(cost, affordable = affordable, iconSize = 11.dp, textSize = 10.sp)
+    }
 }
+
+// ---------------- 建筑信息面板 ----------------
 
 @Composable
 private fun BuildingInfoPanel(store: GameStore, b: BuildingState) {
@@ -447,13 +927,16 @@ private fun BuildingInfoPanel(store: GameStore, b: BuildingState) {
     val shake = rememberShake()
     UiPanel(Modifier.fillMaxWidth(), paddingH = 16.dp, paddingV = 12.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            val bmp = ArtAssets.building(LocalContext.current, cfg.art)
+            val bmp = ArtAssets.buildingIso(LocalContext.current, cfg.art)
             Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
                 if (bmp != null) Image(bitmap = bmp, contentDescription = null, modifier = Modifier.size(34.dp))
                 else Box(Modifier.size(34.dp).background(buildingColor(b.type), RoundedCornerShape(6.dp)))
             }
             Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                Text("${cfg.name}  Lv.${b.level}", style = uiTextStyle(16.sp, C.GOLD, true))
+                Text(
+                    if (b.buildStartAt > 0 && b.level <= 0) "${cfg.name}  施工中" else "${cfg.name}  Lv.${b.level}",
+                    style = uiTextStyle(16.sp, C.GOLD, true)
+                )
                 Text(cfg.desc, color = C.TEXT_DIM, fontSize = 11.sp, maxLines = 1)
             }
             UiButton("关闭", UiBtnStyle.SECONDARY, onClick = { store.selectedBuildingUid = null }, width = 76.dp, height = 40.dp, fontSize = 13.sp)

@@ -48,12 +48,19 @@ enum class SkillType { LIFESTEAL, BERSERK, DEVOUR, SHIELD, HEAL, BURN, PIERCE, A
 /** 建筑类型：大殿/资源/兵营/祭坛/防御塔 */
 enum class BuildingType { TOWN_HALL, JADE_MINE, WOOD_LODGE, DEW_SPRING, BEAST_NEST, ALTAR, QINGLUAN_TOWER, LEI_DRUM, XUANWU_CANNON }
 
-/** 基地建筑实例（槽位制摆放） */
+/** 基地建筑实例（40×40 等距网格摆放） */
 data class BuildingState(
     val uid: Int,
     val type: BuildingType,
     var level: Int = 1,
+    /** 旧版横排槽位，仅存档迁移用，新版恒为 -1 */
     val slot: Int = -1,
+    /** 网格左上格坐标（-1 表示未摆放） */
+    var gridX: Int = -1,
+    var gridY: Int = -1,
+    /** 占格宽×高（存档冗余，避免日后 footprint 表变动导致旧档错位） */
+    var footprintW: Int = 0,
+    var footprintH: Int = 0,
     /** 建造/升级开始时间戳，0 表示已完成 */
     var buildStartAt: Long = 0L,
     /** 建造/升级总时长(毫秒)，用于显示进度 */
@@ -63,7 +70,9 @@ data class BuildingState(
     var hitFlash: Float = 0f,
     /** 建造/升级完成时刻，驱动一次性 pop 动画（0 表示无） */
     var popStartAt: Long = 0L
-)
+) {
+    fun placed() = gridX >= 0 && gridY >= 0
+}
 
 /** 训练队列条目 */
 data class TrainingItem(

@@ -83,6 +83,11 @@ fun uiTextStyle(fontSize: TextUnit, color: Color, bold: Boolean = true): TextSty
     shadow = Shadow(C.INK, Offset.Zero, 2f)
 )
 
+/** 叠加在贴图上的文字底衬：半透明深色圆角 + 安全内边距（先衬后字，z 序保证文字在上） */
+fun Modifier.textBacking(alpha: Float = 0.6f, corner: Int = 6, padH: Int = 6, padV: Int = 2): Modifier =
+    this.background(Color.Black.copy(alpha = alpha), RoundedCornerShape(corner.dp))
+        .padding(horizontal = padH.dp, vertical = padV.dp)
+
 // ---------------- 九宫格（NineSlice） ----------------
 
 /** 九宫格切割边距（源像素）：左 / 上 / 右 / 下 */
@@ -119,7 +124,9 @@ fun uiSlice(art: String): NineSlice = when (art) {
 
 /**
  * 九宫格绘制：4 角保持源像素原样，4 边沿对应方向拉伸，中心填充。
- * 目标过小时整体等比缩小角块（保证中心区至少保留 12.5%，圆钮/细条不被压碎）。
+ * 切割边距随目标尺寸整体缩放（统一系数 s）：
+ *  - 角块高度不超过目标高的 35%（切边距过大的贴图不会被角块吃掉）；
+ *  - 中心区宽度至少保留 12.5%（圆钮/细条不被压碎）。
  */
 fun DrawScope.drawNineSlice(
     img: ImageBitmap,
@@ -143,7 +150,11 @@ fun DrawScope.drawNineSlice(
     }
     val l = slice.l.toFloat(); val t = slice.t.toFloat()
     val r = slice.r.toFloat(); val b = slice.b.toFloat()
-    val s = minOf(1f, dstW * 0.875f / (l + r), dstH * 0.875f / (t + b))
+    val s = minOf(
+        1f,
+        dstW * 0.875f / (l + r),
+        dstH * 0.35f / maxOf(t, b)
+    )
     val cl = l * s; val ct = t * s; val cr = r * s; val cb = b * s
     val cw = dstW - cl - cr; val ch = dstH - ct - cb
     // 边界取整后再取差，避免相邻块出现 1px 缝隙/重叠
@@ -186,7 +197,7 @@ enum class UiBtnStyle(val art: String) {
     PRIMARY("btn_primary"), SECONDARY("btn_secondary"), ROUND("btn_round")
 }
 
-/** 按钮文字：水平内边距 = 宽的 18%（两侧），垂直 = 高的 22%（上下），单行，超出自动缩字号 */
+/** 按钮文字：水平内边距 = 宽的 18%（两侧），垂直 = 高的 22%（上下），单行，超出自动缩字号；半透明底衬保证叠贴图可读 */
 @Composable
 private fun ButtonLabel(
     text: String,
@@ -209,15 +220,17 @@ private fun ButtonLabel(
             }
             f
         }
-        Text(
-            text,
-            style = style.copy(fontSize = fs),
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Clip,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(0.64f)
-        )
+        Box(Modifier.fillMaxWidth(0.64f), contentAlignment = Alignment.Center) {
+            Text(
+                text,
+                style = style.copy(fontSize = fs),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.textBacking(alpha = 0.55f, corner = 6, padH = 6, padV = 1)
+            )
+        }
     }
 }
 
@@ -338,7 +351,11 @@ fun RoundIconButton(
                 alpha = if (enabled) 1f else 0.6f
             )
         } else {
-            Text(fallbackText, style = uiTextStyle(14.sp, if (enabled) C.TEXT else C.TEXT_DIM, true))
+            Text(
+                fallbackText,
+                style = uiTextStyle(14.sp, if (enabled) C.TEXT else C.TEXT_DIM, true),
+                modifier = Modifier.textBacking(alpha = 0.55f, corner = 4, padH = 4, padV = 1)
+            )
         }
     }
 }
@@ -365,7 +382,7 @@ fun UiPanel(
     }
 }
 
-/** 卡框（ui_card 九宫格背景 + 内边距：水平 24dp / 垂直 20dp） */
+/** 卡框（ui_card 九宫格背景 + 内边距：水平 24dp / 垂直 20dp）；锁宽高比 0.86（贴图 442:514），不许任意拉伸 */
 @Composable
 fun UiCard(
     modifier: Modifier = Modifier,
@@ -374,7 +391,7 @@ fun UiCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val img = ArtAssets.ui(LocalContext.current, "card")
-    Box(modifier) {
+    Box(modifier.aspectRatio(0.86f)) {
         if (img != null) {
             NineSliceImage(img, SLICE_CARD, Modifier.matchParentSize())
         } else {
@@ -463,7 +480,11 @@ fun StarsBadge(stars: Int, locked: Boolean = false, modifier: Modifier = Modifie
                 color = C.GOLD, fontSize = 12.sp, textAlign = TextAlign.Center
             )
         }
-        Text("${stars.coerceIn(0, 3)}/3", style = uiTextStyle(10.sp, C.TEXT, true))
+        Text(
+            "${stars.coerceIn(0, 3)}/3",
+            style = uiTextStyle(10.sp, C.TEXT, true),
+            modifier = Modifier.textBacking(alpha = 0.55f, corner = 4, padH = 4, padV = 1)
+        )
     }
 }
 

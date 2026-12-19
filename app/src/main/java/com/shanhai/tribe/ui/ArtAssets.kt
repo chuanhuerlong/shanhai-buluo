@@ -28,4 +28,10 @@ object ArtAssets {
     fun background(context: Context, id: String) = load(context, "backgrounds", "bg_$id")
     fun icon(context: Context, id: String) = load(context, "icons", "icon_$id")
     fun ui(context: Context, id: String) = load(context, "ui", "ui_$id")
+    /** 等距俯视建筑（assets/art/buildings_iso/iso_<id>.png） */
+    fun buildingIso(context: Context, id: String) = load(context, "buildings_iso", "iso_$id")
+    /** 地面砖与装饰（assets/art/tiles/） */
+    fun tile(context: Context, id: String) = load(context, "tiles", id)
+    /** 战役地图素材（assets/art/map/） */
+    fun mapArt(context: Context, id: String) = load(context, "map", id)
 }

@@ -135,22 +135,50 @@ object EconomyEngine {
 
     fun buildCost(type: BuildingType): Resources = GameConfig.buildingConfig(type).cost[0]
 
-    fun canPlaceAt(state: PlayerState, slot: Int): Boolean =
-        slot in 0 until GameConfig.SLOT_POS.size &&
-            state.buildings.none { it.slot == slot }
-
-    fun canBuild(state: PlayerState, type: BuildingType, slot: Int): Boolean {
-        return canPlaceAt(state, slot) &&
-            state.buildings.none { it.type == type } &&
-            state.resources.canAfford(buildCost(type))
+    /** 网格摆放合法性：边界内 + 不与其它建筑占格重叠（ignoreUid 用于移动自检） */
+    fun canPlaceAt(state: PlayerState, type: BuildingType, gx: Int, gy: Int, ignoreUid: Int = -1): Boolean {
+        val (fw, fh) = GameConfig.footprint(type)
+        if (gx < 0 || gy < 0 || gx + fw > GameConfig.GRID_N || gy + fh > GameConfig.GRID_N) return false
+        return state.buildings.none {
+            it.uid != ignoreUid && it.placed() &&
+                GameConfig.rectsOverlap(
+                    gx, gy, fw, fh,
+                    it.gridX, it.gridY, GameConfig.footprintOf(it).first, GameConfig.footprintOf(it).second
+                )
+        }
     }
 
-    fun startBuild(state: PlayerState, type: BuildingType, slot: Int, now: Long): Boolean {
-        if (!canBuild(state, type, slot)) return false
+    fun canBuild(state: PlayerState, type: BuildingType, gx: Int, gy: Int): Boolean =
+        canPlaceAt(state, type, gx, gy) &&
+            state.buildings.count { it.type == type } < GameConfig.buildingMaxCount(type, GameConfig.townHallLevel(state)) &&
+            state.resources.canAfford(buildCost(type))
+
+    /** 放置模式初始预览位：从岛中心螺旋向外找第一个可放空位，兜底岛中心 */
+    fun placeableSpot(state: PlayerState, type: BuildingType): Pair<Int, Int> {
+        val (fw, fh) = GameConfig.footprint(type)
+        val c = GameConfig.GRID_N / 2
+        for (r in 0..GameConfig.GRID_N) {
+            for (dy in -r..r) for (dx in -r..r) {
+                if (kotlin.math.max(kotlin.math.abs(dx), kotlin.math.abs(dy)) != r) continue
+                val gx = c + dx - fw / 2
+                val gy = c + dy - fh / 2
+                if (canPlaceAt(state, type, gx, gy)) return gx to gy
+            }
+        }
+        return (c - fw / 2) to (c - fh / 2)
+    }
+
+    fun startBuild(state: PlayerState, type: BuildingType, gx: Int, gy: Int, now: Long): Boolean {
+        if (!canBuild(state, type, gx, gy)) return false
         val cfg = GameConfig.buildingConfig(type)
         state.resources -= buildCost(type)
         val duration = cfg.timeSec[0] * 1000L
-        state.buildings.add(BuildingState(state.nextUid++, type, 1, slot, now, duration))
+        val (fw, fh) = GameConfig.footprint(type)
+        state.buildings.add(BuildingState(
+            uid = state.nextUid++, type = type, level = 0,
+            gridX = gx, gridY = gy, footprintW = fw, footprintH = fh,
+            buildStartAt = now, buildDurationMs = duration
+        ))
         return true
     }
 

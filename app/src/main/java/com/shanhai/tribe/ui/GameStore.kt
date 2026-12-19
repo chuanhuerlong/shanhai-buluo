@@ -1,10 +1,13 @@
 package com.shanhai.tribe.ui
 
 import android.content.Context
+import android.os.VibrationEffect
+import android.os.Vibrator
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import com.shanhai.tribe.core.audio.Audio
 import com.shanhai.tribe.core.audio.SoundId
 import com.shanhai.tribe.core.config.GameConfig
@@ -17,6 +20,21 @@ import com.shanhai.tribe.core.model.Resources
 import com.shanhai.tribe.core.save.SaveManager
 
 enum class Screen { BASE, CAMPAIGN, BEAST, FORMATION, TASKS, BATTLE }
+
+/** 建造放置模式：选中建筑类型 + 预览格位（左上格） */
+data class PlaceState(val type: BuildingType, val gx: Int, val gy: Int)
+
+/** 长按移动模式：uid + 原位 + 当前预览位；revertAt>0 表示回弹动画中 */
+data class MoveState(
+    val uid: Int,
+    val fromGX: Int,
+    val fromGY: Int,
+    val curGX: Int,
+    val curGY: Int,
+    val revertFromGX: Int = 0,
+    val revertFromGY: Int = 0,
+    val revertAt: Long = 0L
+)
 
 /** 全局状态层：持有存档状态、战斗实例与导航，UI 的唯一数据源 */
 class GameStore(private val context: Context) {
@@ -34,9 +52,14 @@ class GameStore(private val context: Context) {
     /** 任务页初始标签：0 每日任务 / 1 成就 */
     var taskTab by mutableIntStateOf(0)
     var toast by mutableStateOf("")
-    /** 基地建造模式：选中待放置的建筑类型 */
-    var buildMode by mutableStateOf<BuildingType?>(null)
+    /** 建造放置模式（底部菜单点选建筑后进入） */
+    var place by mutableStateOf<PlaceState?>(null)
+    /** 长按移动模式（拖动已摆放建筑） */
+    var move by mutableStateOf<MoveState?>(null)
     var selectedBuildingUid by mutableStateOf<Int?>(null)
+    /** 基地相机（世界空间缩放/平移，HUD 不随其变换） */
+    var camZoom by mutableStateOf(1f)
+    var camPan by mutableStateOf(Offset.Zero)
     /** 每帧自增，驱动进度条等逐帧 UI */
     var frame by mutableStateOf(0L)
         private set
@@ -77,6 +100,8 @@ class GameStore(private val context: Context) {
         for (b in state.buildings) {
             if (b.hitFlash > 0f) b.hitFlash = (b.hitFlash - dtSec * 4f).coerceAtLeast(0f)
         }
+        // 移动回弹动画结束：清空移动状态（恢复相机手势）
+        move?.let { m -> if (m.revertAt > 0L && now - m.revertAt >= GameConfig.MOVE_REVERT_MS) move = null }
     }
 
     private fun drainBattleEvents(b: BattleEngine) {
@@ -118,7 +143,8 @@ class GameStore(private val context: Context) {
     fun goto(s: Screen) {
         Audio.manager.play(SoundId.CLICK)
         screen = s
-        buildMode = null
+        place = null
+        move = null
         selectedBuildingUid = null
     }
 
@@ -149,14 +175,77 @@ class GameStore(private val context: Context) {
 
     // ---------------- 基地 ----------------
 
-    fun build(type: BuildingType, slot: Int) {
+    /** 点选建造菜单卡片：进入放置模式，预览落在岛中心附近首个可放空位 */
+    fun startPlace(type: BuildingType) {
+        val (gx, gy) = EconomyEngine.placeableSpot(state, type)
+        place = PlaceState(type, gx, gy)
+        selectedBuildingUid = null
+        move = null
+        Audio.manager.play(SoundId.CLICK)
+    }
+
+    fun movePlaceTo(gx: Int, gy: Int) {
+        place = place?.copy(gx = gx, gy = gy)
+    }
+
+    fun confirmPlace() {
+        place?.let { build(it.type, it.gx, it.gy) }
+    }
+
+    fun cancelPlace() {
+        place = null
+    }
+
+    /** 长按建筑进入移动模式：震动反馈 */
+    fun startMove(uid: Int) {
+        val b = state.buildings.firstOrNull { it.uid == uid && it.placed() } ?: return
+        move = MoveState(uid, b.gridX, b.gridY, b.gridX, b.gridY)
+        selectedBuildingUid = null
+        place = null
+        Audio.manager.play(SoundId.CLICK)
+        (context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator)?.vibrate(
+            VibrationEffect.createOneShot(30, VibrationEffect.DEFAULT_AMPLITUDE)
+        )
+    }
+
+    fun moveDragTo(gx: Int, gy: Int) {
+        move = move?.copy(curGX = gx, curGY = gy)
+    }
+
+    /**
+     * 松手落位：位置合法则只改 gridX/gridY 并写存档（等级/施工状态/产出计时等字段不动），
+     * 非法则启动回弹动画滑回原位。
+     */
+    fun dropMove() {
+        val m = move ?: return
+        val b = state.buildings.firstOrNull { it.uid == m.uid }
+        if (b != null && EconomyEngine.canPlaceAt(state, b.type, m.curGX, m.curGY, ignoreUid = b.uid)) {
+            b.gridX = m.curGX
+            b.gridY = m.curGY
+            move = null
+            saveNow()
+            Audio.manager.play(SoundId.CLICK)
+        } else {
+            move = m.copy(revertFromGX = m.curGX, revertFromGY = m.curGY, revertAt = System.currentTimeMillis())
+        }
+    }
+
+    fun cancelMove() {
+        val m = move ?: return
+        // 已处于回弹动画中则保持原样
+        if (m.revertAt == 0L) {
+            move = m.copy(revertFromGX = m.curGX, revertFromGY = m.curGY, revertAt = System.currentTimeMillis())
+        }
+    }
+
+    fun build(type: BuildingType, gx: Int, gy: Int) {
         val cfg = GameConfig.buildingConfig(type)
-        if (EconomyEngine.startBuild(state, type, slot, System.currentTimeMillis())) {
-            buildMode = null
+        if (EconomyEngine.startBuild(state, type, gx, gy, System.currentTimeMillis())) {
+            place = null
             Audio.manager.play(SoundId.BUILD)
             showToast("开始建造${cfg.name}")
         } else {
-            showToast("无法建造：资源不足或位置被占用")
+            showToast("无法建造：资源不足或位置不可用")
         }
     }
 
