@@ -1,0 +1,68 @@
+package com.shanhai.tribe.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.shanhai.tribe.ui.base.BaseScreen
+import com.shanhai.tribe.ui.battle.BattleScreen
+import com.shanhai.tribe.ui.beast.BeastScreen
+import com.shanhai.tribe.ui.beast.FormationScreen
+import com.shanhai.tribe.ui.campaign.CampaignScreen
+import com.shanhai.tribe.ui.task.TaskScreen
+import com.shanhai.tribe.ui.theme.C
+import kotlinx.coroutines.delay
+
+/** 应用根：帧循环驱动 + 屏幕切换 + 全局提示 */
+@Composable
+fun GameApp(store: GameStore) {
+    LaunchedEffect(Unit) {
+        var last = 0L
+        while (true) {
+            withFrameNanos { t ->
+                if (last != 0L) store.frameTick((t - last) / 1_000_000_000f)
+                last = t
+            }
+        }
+    }
+    LaunchedEffect(store.toast) {
+        if (store.toast.isNotEmpty()) {
+            delay(2200)
+            store.toast = ""
+        }
+    }
+    Box(Modifier.fillMaxSize().background(C.BG)) {
+        when (store.screen) {
+            Screen.BASE -> BaseScreen(store)
+            Screen.BATTLE -> BattleScreen(store)
+            Screen.CAMPAIGN -> CampaignScreen(store)
+            Screen.BEAST -> BeastScreen(store)
+            Screen.FORMATION -> FormationScreen(store)
+            Screen.TASKS -> TaskScreen(store)
+        }
+        if (store.toast.isNotEmpty()) {
+            Surface(
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 52.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = C.PANEL_LIGHT
+            ) {
+                Text(
+                    store.toast,
+                    color = C.TEXT,
+                    fontSize = 15.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+            }
+        }
+    }
+}

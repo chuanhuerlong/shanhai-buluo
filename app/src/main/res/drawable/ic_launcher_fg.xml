@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 远山 -->
+    <path
+        android:fillColor="#3D5A73"
+        android:pathData="M12,72 L34,40 L52,62 L68,46 L96,74 L96,96 L12,96 Z" />
+    <!-- 主峰 -->
+    <path
+        android:fillColor="#5C8AA8"
+        android:pathData="M30,74 L54,34 L78,74 Z" />
+    <!-- 瑞兽（简笔） -->
+    <path
+        android:fillColor="#E8C56B"
+        android:pathData="M44,52 C48,46 60,46 64,52 L66,56 L58,58 L56,64 L52,64 L50,58 L42,56 Z" />
+    <path
+        android:fillColor="#E8C56B"
+        android:pathData="M48,50 L52,42 L56,50 Z" />
+</vector>

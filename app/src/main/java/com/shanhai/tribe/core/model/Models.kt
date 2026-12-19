@@ -1,0 +1,115 @@
+package com.shanhai.tribe.core.model
+
+/** 资源类型：灵玉(通用货币) / 灵木(建造) / 灵露(训练异兽与战斗部署) */
+enum class ResourceType(val label: String) {
+    JADE("灵玉"), WOOD("灵木"), DEW("灵露")
+}
+
+data class Resources(
+    val jade: Int = 0,
+    val wood: Int = 0,
+    val dew: Int = 0
+) {
+    operator fun plus(o: Resources) = Resources(jade + o.jade, wood + o.wood, dew + o.dew)
+    operator fun minus(o: Resources) = Resources(jade - o.jade, wood - o.wood, dew - o.dew)
+    operator fun times(k: Float) = Resources((jade * k).toInt(), (wood * k).toInt(), (dew * k).toInt())
+
+    fun get(t: ResourceType) = when (t) {
+        ResourceType.JADE -> jade
+        ResourceType.WOOD -> wood
+        ResourceType.DEW -> dew
+    }
+
+    fun with(t: ResourceType, v: Int) = when (t) {
+        ResourceType.JADE -> copy(jade = v)
+        ResourceType.WOOD -> copy(wood = v)
+        ResourceType.DEW -> copy(dew = v)
+    }
+
+    fun canAfford(c: Resources) = jade >= c.jade && wood >= c.wood && dew >= c.dew
+
+    fun capAt(cap: Resources) =
+        Resources(minOf(jade, cap.jade), minOf(wood, cap.wood), minOf(dew, cap.dew))
+
+    companion object {
+        val ZERO = Resources()
+    }
+}
+
+/** 异兽兵种 */
+enum class BeastType { NINE_TAIL_FOX, QIONGQI, TAOTIE, XUANWU, YINGLONG, ZHUQUE, ZHULONG, BAIZE }
+
+/** 阵型槽位职责：先锋×2 / 中坚×2 / 后阵×1 */
+enum class SlotRole(val label: String) { VANGUARD("先锋"), CORE("中坚"), REAR("后阵") }
+
+/** 技能类型 */
+enum class SkillType { LIFESTEAL, BERSERK, DEVOUR, SHIELD, HEAL, BURN, PIERCE, AURA }
+
+/** 建筑类型：大殿/资源/兵营/祭坛/防御塔 */
+enum class BuildingType { TOWN_HALL, JADE_MINE, WOOD_LODGE, DEW_SPRING, BEAST_NEST, ALTAR, QINGLUAN_TOWER, LEI_DRUM, XUANWU_CANNON }
+
+/** 基地建筑实例（槽位制摆放） */
+data class BuildingState(
+    val uid: Int,
+    val type: BuildingType,
+    var level: Int = 1,
+    val slot: Int = -1,
+    /** 建造/升级开始时间戳，0 表示已完成 */
+    var buildStartAt: Long = 0L,
+    /** 建造/升级总时长(毫秒)，用于显示进度 */
+    var buildDurationMs: Long = 0L,
+    // ---- 运行期表现字段：不落盘 ----
+    /** 受击闪白/抖动 0..1，受击置 1 后由帧循环衰减 */
+    var hitFlash: Float = 0f,
+    /** 建造/升级完成时刻，驱动一次性 pop 动画（0 表示无） */
+    var popStartAt: Long = 0L
+)
+
+/** 训练队列条目 */
+data class TrainingItem(
+    val type: BeastType,
+    val finishAt: Long,
+    val durationMs: Long
+)
+
+/** 异兽养成状态（等级/星级/库存），数值成长见 GameConfig */
+data class BeastState(
+    val type: BeastType,
+    var level: Int = 1,
+    var stars: Int = 1,
+    var count: Int = 0,
+    /** 升级开始时间戳，0 表示空闲 */
+    var upgradeStartAt: Long = 0L,
+    var upgradeDurationMs: Long = 0L
+)
+
+/** 玩家全局状态（唯一存档根） */
+data class PlayerState(
+    var resources: Resources = Resources(1500, 1200, 300),
+    var nextUid: Int = 1,
+    var lastSeenAt: Long = 0L,
+    /** 关卡星级：levelId -> 0..3 */
+    var levelStars: MutableMap<Int, Int> = mutableMapOf(),
+    var dailyDate: String = "",
+    var dailyTaskIds: MutableList<String> = mutableListOf(),
+    var dailyProgress: MutableMap<String, Int> = mutableMapOf(),
+    var dailyClaimed: MutableSet<String> = mutableSetOf(),
+    var achievements: MutableSet<String> = mutableSetOf(),
+    var buildings: MutableList<BuildingState> = mutableListOf(),
+    var beasts: MutableList<BeastState> = mutableListOf(),
+    var trainingQueue: MutableList<TrainingItem> = mutableListOf(),
+    /** 阵型 5 格：先锋×2 / 中坚×2 / 后阵×1 */
+    var formation: MutableList<BeastType?> = MutableList(5) { null },
+    var winsTotal: Int = 0,
+    var tasksDoneTotal: Int = 0,
+    var upgradesTotal: Int = 0,
+    var beastUpgradesTotal: Int = 0,
+    var evolutionsTotal: Int = 0,
+    var trainedTotal: Int = 0,
+    var destroyedTotal: Int = 0,
+    var earnedTotal: Resources = Resources.ZERO,
+    var soundOn: Boolean = true
+) {
+    fun beast(type: BeastType): BeastState =
+        beasts.firstOrNull { it.type == type } ?: BeastState(type).also { beasts.add(it) }
+}

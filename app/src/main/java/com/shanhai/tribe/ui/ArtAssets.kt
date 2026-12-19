@@ -1,0 +1,31 @@
+package com.shanhai.tribe.ui
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+
+/** 美术素材加载：assets/art/<dir>/<name>.png|jpg，带内存缓存。 */
+object ArtAssets {
+    private val cache = mutableMapOf<String, ImageBitmap?>()
+
+    fun load(context: Context, dir: String, name: String): ImageBitmap? {
+        val key = "$dir/$name"
+        if (cache.containsKey(key)) return cache[key]
+        val bmp = listOf("png", "jpg").firstNotNullOfOrNull { ext ->
+            runCatching {
+                context.assets.open("art/$dir/$name.$ext").use {
+                    BitmapFactory.decodeStream(it)?.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+        cache[key] = bmp
+        return bmp
+    }
+
+    fun beast(context: Context, id: String) = load(context, "beasts", "beast_$id")
+    fun building(context: Context, id: String) = load(context, "buildings", "building_$id")
+    fun background(context: Context, id: String) = load(context, "backgrounds", "bg_$id")
+    fun icon(context: Context, id: String) = load(context, "icons", "icon_$id")
+    fun ui(context: Context, id: String) = load(context, "ui", "ui_$id")
+}

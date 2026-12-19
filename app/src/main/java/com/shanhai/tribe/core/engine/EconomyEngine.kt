@@ -1,0 +1,301 @@
+package com.shanhai.tribe.core.engine
+
+import com.shanhai.tribe.core.config.GameConfig
+import com.shanhai.tribe.core.model.BeastType
+import com.shanhai.tribe.core.model.BuildingState
+import com.shanhai.tribe.core.model.BuildingType
+import com.shanhai.tribe.core.model.PlayerState
+import com.shanhai.tribe.core.model.Resources
+import com.shanhai.tribe.core.model.TrainingItem
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 经济引擎：资源产出（含离线收益）、建造/升级、训练、养成、每日任务、成就。
+ * 全部时间戳驱动，纯逻辑，UI 只需周期性调用 [tick]。
+ */
+object EconomyEngine {
+
+    private const val OFFLINE_CAP_MS = 24L * 3600 * 1000
+
+    private val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+
+    fun todayStr(now: Long) = dayFormat.format(Date(now))
+
+    /** 每小时总产量（只算已完成建造的资源建筑）；单位：资源/小时，见 GameConfig.producePerHour */
+    fun productionPerHour(state: PlayerState): Resources {
+        var jade = 0f
+        var wood = 0f
+        var dew = 0f
+        for (b in state.buildings) {
+            if (b.buildStartAt > 0) continue
+            val cfg = GameConfig.buildingConfig(b.type)
+            val perHour = cfg.producePerHour.getOrNull(b.level - 1) ?: 0
+            when (cfg.produceType) {
+                com.shanhai.tribe.core.model.ResourceType.JADE -> jade += perHour
+                com.shanhai.tribe.core.model.ResourceType.WOOD -> wood += perHour
+                com.shanhai.tribe.core.model.ResourceType.DEW -> dew += perHour
+                null -> {}
+            }
+        }
+        return Resources(jade.toInt(), wood.toInt(), dew.toInt())
+    }
+
+    /**
+     * 小时产量换算的小数余数（按玉/木/露顺序）：tick 间隔 250ms 时单次产量不足 1，
+     * 直接 toInt 会永远为 0，需跨 tick 累积；不落盘，重启最多损失 <1 单位。
+     */
+    private val carry = floatArrayOf(0f, 0f, 0f)
+
+    private fun takeInt(value: Float, i: Int): Int {
+        val sum = value + carry[i]
+        val whole = sum.toInt()
+        carry[i] = sum - whole
+        return whole
+    }
+
+    /** 主循环推进：离线收益、建造/升级/训练完成、每日刷新、成就检查 */
+    fun tick(state: PlayerState, now: Long) {
+        if (state.lastSeenAt == 0L) state.lastSeenAt = now
+        val elapsed = (now - state.lastSeenAt).coerceIn(0, OFFLINE_CAP_MS)
+        if (elapsed >= 1000) {
+            // 产量单位为 /小时：按实际经过小时数换算，带小数余数累积
+            val perHour = productionPerHour(state)
+            val hours = elapsed / 3_600_000f
+            val gain = Resources(
+                takeInt(perHour.jade * hours, 0),
+                takeInt(perHour.wood * hours, 1),
+                takeInt(perHour.dew * hours, 2)
+            ).capAt(GameConfig.storageCap(state))
+            if (gain.jade > 0 || gain.wood > 0 || gain.dew > 0) {
+                state.resources = (state.resources + gain).capAt(GameConfig.storageCap(state))
+                state.earnedTotal = state.earnedTotal + gain
+                bumpTask(state, "collect_jade", gain.jade)
+                bumpTask(state, "collect_wood", gain.wood)
+                bumpTask(state, "collect_dew", gain.dew)
+            }
+            state.lastSeenAt = now
+        }
+        completeBuilds(state, now)
+        completeTraining(state, now)
+        completeBeastUpgrades(state, now)
+        refreshDaily(state, now)
+        checkAchievements(state)
+    }
+
+    private fun completeBuilds(state: PlayerState, now: Long) {
+        for (b in state.buildings) {
+            if (b.buildStartAt > 0 && now - b.buildStartAt >= b.buildDurationMs) {
+                b.level += 1
+                b.buildStartAt = 0
+                b.buildDurationMs = 0
+                b.popStartAt = now
+                state.upgradesTotal += 1
+                bumpTask(state, "upgrade_1", 1)
+                bumpTask(state, "upgrade_2", 1)
+            }
+        }
+    }
+
+    private fun completeTraining(state: PlayerState, now: Long) {
+        val done = state.trainingQueue.filter { it.finishAt <= now }
+        if (done.isEmpty()) return
+        state.trainingQueue.removeAll(done)
+        for (t in done) {
+            state.beast(t.type).count += 1
+            state.trainedTotal += 1
+            bumpTask(state, "train_1", 1)
+            bumpTask(state, "train_2", 1)
+        }
+    }
+
+    private fun completeBeastUpgrades(state: PlayerState, now: Long) {
+        for (bs in state.beasts) {
+            if (bs.upgradeStartAt > 0 && now - bs.upgradeStartAt >= bs.upgradeDurationMs) {
+                bs.level += 1
+                bs.upgradeStartAt = 0
+                bs.upgradeDurationMs = 0
+                state.beastUpgradesTotal += 1
+            }
+        }
+    }
+
+    private fun refreshDaily(state: PlayerState, now: Long) {
+        val today = todayStr(now)
+        if (state.dailyDate != today) {
+            state.dailyDate = today
+            state.dailyTaskIds = GameConfig.todayTaskIds(now / 86400000L).toMutableList()
+            state.dailyProgress.clear()
+            state.dailyClaimed.clear()
+        }
+    }
+
+    // ---------------- 建造 / 升级 ----------------
+
+    fun buildCost(type: BuildingType): Resources = GameConfig.buildingConfig(type).cost[0]
+
+    fun canPlaceAt(state: PlayerState, slot: Int): Boolean =
+        slot in 0 until GameConfig.SLOT_POS.size &&
+            state.buildings.none { it.slot == slot }
+
+    fun canBuild(state: PlayerState, type: BuildingType, slot: Int): Boolean {
+        return canPlaceAt(state, slot) &&
+            state.buildings.none { it.type == type } &&
+            state.resources.canAfford(buildCost(type))
+    }
+
+    fun startBuild(state: PlayerState, type: BuildingType, slot: Int, now: Long): Boolean {
+        if (!canBuild(state, type, slot)) return false
+        val cfg = GameConfig.buildingConfig(type)
+        state.resources -= buildCost(type)
+        val duration = cfg.timeSec[0] * 1000L
+        state.buildings.add(BuildingState(state.nextUid++, type, 1, slot, now, duration))
+        return true
+    }
+
+    fun upgradeCost(type: BuildingType, level: Int): Resources =
+        GameConfig.buildingConfig(type).cost[level - 1]
+
+    fun canUpgrade(state: PlayerState, b: BuildingState): Boolean {
+        val cfg = GameConfig.buildingConfig(b.type)
+        return b.buildStartAt == 0L && b.level < cfg.maxLevel &&
+            state.resources.canAfford(upgradeCost(b.type, b.level))
+    }
+
+    fun startUpgrade(state: PlayerState, uid: Int, now: Long): Boolean {
+        val b = state.buildings.firstOrNull { it.uid == uid } ?: return false
+        if (!canUpgrade(state, b)) return false
+        val cfg = GameConfig.buildingConfig(b.type)
+        state.resources -= upgradeCost(b.type, b.level)
+        b.buildStartAt = now
+        b.buildDurationMs = cfg.timeSec[b.level - 1] * 1000L
+        return true
+    }
+
+    // ---------------- 训练 / 养成 ----------------
+
+    fun canTrain(state: PlayerState, type: BeastType): Boolean {
+        val cfg = GameConfig.beastConfig(type)
+        val bs = state.beast(type)
+        return GameConfig.isBeastUnlocked(state, type) &&
+            bs.upgradeStartAt == 0L &&
+            state.trainingQueue.size < GameConfig.trainingQueueCap(state) &&
+            state.resources.dew >= cfg.trainDew
+    }
+
+    fun startTrain(state: PlayerState, type: BeastType, now: Long): Boolean {
+        if (!canTrain(state, type)) return false
+        val cfg = GameConfig.beastConfig(type)
+        state.resources = state.resources.with(com.shanhai.tribe.core.model.ResourceType.DEW, state.resources.dew - cfg.trainDew)
+        val duration = cfg.trainSec * 1000L
+        state.trainingQueue.add(TrainingItem(type, now + duration, duration))
+        return true
+    }
+
+    fun canUpgradeBeast(state: PlayerState, type: BeastType): Boolean {
+        val bs = state.beast(type)
+        val cfg = GameConfig.beastConfig(type)
+        return bs.level < cfg.maxLevel && bs.upgradeStartAt == 0L &&
+            state.resources.canAfford(GameConfig.beastUpgradeCost(bs.level))
+    }
+
+    fun startBeastUpgrade(state: PlayerState, type: BeastType, now: Long): Boolean {
+        if (!canUpgradeBeast(state, type)) return false
+        val bs = state.beast(type)
+        state.resources -= GameConfig.beastUpgradeCost(bs.level)
+        bs.upgradeStartAt = now
+        bs.upgradeDurationMs = GameConfig.beastUpgradeTimeSec(bs.level) * 1000L
+        return true
+    }
+
+    fun canEvolve(state: PlayerState, type: BeastType): Boolean {
+        val bs = state.beast(type)
+        val cfg = GameConfig.beastConfig(type)
+        return bs.level >= cfg.maxLevel && bs.stars < cfg.maxStars &&
+            bs.upgradeStartAt == 0L &&
+            GameConfig.altarLevel(state) >= bs.stars + 1 &&
+            state.resources.canAfford(GameConfig.evolutionCost(bs.stars))
+    }
+
+    fun evolve(state: PlayerState, type: BeastType): Boolean {
+        if (!canEvolve(state, type)) return false
+        val bs = state.beast(type)
+        state.resources -= GameConfig.evolutionCost(bs.stars)
+        bs.stars += 1
+        bs.level = 1
+        state.evolutionsTotal += 1
+        return true
+    }
+
+    // ---------------- 加速 ----------------
+
+    /** 加速花费：剩余时间每满 1 分钟收 [GameConfig.ACCEL_JADE_PER_MINUTE] 灵玉，至少 1 灵玉 */
+    fun accelerateCost(remainingMs: Long): Resources =
+        Resources(jade = ((remainingMs / 60_000L).toInt().coerceAtLeast(1)) * GameConfig.ACCEL_JADE_PER_MINUTE)
+
+    fun accelerateBuild(state: PlayerState, uid: Int, now: Long): Boolean {
+        val b = state.buildings.firstOrNull { it.uid == uid } ?: return false
+        if (b.buildStartAt <= 0L) return false
+        val remaining = (b.buildDurationMs - (now - b.buildStartAt)).coerceAtLeast(0L)
+        val cost = accelerateCost(remaining)
+        if (!state.resources.canAfford(cost)) return false
+        state.resources -= cost
+        completeBuilds(state, now + remaining + 1)
+        return true
+    }
+
+    fun accelerateTraining(state: PlayerState, index: Int, now: Long): Boolean {
+        val t = state.trainingQueue.getOrNull(index) ?: return false
+        val remaining = (t.finishAt - now).coerceAtLeast(0L)
+        val cost = accelerateCost(remaining)
+        if (!state.resources.canAfford(cost)) return false
+        state.resources -= cost
+        completeTraining(state, now + remaining + 1)
+        return true
+    }
+
+    fun accelerateBeastUpgrade(state: PlayerState, type: BeastType, now: Long): Boolean {
+        val bs = state.beasts.firstOrNull { it.type == type } ?: return false
+        if (bs.upgradeStartAt <= 0L) return false
+        val remaining = (bs.upgradeDurationMs - (now - bs.upgradeStartAt)).coerceAtLeast(0L)
+        val cost = accelerateCost(remaining)
+        if (!state.resources.canAfford(cost)) return false
+        state.resources -= cost
+        completeBeastUpgrades(state, now + remaining + 1)
+        return true
+    }
+
+    // ---------------- 每日任务 / 成就 ----------------
+
+    fun bumpTask(state: PlayerState, id: String, amount: Int) {
+        if (id !in state.dailyTaskIds) return
+        state.dailyProgress[id] = (state.dailyProgress[id] ?: 0) + amount
+    }
+
+    fun canClaimTask(state: PlayerState, id: String): Boolean {
+        if (id !in state.dailyTaskIds || id in state.dailyClaimed) return false
+        return (state.dailyProgress[id] ?: 0) >= GameConfig.dailyTask(id).target
+    }
+
+    fun claimTask(state: PlayerState, id: String): Resources {
+        if (!canClaimTask(state, id)) return Resources.ZERO
+        state.dailyClaimed.add(id)
+        state.tasksDoneTotal += 1
+        val reward = GameConfig.dailyTask(id).reward
+        state.resources = state.resources + reward
+        state.earnedTotal = state.earnedTotal + reward
+        return reward
+    }
+
+    fun checkAchievements(state: PlayerState) {
+        for (def in GameConfig.ACHIEVEMENTS) {
+            if (def.id in state.achievements) continue
+            if (def.predicate(state)) {
+                state.achievements.add(def.id)
+                state.resources = state.resources + def.reward
+                state.earnedTotal = state.earnedTotal + def.reward
+            }
+        }
+    }
+}

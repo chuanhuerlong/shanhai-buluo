@@ -1,0 +1,205 @@
+package com.shanhai.tribe.core.save
+
+import android.content.Context
+import com.shanhai.tribe.core.config.GameConfig
+import com.shanhai.tribe.core.model.BeastState
+import com.shanhai.tribe.core.model.BeastType
+import com.shanhai.tribe.core.model.BuildingState
+import com.shanhai.tribe.core.model.BuildingType
+import com.shanhai.tribe.core.model.PlayerState
+import com.shanhai.tribe.core.model.Resources
+import com.shanhai.tribe.core.model.TrainingItem
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * 本地存档：filesDir/save.json，org.json 手写序列化，带版本号迁移。
+ * 坚持数据持久性：任何未知/缺失字段均回退默认值，不整档重建。
+ */
+object SaveManager {
+
+    const val SAVE_FILE = "save.json"
+    const val SAVE_VERSION = 1
+
+    fun save(context: Context, state: PlayerState) {
+        val json = toJson(state)
+        val f = File(context.filesDir, SAVE_FILE)
+        val tmp = File(context.filesDir, "$SAVE_FILE.tmp")
+        tmp.writeText(json.toString())
+        if (!tmp.renameTo(f)) {
+            f.writeText(json.toString())
+            tmp.delete()
+        }
+    }
+
+    fun load(context: Context): PlayerState {
+        val f = File(context.filesDir, SAVE_FILE)
+        if (!f.exists()) return newGame()
+        return try {
+            val json = JSONObject(f.readText())
+            fromJson(json)
+        } catch (e: Exception) {
+            // 损坏存档：备份后重建，避免崩溃
+            f.renameTo(File(context.filesDir, "$SAVE_FILE.bak"))
+            newGame()
+        }
+    }
+
+    fun newGame(): PlayerState {
+        val s = PlayerState()
+        var uid = 1
+        fun add(type: BuildingType, slot: Int) {
+            s.buildings.add(BuildingState(uid++, type, 1, slot))
+        }
+        add(BuildingType.TOWN_HALL, 5)
+        add(BuildingType.JADE_MINE, 1)
+        add(BuildingType.WOOD_LODGE, 2)
+        add(BuildingType.DEW_SPRING, 3)
+        add(BuildingType.BEAST_NEST, 7)
+        s.nextUid = uid
+        for (t in BeastType.entries) s.beasts.add(BeastState(t))
+        s.beast(BeastType.NINE_TAIL_FOX).count = 2
+        s.formation = GameConfig.defaultFormation()
+        return s
+    }
+
+    // ---------------- 序列化 ----------------
+
+    private fun toJson(s: PlayerState): JSONObject {
+        val o = JSONObject()
+        o.put("version", SAVE_VERSION)
+        o.put("resources", putResources(s.resources))
+        o.put("nextUid", s.nextUid)
+        o.put("lastSeenAt", s.lastSeenAt)
+        // levelStars 键为 Int，org.json 只接受 String 键，需显式转换
+        val ls = JSONObject()
+        s.levelStars.forEach { (k, v) -> ls.put(k.toString(), v) }
+        o.put("levelStars", ls)
+        o.put("dailyDate", s.dailyDate)
+        o.put("dailyTaskIds", JSONArray(s.dailyTaskIds))
+        o.put("dailyProgress", JSONObject(s.dailyProgress))
+        o.put("dailyClaimed", JSONArray(s.dailyClaimed.toList()))
+        o.put("achievements", JSONArray(s.achievements.toList()))
+        o.put("buildings", JSONArray().also { a -> s.buildings.forEach { b -> a.put(JSONObject().apply {
+            put("uid", b.uid); put("type", b.type.name); put("level", b.level); put("slot", b.slot)
+            put("buildStartAt", b.buildStartAt); put("buildDurationMs", b.buildDurationMs)
+        }) } })
+        o.put("beasts", JSONArray().also { a -> s.beasts.forEach { b -> a.put(JSONObject().apply {
+            put("type", b.type.name); put("level", b.level); put("stars", b.stars); put("count", b.count)
+            put("upgradeStartAt", b.upgradeStartAt); put("upgradeDurationMs", b.upgradeDurationMs)
+        }) } })
+        o.put("trainingQueue", JSONArray().also { a -> s.trainingQueue.forEach { t -> a.put(JSONObject().apply {
+            put("type", t.type.name); put("finishAt", t.finishAt); put("durationMs", t.durationMs)
+        }) } })
+        o.put("formation", JSONArray().also { a -> s.formation.forEach { a.put(it?.name) } })
+        o.put("winsTotal", s.winsTotal)
+        o.put("tasksDoneTotal", s.tasksDoneTotal)
+        o.put("upgradesTotal", s.upgradesTotal)
+        o.put("beastUpgradesTotal", s.beastUpgradesTotal)
+        o.put("evolutionsTotal", s.evolutionsTotal)
+        o.put("trainedTotal", s.trainedTotal)
+        o.put("destroyedTotal", s.destroyedTotal)
+        o.put("earnedTotal", putResources(s.earnedTotal))
+        o.put("soundOn", s.soundOn)
+        return o
+    }
+
+    private fun fromJson(o: JSONObject): PlayerState {
+        val s = PlayerState()
+        migrate(o)
+        s.resources = getResources(o.optJSONObject("resources"))
+        s.nextUid = o.optInt("nextUid", 1)
+        s.lastSeenAt = o.optLong("lastSeenAt", 0L)
+        val ls = o.optJSONObject("levelStars")
+        if (ls != null) for (k in ls.keys()) s.levelStars[k.toInt()] = ls.getInt(k)
+        s.dailyDate = o.optString("dailyDate", "")
+        s.dailyTaskIds = getStringList(o.optJSONArray("dailyTaskIds")).toMutableList()
+        val dp = o.optJSONObject("dailyProgress")
+        if (dp != null) for (k in dp.keys()) s.dailyProgress[k] = dp.getInt(k)
+        s.dailyClaimed = getStringList(o.optJSONArray("dailyClaimed")).toMutableSet()
+        s.achievements = getStringList(o.optJSONArray("achievements")).toMutableSet()
+        o.optJSONArray("buildings")?.let { a ->
+            for (i in 0 until a.length()) {
+                val b = a.getJSONObject(i)
+                s.buildings.add(BuildingState(
+                    uid = b.optInt("uid", 0),
+                    type = enumOrDefault(b.optString("type"), BuildingType.TOWN_HALL),
+                    level = b.optInt("level", 1),
+                    slot = b.optInt("slot", -1),
+                    buildStartAt = b.optLong("buildStartAt", 0L),
+                    buildDurationMs = b.optLong("buildDurationMs", 0L)
+                ))
+            }
+        }
+        o.optJSONArray("beasts")?.let { a ->
+            for (i in 0 until a.length()) {
+                val b = a.getJSONObject(i)
+                s.beasts.add(BeastState(
+                    type = enumOrDefault(b.optString("type"), BeastType.NINE_TAIL_FOX),
+                    level = b.optInt("level", 1),
+                    stars = b.optInt("stars", 1),
+                    count = b.optInt("count", 0),
+                    upgradeStartAt = b.optLong("upgradeStartAt", 0L),
+                    upgradeDurationMs = b.optLong("upgradeDurationMs", 0L)
+                ))
+            }
+        }
+        o.optJSONArray("trainingQueue")?.let { a ->
+            for (i in 0 until a.length()) {
+                val t = a.getJSONObject(i)
+                s.trainingQueue.add(TrainingItem(
+                    type = enumOrDefault(t.optString("type"), BeastType.NINE_TAIL_FOX),
+                    finishAt = t.optLong("finishAt", 0L),
+                    durationMs = t.optLong("durationMs", 0L)
+                ))
+            }
+        }
+        o.optJSONArray("formation")?.let { a ->
+            val f = MutableList(5) { null as BeastType? }
+            for (i in 0 until minOf(a.length(), 5)) {
+                f[i] = enumOrNull<BeastType>(a.optString(i))
+            }
+            s.formation = f
+        } ?: run {
+            // 旧档缺失 formation 字段：按默认阵型填充（兼容规则见 README）
+            s.formation = GameConfig.defaultFormation()
+        }
+        s.winsTotal = o.optInt("winsTotal", 0)
+        s.tasksDoneTotal = o.optInt("tasksDoneTotal", 0)
+        s.upgradesTotal = o.optInt("upgradesTotal", 0)
+        s.beastUpgradesTotal = o.optInt("beastUpgradesTotal", 0)
+        s.evolutionsTotal = o.optInt("evolutionsTotal", 0)
+        s.trainedTotal = o.optInt("trainedTotal", 0)
+        s.destroyedTotal = o.optInt("destroyedTotal", 0)
+        s.earnedTotal = getResources(o.optJSONObject("earnedTotal"))
+        s.soundOn = o.optBoolean("soundOn", true)
+        // 兼容旧档：补齐缺失的异兽条目
+        for (t in BeastType.entries) s.beast(t)
+        return s
+    }
+
+    private fun migrate(o: JSONObject) {
+        // 预留：SAVE_VERSION 升级时按 o.getInt("version") 逐级迁移
+    }
+
+    private fun putResources(r: Resources) = JSONObject().apply {
+        put("jade", r.jade); put("wood", r.wood); put("dew", r.dew)
+    }
+
+    private fun getResources(o: JSONObject?): Resources {
+        if (o == null) return Resources.ZERO
+        return Resources(o.optInt("jade", 0), o.optInt("wood", 0), o.optInt("dew", 0))
+    }
+
+    private fun getStringList(a: JSONArray?): List<String> {
+        if (a == null) return emptyList()
+        return (0 until a.length()).map { a.optString(it) }
+    }
+
+    private inline fun <reified E : Enum<E>> enumOrDefault(name: String?, def: E): E =
+        if (name.isNullOrEmpty()) def else E::class.java.enumConstants?.firstOrNull { it.name == name } ?: def
+
+    private inline fun <reified E : Enum<E>> enumOrNull(name: String?): E? =
+        if (name.isNullOrEmpty()) null else E::class.java.enumConstants?.firstOrNull { it.name == name }
+}
