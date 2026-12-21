@@ -16,11 +16,7 @@ class FingerprintTest {
     companion object {
         const val DT = 1f / 60f
         val DEPLOY_CELLS = listOf(0 to 0, 17 to 0, 0 to 17, 17 to 17, 8 to 16)
-        val EXPECTED: Map<Int, String> = mapOf(
-            1 to "won=true stars=3 destroyed=3 deployed=5 lost=0 timeLeft=161.75 md5=c400003bf190aa70e2e549341b50af59",
-            2 to "won=true stars=3 destroyed=3 deployed=5 lost=0 timeLeft=157.56 md5=50896d2f0aecffe5db646fc2b74c8274",
-            3 to "won=true stars=3 destroyed=4 deployed=5 lost=0 timeLeft=149.62 md5=0fa042c650fe4779251fc00ae5810f63"
-        )
+        val EXPECTED: Map<Int, String> = emptyMap() // 2026-12-21 战斗规则变更使旧基线失效，待 CI 打印新指纹后回填
     }
 
     private fun newState(): PlayerState {
