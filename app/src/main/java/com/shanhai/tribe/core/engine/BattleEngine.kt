@@ -190,7 +190,8 @@ class BattleEngine(
     fun deployableTypes(): List<BeastType> = BeastType.entries.filter { canDeploy(it) }
 
     fun canDeploy(type: BeastType): Boolean {
-        if (started || result != null) return false
+        // 部署阶段与战斗中均可部署增援，只要库存与灵露够
+        if (result != null) return false
         val bs = state.beast(type)
         val cfg = GameConfig.beastConfig(type)
         return bs.count > 0 && GameConfig.isBeastUnlocked(state, type) && dew >= cfg.trainDew
@@ -208,7 +209,7 @@ class BattleEngine(
     fun canDeployAt(gx: Int, gy: Int): Boolean = canDeployTypesAt(gx, gy)
 
     private fun canDeployTypesAt(gx: Int, gy: Int): Boolean =
-        !started && result == null && !isDeployBlocked(gx, gy)
+        result == null && !isDeployBlocked(gx, gy)
 
     fun buildingAt(gx: Int, gy: Int): Building? = buildings.firstOrNull { b ->
         !b.dead && gx >= b.gx && gx < b.gx + b.fw && gy >= b.gy && gy < b.gy + b.fh
@@ -615,13 +616,25 @@ class BattleEngine(
         projectiles.removeAll { it.dead }
     }
 
+    /** 玩家主动结束战斗并结算：大殿已倒判胜，否则判负，战利品照常结算。 */
+    fun endBattle() {
+        if (!started || result != null) return
+        finish(hallDestroyed)
+    }
+
     private fun checkEnd() {
-        if (hallDestroyed) {
+        // 大殿被摧毁只记录胜利条件，不立即结束，继续抢剩余资源
+        if (buildings.all { it.dead }) {
             finish(true)
             return
         }
-        if (timeLeft <= 0f || units.isEmpty()) {
-            finish(false)
+        if (timeLeft <= 0f) {
+            finish(hallDestroyed)
+            return
+        }
+        // 场上无异兽且无可部署库存/灵露不足时才结束
+        if (units.isEmpty() && deployableTypes().isEmpty()) {
+            finish(hallDestroyed)
             return
         }
     }

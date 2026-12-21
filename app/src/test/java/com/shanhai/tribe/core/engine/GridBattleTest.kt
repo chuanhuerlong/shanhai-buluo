@@ -218,4 +218,52 @@ class GridBattleTest {
         assertTrue(r.lootEntries.isEmpty())
     }
 
+    @Test
+    fun reinforcement_deploy_during_battle_and_red_zone_still_rejected() {
+        val battle = engine(
+            listOf(
+                GameConfig.EnemySpawn(BuildingType.JADE_MINE, 1, 5, 5),
+                GameConfig.EnemySpawn(BuildingType.TOWN_HALL, 1, 8, 12)
+            )
+        )
+        assertTrue(battle.deploy(BeastType.XUANWU, 2, 8))
+        assertTrue(battle.startCombat())
+        repeat(30) { battle.tick(1f / 60f) }
+        // 开战后仍可增援部署
+        assertTrue(battle.canDeploy(BeastType.NINE_TAIL_FOX))
+        assertTrue(battle.deploy(BeastType.NINE_TAIL_FOX, 2, 10))
+        assertEquals(2, battle.deployedCount)
+        // 红区（建筑占位及周围 1 格）战斗中仍拒绝
+        assertFalse(battle.deploy(BeastType.NINE_TAIL_FOX, 5, 5))
+        assertFalse(battle.deploy(BeastType.NINE_TAIL_FOX, 4, 4))
+        assertEquals(2, battle.deployedCount)
+    }
+
+    @Test
+    fun hall_destroyed_battle_continues_and_loot_still_counts() {
+        val battle = engine(
+            listOf(
+                GameConfig.EnemySpawn(BuildingType.JADE_MINE, 2, 1, 1),
+                GameConfig.EnemySpawn(BuildingType.TOWN_HALL, 1, 8, 7)
+            )
+        )
+        battle.buildings.first { it.type == BuildingType.TOWN_HALL }.hp = 1f
+        battle.buildings.first { it.type == BuildingType.JADE_MINE }.hp = 100000f
+        // 穷奇优先防御塔、无塔时回落最近目标，先拆大殿
+        assertTrue(battle.deploy(BeastType.QIONGQI, 5, 8))
+        assertTrue(battle.startCombat())
+        var steps = 0
+        while (!battle.hallDestroyed && steps++ < 1800) battle.tick(1f / 60f)
+        assertTrue(battle.hallDestroyed)
+        // 大殿倒后战斗不结束，可继续摧毁资源建筑并计入战利品
+        assertEquals(null, battle.result)
+        battle.buildings.first { it.type == BuildingType.JADE_MINE }.hp = 1f
+        steps = 0
+        while (battle.result == null && steps++ < 3600) battle.tick(1f / 60f)
+        val r = battle.result!!
+        assertTrue(r.won)
+        assertTrue(r.lootEntries.any { it.type == BuildingType.JADE_MINE })
+        assertTrue(r.reward.jade > 0)
+    }
+
 }

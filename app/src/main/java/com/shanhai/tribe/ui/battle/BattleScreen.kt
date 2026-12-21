@@ -144,15 +144,11 @@ fun BattleScreen(store: GameStore) {
             val building = battle.buildingAt(gx, gy)
             if (building != null) {
                 selectedBuildingId = building.id
-                if (!battle.started) {
+                if (selected != null) {
                     invalidCell = gx to gy
                     invalidAt = System.currentTimeMillis()
                     store.showToast("建筑占位及周围 1 格为红区，无法部署")
                 }
-                return@BattleCanvas
-            }
-            if (battle.started) {
-                selectedBuildingId = null
                 return@BattleCanvas
             }
             val type = selected
@@ -175,7 +171,6 @@ fun BattleScreen(store: GameStore) {
                 onSelect = { selected = if (selected == it) null else it },
                 onStart = {
                     if (battle.startCombat()) {
-                        selected = null
                         selectedBuildingId = null
                     }
                 }
@@ -282,7 +277,7 @@ private fun DrawScope.drawBattleScene(
 ) {
     val battleT = battle.level.timeLimitSec - battle.timeLeft
     drawGround(ground)
-    if (!battle.started) drawDeployRedZones(battle)
+    if (!battle.started || selected != null) drawDeployRedZones(battle)
     selectedBuildingId?.let { id -> battle.buildings.firstOrNull { it.id == id && !it.dead } }?.let { b ->
         if (b.rangeCells > 0f) drawRangeCells(b)
     }
@@ -321,7 +316,7 @@ private fun DrawScope.drawBattleScene(
         }
     }
 
-    if (!battle.started && battle.result == null) {
+    if (battle.result == null && (!battle.started || selected != null)) {
         val hint = if (selected != null) "点空地连续部署${GameConfig.beastConfig(selected).name} · 再点卡片取消"
         else "先点底部异兽卡，再点空地部署 · 点建筑查看射程"
         drawWorldTextBacked(tm, hint, 0f, 360f, 17.sp, C.GOLD, true)
@@ -546,7 +541,7 @@ private fun DeployTray(
                             color = if (can) C.DEW else C.TEXT_DIM, fontSize = 8.sp, maxLines = 1
                         )
                     }
-                    if (!can && !battle.started) {
+                    if (!can) {
                         Box(Modifier.fillMaxSize().background(Color(0x55000000)).clickable { store.showToast("无法部署${cfg.name}") })
                     }
                     if (type == selected && can) {
@@ -565,8 +560,8 @@ private fun DeployTray(
             )
         } else {
             UiButton(
-                "撤退", UiBtnStyle.SECONDARY,
-                onClick = { store.leaveBattle() },
+                "结束战斗", UiBtnStyle.SECONDARY,
+                onClick = { battle.endBattle() },
                 width = 92.dp, height = 60.dp, fontSize = 16.sp,
                 modifier = Modifier.padding(start = 8.dp)
             )
