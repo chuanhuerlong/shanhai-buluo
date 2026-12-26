@@ -360,7 +360,7 @@ object GameConfig {
     fun beastConfig(type: BeastType) = BEASTS[type]!!
 
     fun isBeastUnlocked(state: PlayerState, type: BeastType): Boolean =
-        nestLevel(state) >= beastConfig(type).unlockNestLevel
+        nestLevel(state) >= beastConfig(type).unlockNestLevel || type in state.retainedUnlocks
 
     /** 异兽升级消耗（等级 L → L+1） */
     fun beastUpgradeCost(level: Int): Resources {

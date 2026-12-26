@@ -11,7 +11,10 @@ import androidx.compose.ui.geometry.Offset
 import com.shanhai.tribe.core.audio.Audio
 import com.shanhai.tribe.core.audio.SoundId
 import com.shanhai.tribe.core.config.GameConfig
+import com.shanhai.tribe.core.config.DefenseConfig
 import com.shanhai.tribe.core.engine.BattleEngine
+import com.shanhai.tribe.core.engine.DefenseEngine
+import com.shanhai.tribe.core.engine.DefenseFlow
 import com.shanhai.tribe.core.engine.EconomyEngine
 import com.shanhai.tribe.core.model.BeastType
 import com.shanhai.tribe.core.model.BuildingType
@@ -19,10 +22,10 @@ import com.shanhai.tribe.core.model.PlayerState
 import com.shanhai.tribe.core.model.Resources
 import com.shanhai.tribe.core.save.SaveManager
 
-enum class Screen { BASE, CAMPAIGN, BEAST, FORMATION, TASKS, BATTLE }
+enum class Screen { BASE, CAMPAIGN, BEAST, FORMATION, TASKS, BATTLE, DEFENSE }
 
-/** 建造放置模式：选中建筑类型 + 预览格位（左上格） */
-data class PlaceState(val type: BuildingType, val gx: Int, val gy: Int)
+/** 建造放置模式：选中建筑类型 + 预览格位（左上格）；pendingIndex>=0 表示放置重开保留建筑 */
+data class PlaceState(val type: BuildingType, val gx: Int, val gy: Int, val pendingIndex: Int = -1)
 
 /** 长按移动模式：uid + 原位 + 当前预览位；revertAt>0 表示回弹动画中 */
 data class MoveState(
@@ -46,6 +49,12 @@ class GameStore(private val context: Context) {
         private set
     var battleLevelId by mutableStateOf(1)
         private set
+    /** 防守战实例（节日兽潮） */
+    var defense by mutableStateOf<DefenseEngine?>(null)
+        private set
+    var defenseSpeed by mutableStateOf(1f)
+    /** 防守结算是否已应用（守住奖励/建筑移除只应用一次） */
+    private var defenseSettled = false
     /** 战斗暂停 / 倍速（1x / 2x） */
     var battlePaused by mutableStateOf(false)
     var battleSpeed by mutableStateOf(1f)
@@ -83,6 +92,16 @@ class GameStore(private val context: Context) {
         battle?.let { b ->
             if (!battlePaused) b.tick(dtSec * battleSpeed)
             drainBattleEvents(b)
+        }
+        defense?.let { d ->
+            d.tick(dtSec * defenseSpeed)
+            drainDefenseEvents(d)
+            val r = d.result
+            if (r != null && r.won && !defenseSettled) {
+                defenseSettled = true
+                DefenseFlow.applyVictory(state, r)
+                saveNow()
+            }
         }
         if (now - lastEco >= 250) {
             lastEco = now
@@ -163,6 +182,95 @@ class GameStore(private val context: Context) {
         screen = Screen.CAMPAIGN
     }
 
+    // ---------------- 防守模式 / 农历时间线 ----------------
+
+    /** 推进一天：产出结算 + 日期推进；节日当天未迎战时直接进入防守 */
+    fun advanceDay() {
+        val pending = DefenseFlow.pendingFestival(state)
+        if (pending != null) {
+            startDefense()
+            return
+        }
+        val r = DefenseFlow.advanceDay(state) ?: return
+        saveNow()
+        Audio.manager.play(SoundId.CLICK)
+        when {
+            r.pendingFestival != null -> {
+                showToast("${r.pendingFestival.name}兽潮来袭！")
+                startDefense()
+            }
+            r.omenFestival != null ->
+                showToast("预兆：${r.omenFestival.omen}。明日兽潮，战力预算已锁定")
+            else -> showToast(
+                "${DefenseConfig.dateLabel(state.calendarYear, state.calendarDay)}，产出 ${resStr(r.gained)}"
+            )
+        }
+    }
+
+    fun startDefense() {
+        val festival = DefenseFlow.pendingFestival(state) ?: run {
+            showToast("今日无兽潮")
+            return
+        }
+        val budget = DefenseFlow.budgetFor(state, festival)
+        defense = DefenseEngine(state, festival, budget)
+        defenseSettled = false
+        defenseSpeed = 1f
+        screen = Screen.DEFENSE
+        Audio.manager.play(SoundId.CLICK)
+    }
+
+    fun deployGuard(type: BeastType, gx: Int, gy: Int): Boolean {
+        val d = defense ?: return false
+        return if (d.deployGuard(type, gx, gy)) {
+            Audio.manager.play(SoundId.DEPLOY)
+            true
+        } else {
+            when {
+                state.beast(type).count <= 0 ->
+                    showToast("池中没有${GameConfig.beastConfig(type).name}，先去训练")
+                d.isDeployBlocked(gx, gy) -> showToast("建筑占位上无法部署")
+                else -> showToast("统御值不足（${d.commandUsed()}/${d.commandCap}）")
+            }
+            false
+        }
+    }
+
+    private fun drainDefenseEvents(d: DefenseEngine) {
+        if (d.events.isEmpty()) return
+        val list = d.events.toList()
+        d.events.clear()
+        for (e in list) {
+            when (e.kind) {
+                DefenseEngine.EventKind.BUILDING_DESTROYED -> Audio.manager.play(SoundId.EXPLODE)
+                DefenseEngine.EventKind.WIN -> Audio.manager.play(SoundId.WIN)
+                DefenseEngine.EventKind.LOSE -> Audio.manager.play(SoundId.LOSE)
+                else -> {}
+            }
+        }
+    }
+
+    /** 守住后返回基地（结算已在 frameTick 应用） */
+    fun leaveDefense() {
+        defense = null
+        saveNow()
+        screen = Screen.BASE
+    }
+
+    /** 防守失败（大殿被摧毁）：按 20% 折算重开新局 */
+    fun restartAfterDefeat() {
+        val seed = System.currentTimeMillis()
+        state = DefenseFlow.buildRestartState(state, seed)
+        defense = null
+        defenseSettled = false
+        place = null
+        move = null
+        selectedBuildingUid = null
+        saveNow()
+        screen = Screen.BASE
+        showToast("新局开始：保留了上一局 20% 的家底")
+    }
+
     fun deploy(type: BeastType, gx: Int, gy: Int): Boolean {
         val b = battle ?: return false
         return if (b.deploy(type, gx, gy)) {
@@ -191,8 +299,39 @@ class GameStore(private val context: Context) {
         place = place?.copy(gx = gx, gy = gy)
     }
 
+    /** 放置重开保留建筑：免费、等级保留、立即建成 */
+    fun startPlacePending(index: Int) {
+        val pb = state.pendingBuildings.getOrNull(index) ?: return
+        val (gx, gy) = EconomyEngine.placeableSpot(state, pb.type)
+        place = PlaceState(pb.type, gx, gy, pendingIndex = index)
+        selectedBuildingUid = null
+        move = null
+        Audio.manager.play(SoundId.CLICK)
+    }
+
     fun confirmPlace() {
-        place?.let { build(it.type, it.gx, it.gy) }
+        val p = place ?: return
+        if (p.pendingIndex >= 0) {
+            val pb = state.pendingBuildings.getOrNull(p.pendingIndex) ?: run { place = null; return }
+            if (!EconomyEngine.canPlaceAt(state, pb.type, p.gx, p.gy)) {
+                showToast("位置不可用，换个空位")
+                return
+            }
+            val (fw, fh) = GameConfig.footprint(pb.type)
+            state.buildings.add(
+                com.shanhai.tribe.core.model.BuildingState(
+                    uid = state.nextUid++, type = pb.type, level = pb.level,
+                    gridX = p.gx, gridY = p.gy, footprintW = fw, footprintH = fh
+                )
+            )
+            state.pendingBuildings.removeAt(p.pendingIndex)
+            place = null
+            saveNow()
+            Audio.manager.play(SoundId.BUILD)
+            showToast("${GameConfig.buildingConfig(pb.type).name} Lv.${pb.level} 已放置")
+        } else {
+            build(p.type, p.gx, p.gy)
+        }
     }
 
     fun cancelPlace() {

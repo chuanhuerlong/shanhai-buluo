@@ -24,6 +24,7 @@ import com.shanhai.tribe.ui.battle.BattleScreen
 import com.shanhai.tribe.ui.beast.BeastScreen
 import com.shanhai.tribe.ui.beast.FormationScreen
 import com.shanhai.tribe.ui.campaign.CampaignScreen
+import com.shanhai.tribe.ui.defense.DefenseScreen
 import com.shanhai.tribe.ui.task.TaskScreen
 import com.shanhai.tribe.ui.theme.C
 import kotlinx.coroutines.delay
@@ -60,6 +61,7 @@ fun GameApp(store: GameStore) {
         when (store.screen) {
             Screen.BASE -> BaseScreen(store)
             Screen.BATTLE -> BattleScreen(store)
+            Screen.DEFENSE -> DefenseScreen(store)
             Screen.CAMPAIGN -> CampaignScreen(store)
             Screen.BEAST -> BeastScreen(store)
             Screen.FORMATION -> FormationScreen(store)

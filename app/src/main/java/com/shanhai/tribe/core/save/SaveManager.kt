@@ -6,6 +6,7 @@ import com.shanhai.tribe.core.model.BeastState
 import com.shanhai.tribe.core.model.BeastType
 import com.shanhai.tribe.core.model.BuildingState
 import com.shanhai.tribe.core.model.BuildingType
+import com.shanhai.tribe.core.model.PendingBuilding
 import com.shanhai.tribe.core.model.PlayerState
 import com.shanhai.tribe.core.model.Resources
 import com.shanhai.tribe.core.model.TrainingItem
@@ -20,7 +21,7 @@ import java.io.File
 object SaveManager {
 
     const val SAVE_FILE = "save.json"
-    const val SAVE_VERSION = 2
+    const val SAVE_VERSION = 3
 
     fun save(context: Context, state: PlayerState) {
         val json = toJson(state)
@@ -108,6 +109,17 @@ object SaveManager {
         o.put("destroyedTotal", s.destroyedTotal)
         o.put("earnedTotal", putResources(s.earnedTotal))
         o.put("soundOn", s.soundOn)
+        // 农历时间线 / 防守模式
+        o.put("calendarYear", s.calendarYear)
+        o.put("calendarDay", s.calendarDay)
+        o.put("lastDefendedKey", s.lastDefendedKey)
+        o.put("lockedWaveBudget", s.lockedWaveBudget.toDouble())
+        o.put("lockedWaveFestival", s.lockedWaveFestival)
+        o.put("pendingBuildings", JSONArray().also { a -> s.pendingBuildings.forEach { pb -> a.put(JSONObject().apply {
+            put("type", pb.type.name); put("level", pb.level)
+        }) } })
+        o.put("retainedUnlocks", JSONArray(s.retainedUnlocks.map { it.name }))
+        o.put("defenseWinsTotal", s.defenseWinsTotal)
         return o
     }
 
@@ -210,6 +222,24 @@ object SaveManager {
         s.destroyedTotal = o.optInt("destroyedTotal", 0)
         s.earnedTotal = getResources(o.optJSONObject("earnedTotal"))
         s.soundOn = o.optBoolean("soundOn", true)
+        // 农历时间线 / 防守模式（旧存档缺失字段时取默认值：第 1 年正月初一）
+        s.calendarYear = o.optInt("calendarYear", 1).coerceAtLeast(1)
+        s.calendarDay = o.optInt("calendarDay", 1).coerceIn(1, 45)
+        s.lastDefendedKey = o.optInt("lastDefendedKey", 0)
+        s.lockedWaveBudget = o.optDouble("lockedWaveBudget", 0.0).toFloat()
+        s.lockedWaveFestival = o.optString("lockedWaveFestival", "")
+        o.optJSONArray("pendingBuildings")?.let { a ->
+            for (i in 0 until a.length()) {
+                val pb = a.getJSONObject(i)
+                s.pendingBuildings.add(PendingBuilding(
+                    type = enumOrDefault(pb.optString("type"), BuildingType.JADE_MINE),
+                    level = pb.optInt("level", 1).coerceAtLeast(1)
+                ))
+            }
+        }
+        s.retainedUnlocks = getStringList(o.optJSONArray("retainedUnlocks"))
+            .mapNotNull { enumOrNull<BeastType>(it) }.toMutableSet()
+        s.defenseWinsTotal = o.optInt("defenseWinsTotal", 0)
         // 兼容旧档：补齐缺失的异兽条目
         for (t in BeastType.entries) s.beast(t)
         return s

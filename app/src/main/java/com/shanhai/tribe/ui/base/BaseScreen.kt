@@ -65,7 +65,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.shanhai.tribe.core.config.DefenseConfig
 import com.shanhai.tribe.core.config.GameConfig
+import com.shanhai.tribe.core.engine.DefenseFlow
 import com.shanhai.tribe.core.engine.EconomyEngine
 import com.shanhai.tribe.core.model.BuildingState
 import com.shanhai.tribe.core.model.BuildingType
@@ -129,6 +131,10 @@ fun BaseScreen(store: GameStore) {
             ) {
                 TopBar(store, onAdd = { buildPanelOpen = true })
                 Spacer(Modifier.weight(1f))
+                if (store.place == null && store.move == null) {
+                    CalendarBar(store)
+                    Spacer(Modifier.height(8.dp))
+                }
                 when {
                     store.place != null -> PlaceModeBar(store)
                     store.move != null -> MoveModeBar(store)
@@ -137,6 +143,10 @@ fun BaseScreen(store: GameStore) {
                         store,
                         onPick = { type ->
                             store.startPlace(type)
+                            buildPanelOpen = false
+                        },
+                        onPickPending = { index ->
+                            store.startPlacePending(index)
                             buildPanelOpen = false
                         },
                         onClose = { buildPanelOpen = false }
@@ -764,6 +774,43 @@ private fun DrawScope.drawPlaceBtn(c: Offset, isConfirm: Boolean) {
     }
 }
 
+// ---------------- 农历日历条 ----------------
+
+@Composable
+private fun CalendarBar(store: GameStore) {
+    store.frame
+    val s = store.state
+    val pending = DefenseFlow.pendingFestival(s)
+    val omen = DefenseConfig.omenFestivalOn(s.calendarDay)
+    val next = DefenseConfig.nextFestival(s.calendarDay)
+    UiPanel(Modifier.fillMaxWidth(), paddingH = 16.dp, paddingV = 8.dp) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    DefenseConfig.dateLabel(s.calendarYear, s.calendarDay),
+                    style = uiTextStyle(14.sp, C.GOLD, true)
+                )
+                Text(
+                    when {
+                        pending != null -> "${pending.name}兽潮已至！大殿被摧毁即游戏重来"
+                        omen != null -> "预兆：${omen.omen}。明日${omen.name}兽潮，战力预算已锁定，备好守卫异兽"
+                        next != null -> "下一节日：${next.first.name}（第${next.first.day}天，还有 ${next.second} 天）"
+                        else -> "今年节日已过完，推进到下一年"
+                    },
+                    color = if (pending != null || omen != null) C.HP else C.TEXT_DIM,
+                    fontSize = 11.sp, maxLines = 1
+                )
+            }
+            UiButton(
+                if (pending != null) "迎战兽潮" else "推进一天",
+                UiBtnStyle.PRIMARY,
+                onClick = { store.advanceDay() },
+                width = 120.dp, height = 44.dp, fontSize = 14.sp
+            )
+        }
+    }
+}
+
 // ---------------- 底部栏（高 72dp） ----------------
 
 @Composable
@@ -822,7 +869,12 @@ private fun MoveModeBar(store: GameStore) {
 // ---------------- 建造菜单（底部横排建筑卡） ----------------
 
 @Composable
-private fun BuildPanel(store: GameStore, onPick: (BuildingType) -> Unit, onClose: () -> Unit) {
+private fun BuildPanel(
+    store: GameStore,
+    onPick: (BuildingType) -> Unit,
+    onPickPending: (Int) -> Unit,
+    onClose: () -> Unit
+) {
     // 订阅帧计数：资源随产出变化，卡片可负担状态需刷新
     store.frame
     val s = store.state
@@ -831,6 +883,32 @@ private fun BuildPanel(store: GameStore, onPick: (BuildingType) -> Unit, onClose
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("选择建筑（大殿 Lv.$hallLv）", style = uiTextStyle(16.sp, C.GOLD, true), modifier = Modifier.weight(1f))
             UiButton("关闭", UiBtnStyle.SECONDARY, onClick = onClose, width = 76.dp, height = 40.dp, fontSize = 13.sp)
+        }
+        if (s.pendingBuildings.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text("重开保留建筑（免费放置，等级保留）", color = C.GOLD, fontSize = 12.sp)
+            Spacer(Modifier.height(4.dp))
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                s.pendingBuildings.forEachIndexed { index, pb ->
+                    val cfg = GameConfig.buildingConfig(pb.type)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = C.PANEL_LIGHT,
+                        modifier = Modifier.width(110.dp).clickable { onPickPending(index) }
+                    ) {
+                        Column(
+                            Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(cfg.name, color = C.TEXT, fontSize = 12.sp, maxLines = 1)
+                            Text("Lv.${pb.level} · 免费", color = C.GOLD, fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
         }
         Spacer(Modifier.height(8.dp))
         Row(

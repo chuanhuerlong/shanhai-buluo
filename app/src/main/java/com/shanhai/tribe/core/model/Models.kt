@@ -92,6 +92,12 @@ data class BeastState(
     var upgradeDurationMs: Long = 0L
 )
 
+/** 重开保留的待放置建筑（随机保留 20%，等级保留，免费放置） */
+data class PendingBuilding(
+    val type: BuildingType,
+    val level: Int
+)
+
 /** 玩家全局状态（唯一存档根） */
 data class PlayerState(
     var resources: Resources = Resources(1500, 1200, 300),
@@ -117,7 +123,23 @@ data class PlayerState(
     var trainedTotal: Int = 0,
     var destroyedTotal: Int = 0,
     var earnedTotal: Resources = Resources.ZERO,
-    var soundOn: Boolean = true
+    var soundOn: Boolean = true,
+    // ---- 农历时间线 / 防守模式（旧存档缺失时取默认值） ----
+    /** 当前年份（第 1 年起） */
+    var calendarYear: Int = 1,
+    /** 当前天数 1..45（一年压缩为 45 天，第 1 天正月初一） */
+    var calendarDay: Int = 1,
+    /** 已守住的节日键：year*100+day，0 表示无 */
+    var lastDefendedKey: Int = 0,
+    /** 预兆日锁定的兽潮战力预算，0 表示未锁定 */
+    var lockedWaveBudget: Float = 0f,
+    /** 锁定预算对应的节日 id，空表示未锁定 */
+    var lockedWaveFestival: String = "",
+    /** 重开保留的待放置建筑 */
+    var pendingBuildings: MutableList<PendingBuilding> = mutableListOf(),
+    /** 重开保留解锁的异兽兵种 */
+    var retainedUnlocks: MutableSet<BeastType> = mutableSetOf(),
+    var defenseWinsTotal: Int = 0
 ) {
     fun beast(type: BeastType): BeastState =
         beasts.firstOrNull { it.type == type } ?: BeastState(type).also { beasts.add(it) }
