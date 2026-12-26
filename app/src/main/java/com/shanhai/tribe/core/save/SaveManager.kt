@@ -21,7 +21,7 @@ import java.io.File
 object SaveManager {
 
     const val SAVE_FILE = "save.json"
-    const val SAVE_VERSION = 4
+    const val SAVE_VERSION = 5
 
     fun save(context: Context, state: PlayerState) {
         val json = toJson(state)
@@ -66,6 +66,10 @@ object SaveManager {
         for (t in BeastType.entries) s.beasts.add(BeastState(t))
         s.beast(BeastType.NINE_TAIL_FOX).count = 2
         s.formation = GameConfig.defaultFormation()
+        // 累计在线时钟从 0 开始：第 1 年正月初一
+        s.clockOnlineMs = 0L
+        s.clockMaxDayIndex = 0L
+        s.lastProductionDayIndex = 0L
         return s
     }
 
@@ -115,11 +119,9 @@ object SaveManager {
         o.put("lastDefendedKey", s.lastDefendedKey)
         o.put("defendedKeys", JSONArray(s.defendedKeys.toList()))
         o.put("pendingDefenseKeys", JSONArray(s.pendingDefenseKeys))
-        // 自动计时时钟锚点（v4 新增；旧档缺失时由 DefenseClock 迁移初始化）
-        o.put("clockAnchorEpochMs", s.clockAnchorEpochMs)
-        o.put("clockAnchorDayIndex", s.clockAnchorDayIndex)
+        // 累计在线时钟（v5：累计前台在线毫秒；v4 锚点字段不再写出）
+        o.put("clockOnlineMs", s.clockOnlineMs)
         o.put("clockMaxDayIndex", s.clockMaxDayIndex)
-        o.put("clockLastSyncEpochMs", s.clockLastSyncEpochMs)
         o.put("lastProductionDayIndex", s.lastProductionDayIndex)
         o.put("lockedWaveBudget", s.lockedWaveBudget.toDouble())
         o.put("lockedWaveFestival", s.lockedWaveFestival)
@@ -238,11 +240,11 @@ object SaveManager {
         s.defendedKeys = getIntList(o.optJSONArray("defendedKeys")).toMutableSet()
         if (s.defendedKeys.isEmpty() && s.lastDefendedKey != 0) s.defendedKeys.add(s.lastDefendedKey)
         s.pendingDefenseKeys = getIntList(o.optJSONArray("pendingDefenseKeys")).toMutableList()
-        // 自动计时时钟（v3 及更旧存档无锚点：保持 0，DefenseClock 首次同步时迁移）
-        s.clockAnchorEpochMs = o.optLong("clockAnchorEpochMs", 0L)
-        s.clockAnchorDayIndex = o.optLong("clockAnchorDayIndex", 0L)
+        // 累计在线时钟（v4 锚点版/v3 及更旧存档无此字段：保持 -1，
+        // DefenseClock 首次同步时迁移——保留存档当前日期/年份/已打/队列，
+        // 累计在线时长从当前日期天序号起点开始计，锚点字段直接忽略）
+        s.clockOnlineMs = o.optLong("clockOnlineMs", -1L)
         s.clockMaxDayIndex = o.optLong("clockMaxDayIndex", -1L)
-        s.clockLastSyncEpochMs = o.optLong("clockLastSyncEpochMs", 0L)
         s.lastProductionDayIndex = o.optLong("lastProductionDayIndex", -1L)
         s.lockedWaveBudget = o.optDouble("lockedWaveBudget", 0.0).toFloat()
         s.lockedWaveFestival = o.optString("lockedWaveFestival", "")

@@ -131,20 +131,20 @@ data class PlayerState(
     var calendarDay: Int = 1,
     /** 已守住的节日键：year*100+day，0 表示无（兼容旧档，权威记录见 defendedKeys） */
     var lastDefendedKey: Int = 0,
-    /** 已守住（或迁移时已过去）的节日键集合 year*100+day，自动计时下防重复发动 */
+    /** 已守住（或迁移时已过去）的节日键集合 year*100+day，防重复发动 */
     var defendedKeys: MutableSet<Int> = mutableSetOf(),
     /** 已到点未打的兽潮队列（节日键 year*100+day，按日期升序），打开后依次自动发动 */
     var pendingDefenseKeys: MutableList<Int> = mutableListOf(),
-    // ---- 自动计时时钟锚点（1 游戏日 = 1 真实日 24 小时，见 DefenseConfig.DAY_MS） ----
-    /** 锚点时刻：anchorDayIndex 这一天开始的真实时间戳；0 表示未初始化（新档/旧档迁移） */
-    var clockAnchorEpochMs: Long = 0L,
-    /** 锚点对应的绝对天序号：(year-1)*45 + (day-1)，第 1 年正月初一为 0 */
-    var clockAnchorDayIndex: Long = 0L,
-    /** 已到达过的最大绝对天序号，系统时间倒流时日期不回退 */
+    // ---- 累计在线时钟（1 游戏日 = 6 小时累计前台在线时长，见 DefenseConfig.DAY_ONLINE_MS） ----
+    /**
+     * 累计前台在线毫秒：日期由 floor(clockOnlineMs / DAY_ONLINE_MS) 推导，
+     * 退出/后台暂停不累加。-1 表示旧档（v4 锚点版/v3 手动版）未迁移，
+     * DefenseClock 首次同步时按存档当前日期天序号起点初始化。
+     */
+    var clockOnlineMs: Long = -1L,
+    /** 已到达过的最大绝对天序号，防日期回退（如日后调大 DAY_ONLINE_MS） */
     var clockMaxDayIndex: Long = -1L,
-    /** 上次时钟同步的真实时间戳，用于检测系统时间倒流并修正锚点 */
-    var clockLastSyncEpochMs: Long = 0L,
-    /** 经营产出已结算到的绝对天序号（按流逝游戏日结算，离线封顶见 DefenseConfig） */
+    /** 经营产出已结算到的绝对天序号（按在线流逝游戏日结算，封顶见 DefenseConfig） */
     var lastProductionDayIndex: Long = -1L,
     /** T-15 征兆时锁定的兽潮战力预算，0 表示未锁定 */
     var lockedWaveBudget: Float = 0f,

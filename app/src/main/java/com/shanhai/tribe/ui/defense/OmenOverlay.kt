@@ -29,8 +29,8 @@ import kotlin.math.sin
 
 /**
  * 兽潮征兆全屏 overlay（AppRoot 层，任意页面可见，不拦截触摸、不显示倒计时）：
- * - 环境段（T-15 真实分钟起数秒）：阴天变暗 + 节日变体粒子/色调，淡入淡出；
- * - 地震段（T-5 真实分钟起至发动）：变体色调转淡保留，根容器间歇抖屏
+ * - 环境段（T-15 在线分钟起数秒）：阴天变暗 + 节日变体粒子/色调，淡入淡出；
+ * - 地震段（T-5 在线分钟起至发动）：变体色调转淡保留，根容器间歇抖屏
  *   （偏移由 [quakeOffset] 计算、作用于 AppRoot 根容器），克制不晕。
  * 文案只写现象，不写还剩多少分钟。
  */
@@ -41,9 +41,9 @@ fun OmenOverlay(store: GameStore) {
     val now = System.currentTimeMillis()
     val festival = omen.festival
     val env = omen.phase == DefenseClock.OmenPhase.ENV
-    // 环境段淡入 1 秒、淡出最后 2 秒；地震段保持淡色调
+    // 环境段淡入 1 秒、淡出最后 2 秒（按累计在线时钟，暂停时冻结）；地震段保持淡色调
     val alpha = if (env) {
-        val t = now - omen.phaseStartEpochMs
+        val t = store.currentOnlineMs() - omen.phaseStartOnlineMs
         val dur = festival.omenEnvDurationMs
         when {
             t < 1000 -> t / 1000f
@@ -80,8 +80,9 @@ fun OmenOverlay(store: GameStore) {
 fun quakeOffset(store: GameStore, density: Float): IntOffset {
     val omen = store.omen ?: return IntOffset.Zero
     val now = System.currentTimeMillis()
-    if (!DefenseClock.quakeBurstActive(omen, now)) return IntOffset.Zero
-    val tInBurst = (now - omen.phaseStartEpochMs) % DefenseConfig.QUAKE_PERIOD_MS
+    val onlineMs = store.currentOnlineMs()
+    if (!DefenseClock.quakeBurstActive(omen, onlineMs)) return IntOffset.Zero
+    val tInBurst = (onlineMs - omen.phaseStartOnlineMs) % DefenseConfig.QUAKE_PERIOD_MS
     val burst = omen.festival.quakeBurstMs
     val decay = 1f - 0.6f * (tInBurst.toFloat() / burst)
     val amp = omen.festival.quakeAmplitudeDp * density * decay

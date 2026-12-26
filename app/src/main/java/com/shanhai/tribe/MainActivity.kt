@@ -44,9 +44,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // 回到前台：防守时钟/产出从暂停处继续，后台时长不计入
+        if (::store.isInitialized) store.onForeground()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // 切后台/退出：累加在线时长到暂停瞬间并落盘，时钟随之冻结
+        if (::store.isInitialized) store.onBackground()
+    }
+
     override fun onStop() {
         super.onStop()
-        // 退到后台立即落盘，保证离线进度不丢失
+        // 退到后台立即落盘兜底（onPause 已落盘，此处防异常路径丢档）
         if (::store.isInitialized) store.saveNow()
     }
 }

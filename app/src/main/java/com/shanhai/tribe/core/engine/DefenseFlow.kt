@@ -12,9 +12,9 @@ import kotlin.random.Random
 /**
  * 防守结算与重开流程（纯逻辑，UI 只负责展示与触发）。
  *
- * 时间推进与兽潮排队在 [DefenseClock]：1 游戏日 = 1 真实日自动计时，
- * 兽潮到点直接发动、不用玩家同意。战力预算在 T-15 分钟征兆时锁定，
- * 之后临时拆塔/派兵出征都不减压；离线错过征兆则发动时锁定。
+ * 时间推进与兽潮排队在 [DefenseClock]：1 游戏日 = 6 小时累计前台在线时长，
+ * 退出/后台暂停；兽潮到点直接发动、不用玩家同意。战力预算在 T-15 在线分钟
+ * 征兆时锁定，之后临时拆塔/派兵出征都不减压；错过征兆则发动时锁定。
  *
  * - 守住：被摧毁建筑永久移除（花资源重建、等级清零），存活守卫返还异兽池，
  *   战死守卫永久消失，按预算发放奖励，该场记入已守住、队列中移除；
@@ -28,7 +28,7 @@ object DefenseFlow {
 
     /**
      * 守住结算：永久移除被摧毁建筑、返还存活守卫、发奖励、标记已守住。
-     * [festivalKey] 为本场节日键（离线排队补打时日历可能已越过节日当天，
+     * [festivalKey] 为本场节日键（排队补打时日历可能已越过节日当天，
      * 不能用当前日期推导）；缺省按当前日期（兼容旧调用）。
      * 锁定预算只在本场正是锁定对象时清除，不影响已为下一场锁定的预算。
      */
@@ -60,9 +60,9 @@ object DefenseFlow {
      * 防守失败（大殿被摧毁）后重开新局：
      * 资源保留 20%；建筑随机保留 20% 座（不含大殿、等级保留、进入待放置清单）；
      * 兵种等级 20% 折算、解锁保留、库存清零；大殿 1 级；
-     * 时钟锚点重置为重开时刻 [now]、第 1 年正月初一，兽潮队列与已打记录清空。
+     * 累计在线时长清零、第 1 年正月初一，兽潮队列与已打记录清空。
      */
-    fun buildRestartState(old: PlayerState, seed: Long, now: Long = System.currentTimeMillis()): PlayerState {
+    fun buildRestartState(old: PlayerState, seed: Long): PlayerState {
         val s = SaveManager.newGame()
         s.resources = DefenseConfig.retainedResources(old.resources)
         s.earnedTotal = Resources.ZERO
@@ -94,7 +94,7 @@ object DefenseFlow {
         s.soundOn = old.soundOn
         // 新手异兽库存清零（重开不白送）
         for (bs in s.beasts) bs.count = 0
-        DefenseClock.resetForRestart(s, now)
+        DefenseClock.resetForRestart(s)
         return s
     }
 }

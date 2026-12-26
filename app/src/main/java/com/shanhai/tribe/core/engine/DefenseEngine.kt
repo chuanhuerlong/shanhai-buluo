@@ -33,7 +33,7 @@ class DefenseEngine(
     private val state: PlayerState,
     val festival: Festival,
     val budget: Float,
-    /** 本场节日所在年份（离线排队补打时日历可能已越过节日当天） */
+    /** 本场节日所在年份（排队补打时日历可能已越过节日当天） */
     val festivalYear: Int = state.calendarYear,
     seed: Long = festivalYear * 1000L + festival.day
 ) {

@@ -1,6 +1,7 @@
 package com.shanhai.tribe.ui
 
 import android.content.Context
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.compose.runtime.getValue
@@ -60,7 +61,10 @@ class GameStore(private val context: Context) {
     /** 当前兽潮征兆（T-15 环境段 / T-5 地震段），AppRoot 全屏 overlay 展示 */
     var omen by mutableStateOf<DefenseClock.OmenState?>(null)
         private set
-    private var lastClockSync = 0L
+    /** 是否在前台（Activity onResume/onPause 驱动）；前台才累加在线时长 */
+    private var foreground = false
+    /** 上次累加在线时长的单调时钟时刻（elapsedRealtime，不受系统时钟影响） */
+    private var lastOnlineElapsedMs = 0L
     /** 战斗暂停 / 倍速（1x / 2x） */
     var battlePaused by mutableStateOf(false)
     var battleSpeed by mutableStateOf(1f)
@@ -88,27 +92,68 @@ class GameStore(private val context: Context) {
     init {
         state = SaveManager.load(context)
         val now = System.currentTimeMillis()
+        // 退出期间时间暂停：剔除离线间隔（小时产出不累计、建造/训练计时冻结），
+        // 防守时钟只同步不累加——日期停在退出处，退出瞬间已排队的兽潮立即发动。
+        EconomyEngine.onResume(state, now)
         EconomyEngine.tick(state, now)
-        // 自动计时结算：离线期间日期照常流逝，未打兽潮排队，打开后立即依次发动
-        val sync = DefenseClock.sync(state, now)
+        val sync = DefenseClock.sync(state)
         omen = sync.omen
-        lastClockSync = now
+        lastOnlineElapsedMs = SystemClock.elapsedRealtime()
         saveNow()
-        if (sync.elapsedDays >= 2 && (sync.gained.jade > 0 || sync.gained.wood > 0 || sync.gained.dew > 0)) {
-            showToast("离线期间产出 ${resStr(sync.gained)}")
-        }
+        maybeLaunchDefense()
+    }
+
+    /** Activity onResume：回到前台，重置在线累加基准（后台时长不计入），队列兽潮立即发动 */
+    fun onForeground() {
+        if (foreground) return
+        foreground = true
+        lastOnlineElapsedMs = SystemClock.elapsedRealtime()
+        EconomyEngine.onResume(state, System.currentTimeMillis())
+        val sync = DefenseClock.sync(state, activeDefenseKey)
+        omen = sync.omen
         maybeLaunchDefense()
     }
 
     /**
-     * 时钟同步（每秒）：日期推导、产出结算、到期兽潮排队、T-15 锁预算、征兆判定。
-     * 到点无论在哪个页面直接发动；战役战斗中/防守战中则排队，结算后立即发动。
+     * Activity onPause：切后台/退出，累加到暂停瞬间、产出结算到暂停瞬间并落盘。
+     * 之后时钟冻结；进程被杀时靠前台每 5 秒定时落盘兜底，累计在线时长最多丢约 6 秒
+     * （5 秒落盘间隔 + 不足 1 秒的未累加余量）。
      */
-    private fun clockTick(now: Long) {
-        if (now - lastClockSync < 1000) return
-        lastClockSync = now
-        val sync = DefenseClock.sync(state, now, activeDefenseKey)
+    fun onBackground() {
+        if (foreground) {
+            accumulateOnline()
+            foreground = false
+            EconomyEngine.onPause(state, System.currentTimeMillis())
+        }
+        saveNow()
+    }
+
+    /** 当前累计在线毫秒（含本秒未累加的前台余量，供征兆 overlay 平滑展示） */
+    fun currentOnlineMs(): Long {
+        val base = state.clockOnlineMs.coerceAtLeast(0L)
+        if (!foreground) return base
+        return base + (SystemClock.elapsedRealtime() - lastOnlineElapsedMs).coerceAtLeast(0L)
+    }
+
+    /** 把自上次累加以来的前台时长喂给防守时钟并同步征兆（不发动兽潮） */
+    private fun accumulateOnline(): DefenseClock.SyncResult {
+        val elapsed = SystemClock.elapsedRealtime()
+        val delta = (elapsed - lastOnlineElapsedMs).coerceAtLeast(0L)
+        lastOnlineElapsedMs = elapsed
+        val sync = DefenseClock.advance(state, delta, activeDefenseKey)
         omen = sync.omen
+        return sync
+    }
+
+    /**
+     * 时钟推进（前台每秒）：累加在线时长、日期推导、产出结算、到期兽潮排队、
+     * T-15 锁预算、征兆判定。到点无论在哪个页面直接发动；
+     * 战役战斗中/防守战中则排队，结算后立即发动。后台不调用，时钟暂停。
+     */
+    private fun clockTick() {
+        if (!foreground) return
+        if (SystemClock.elapsedRealtime() - lastOnlineElapsedMs < 1000) return
+        val sync = accumulateOnline()
         if (sync.dayChanged || sync.newlyQueued.isNotEmpty() || sync.elapsedDays > 0) saveNow()
         maybeLaunchDefense()
     }
@@ -124,7 +169,7 @@ class GameStore(private val context: Context) {
     fun frameTick(dtSec: Float) {
         frame += 1
         val now = System.currentTimeMillis()
-        clockTick(now)
+        clockTick()
         battle?.let { b ->
             if (!battlePaused) b.tick(dtSec * battleSpeed)
             drainBattleEvents(b)
@@ -220,9 +265,9 @@ class GameStore(private val context: Context) {
         maybeLaunchDefense()
     }
 
-    // ---------------- 防守模式 / 自动计时农历时间线 ----------------
+    // ---------------- 防守模式 / 累计在线农历时间线 ----------------
 
-    /** 到点自动发动一场兽潮：预算优先用 T-15 锁定值，离线错过则此刻锁定 */
+    /** 到点自动发动一场兽潮：预算优先用 T-15 锁定值，错过征兆则此刻锁定 */
     private fun startDefense(inst: DefenseClock.FestivalInstance) {
         state.pendingDefenseKeys.remove(inst.key)
         activeDefenseKey = inst.key
@@ -273,10 +318,7 @@ class GameStore(private val context: Context) {
     fun leaveDefense() {
         defense = null
         activeDefenseKey = 0
-        val now = System.currentTimeMillis()
-        val sync = DefenseClock.sync(state, now)
-        omen = sync.omen
-        lastClockSync = now
+        accumulateOnline()
         saveNow()
         screen = Screen.BASE
         maybeLaunchDefense()
@@ -285,13 +327,13 @@ class GameStore(private val context: Context) {
     /** 防守失败（大殿被摧毁）：按 20% 折算重开新局 */
     fun restartAfterDefeat() {
         val now = System.currentTimeMillis()
-        // 时钟锚点重置为重开时刻、第 1 年正月初一
-        state = DefenseFlow.buildRestartState(state, seed = now, now = now)
+        // 累计在线时长清零、第 1 年正月初一；在线累加基准同步重置
+        state = DefenseFlow.buildRestartState(state, seed = now)
         defense = null
         defenseSettled = false
         activeDefenseKey = 0
         omen = null
-        lastClockSync = now
+        lastOnlineElapsedMs = SystemClock.elapsedRealtime()
         place = null
         move = null
         selectedBuildingUid = null

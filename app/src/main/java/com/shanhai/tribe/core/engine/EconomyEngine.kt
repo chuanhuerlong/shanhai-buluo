@@ -12,12 +12,21 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 经济引擎：资源产出（含离线收益）、建造/升级、训练、养成、每日任务、成就。
- * 全部时间戳驱动，纯逻辑，UI 只需周期性调用 [tick]。
+ * 经济引擎：资源产出、建造/升级、训练、养成、每日任务、成就。
+ * 时间戳驱动，纯逻辑，UI 只需周期性调用 [tick]。
+ *
+ * 退出/后台时间暂停：小时产出只按前台在线时长累计，离线不产出；
+ * 建造/升级/训练/异兽升级计时同样暂停。打开游戏/回到前台时先调用
+ * [onResume] 把离线间隔从各计时时间戳中剔除，再 [tick]。
+ * 每日任务仍按真实日历日期刷新（与游戏时钟无关）。
  */
 object EconomyEngine {
 
-    private const val OFFLINE_CAP_MS = 24L * 3600 * 1000
+    /**
+     * 单次 tick 产出结算的时长封顶：离线间隔已由 [onResume] 剔除，
+     * 这里只兜底前台卡顿/系统时钟跳变，避免一次结算出天量产出。
+     */
+    private const val TICK_ELAPSED_CAP_MS = 24L * 3600 * 1000
 
     private val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
@@ -55,28 +64,73 @@ object EconomyEngine {
         return whole
     }
 
-    /** 主循环推进：离线收益、建造/升级/训练完成、每日刷新、成就检查 */
+    /**
+     * 打开游戏/回到前台时调用（在 [tick] 之前）：剔除离线/后台间隔，
+     * 使小时产出与建造/训练等计时在退出期间暂停——
+     * 把进行中的建造/升级开始时刻、训练完成时刻、异兽升级开始时刻
+     * 整体后移离线间隔，剩余时长与退出瞬间一致；产出基准重置为现在，
+     * 离线期间不产出。系统时钟倒流（间隔为负）时只重置基准、不回拨计时。
+     */
+    fun onResume(state: PlayerState, now: Long) {
+        if (state.lastSeenAt == 0L) {
+            state.lastSeenAt = now
+            return
+        }
+        val gap = now - state.lastSeenAt
+        if (gap > 0) {
+            for (b in state.buildings) {
+                if (b.buildStartAt > 0) b.buildStartAt += gap
+            }
+            state.trainingQueue = state.trainingQueue
+                .map { it.copy(finishAt = it.finishAt + gap) }
+                .toMutableList()
+            for (bs in state.beasts) {
+                if (bs.upgradeStartAt > 0) bs.upgradeStartAt += gap
+            }
+        }
+        state.lastSeenAt = now
+    }
+
+    /**
+     * 切后台/退出时调用（落盘之前）：把小时产出结算到暂停瞬间，
+     * 使 [onResume] 测得的间隔恰为离线/后台时长，计时后移不重不漏。
+     */
+    fun onPause(state: PlayerState, now: Long) {
+        if (state.lastSeenAt == 0L) {
+            state.lastSeenAt = now
+            return
+        }
+        settleProduction(state, now)
+    }
+
+    /** 小时产出结算到 [now]（产量单位 /小时，带小数余数累积） */
+    private fun settleProduction(state: PlayerState, now: Long) {
+        val elapsed = (now - state.lastSeenAt).coerceIn(0, TICK_ELAPSED_CAP_MS)
+        if (elapsed <= 0) {
+            if (now > state.lastSeenAt) state.lastSeenAt = now
+            return
+        }
+        val perHour = productionPerHour(state)
+        val hours = elapsed / 3_600_000f
+        val gain = Resources(
+            takeInt(perHour.jade * hours, 0),
+            takeInt(perHour.wood * hours, 1),
+            takeInt(perHour.dew * hours, 2)
+        ).capAt(GameConfig.storageCap(state))
+        if (gain.jade > 0 || gain.wood > 0 || gain.dew > 0) {
+            state.resources = (state.resources + gain).capAt(GameConfig.storageCap(state))
+            state.earnedTotal = state.earnedTotal + gain
+            bumpTask(state, "collect_jade", gain.jade)
+            bumpTask(state, "collect_wood", gain.wood)
+            bumpTask(state, "collect_dew", gain.dew)
+        }
+        state.lastSeenAt = now
+    }
+
+    /** 主循环推进：前台在线产出、建造/升级/训练完成、每日刷新、成就检查 */
     fun tick(state: PlayerState, now: Long) {
         if (state.lastSeenAt == 0L) state.lastSeenAt = now
-        val elapsed = (now - state.lastSeenAt).coerceIn(0, OFFLINE_CAP_MS)
-        if (elapsed >= 1000) {
-            // 产量单位为 /小时：按实际经过小时数换算，带小数余数累积
-            val perHour = productionPerHour(state)
-            val hours = elapsed / 3_600_000f
-            val gain = Resources(
-                takeInt(perHour.jade * hours, 0),
-                takeInt(perHour.wood * hours, 1),
-                takeInt(perHour.dew * hours, 2)
-            ).capAt(GameConfig.storageCap(state))
-            if (gain.jade > 0 || gain.wood > 0 || gain.dew > 0) {
-                state.resources = (state.resources + gain).capAt(GameConfig.storageCap(state))
-                state.earnedTotal = state.earnedTotal + gain
-                bumpTask(state, "collect_jade", gain.jade)
-                bumpTask(state, "collect_wood", gain.wood)
-                bumpTask(state, "collect_dew", gain.dew)
-            }
-            state.lastSeenAt = now
-        }
+        if (now - state.lastSeenAt >= 1000) settleProduction(state, now)
         completeBuilds(state, now)
         completeTraining(state, now)
         completeBeastUpgrades(state, now)
