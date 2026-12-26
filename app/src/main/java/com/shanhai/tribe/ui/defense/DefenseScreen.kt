@@ -90,9 +90,8 @@ fun DefenseScreen(store: GameStore) {
         ) {
             // 顶部信息条
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                val s = store.state
                 Text(
-                    "${engine.festival.name}兽潮 · ${DefenseConfig.dateLabel(s.calendarYear, s.calendarDay)}",
+                    "${engine.festival.name}兽潮 · ${DefenseConfig.dateLabel(engine.festivalYear, engine.festival.day)}",
                     style = uiTextStyle(16.sp, C.GOLD, true),
                     modifier = Modifier.weight(1f)
                 )
@@ -208,7 +207,8 @@ fun DefenseScreen(store: GameStore) {
                         Spacer(Modifier.height(16.dp))
                         if (r.won) {
                             UiButton(
-                                "返回基地", UiBtnStyle.PRIMARY,
+                                if (store.state.pendingDefenseKeys.isNotEmpty()) "迎战下一场兽潮" else "返回基地",
+                                UiBtnStyle.PRIMARY,
                                 onClick = { store.leaveDefense() },
                                 width = 180.dp, height = 52.dp, fontSize = 16.sp
                             )

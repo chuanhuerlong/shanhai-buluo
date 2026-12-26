@@ -33,7 +33,9 @@ class DefenseEngine(
     private val state: PlayerState,
     val festival: Festival,
     val budget: Float,
-    seed: Long = state.calendarYear * 1000L + state.calendarDay
+    /** 本场节日所在年份（离线排队补打时日历可能已越过节日当天） */
+    val festivalYear: Int = state.calendarYear,
+    seed: Long = festivalYear * 1000L + festival.day
 ) {
     class DBuilding(
         val uid: Int,
@@ -148,7 +150,7 @@ class DefenseEngine(
     private val rnd = Random(seed)
     private val spawnQueue: MutableList<DefenseConfig.EnemySpec> =
         DefenseConfig.generateWave(
-            festival, budget, GameConfig.townHallLevel(state), state.calendarYear, seed
+            festival, budget, GameConfig.townHallLevel(state), festivalYear, seed
         ).toMutableList()
     val totalEnemies: Int = spawnQueue.size
     val commandCap: Int = DefenseConfig.commandCap(GameConfig.townHallLevel(state))

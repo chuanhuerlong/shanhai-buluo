@@ -15,7 +15,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 防守模式核心逻辑：农历日历、压力系数、预算钳制、统御值、重开折算、大殿判定 */
+/** 防守模式核心逻辑：农历日历排期、压力系数、预算钳制、统御值、重开折算、大殿判定（自动计时见 DefenseClockTest） */
 class DefenseTest {
 
     private fun baseState(): PlayerState = SaveManager.newGame()
@@ -34,44 +34,6 @@ class DefenseTest {
         }
         assertNull(DefenseConfig.festivalOn(1))
         assertNull(DefenseConfig.festivalOn(22))
-        // 预兆日为节日的前一天
-        assertEquals("中元·鬼门开", DefenseConfig.omenFestivalOn(22)?.name)
-        assertEquals("元宵", DefenseConfig.omenFestivalOn(4)?.name)
-        assertNull(DefenseConfig.omenFestivalOn(23))
-        // 下一节日
-        assertEquals("元宵", DefenseConfig.nextFestival(1)?.first?.name)
-        assertEquals(4, DefenseConfig.nextFestival(1)?.second)
-        assertEquals(0, DefenseConfig.nextFestival(23)?.second)
-        assertNull(DefenseConfig.nextFestival(46))
-    }
-
-    @Test
-    fun calendar_advance_day_and_year_rollover() {
-        val s = baseState()
-        assertEquals(1, s.calendarYear)
-        assertEquals(1, s.calendarDay)
-        val r = DefenseFlow.advanceDay(s)
-        assertNotNull(r)
-        assertEquals(2, s.calendarDay)
-        // 推进到预兆日（第 4 天）锁定元宵预算
-        DefenseFlow.advanceDay(s)
-        val omen = DefenseFlow.advanceDay(s)
-        assertEquals(4, s.calendarDay)
-        assertEquals("yuanxiao", omen?.omenFestival?.id)
-        assertEquals("yuanxiao", s.lockedWaveFestival)
-        assertTrue(s.lockedWaveBudget > 0f)
-        // 推进到元宵当天：待迎战，不能继续推进
-        val fest = DefenseFlow.advanceDay(s)
-        assertEquals(5, s.calendarDay)
-        assertEquals("yuanxiao", fest?.pendingFestival?.id)
-        assertNull(DefenseFlow.advanceDay(s))
-        assertEquals(5, s.calendarDay)
-        // 年末翻年
-        s.calendarDay = 45
-        s.lastDefendedKey = DefenseFlow.defendedKey(1, 45)
-        DefenseFlow.advanceDay(s)
-        assertEquals(2, s.calendarYear)
-        assertEquals(1, s.calendarDay)
     }
 
     // ---------------- 压力系数与预算钳制 ----------------

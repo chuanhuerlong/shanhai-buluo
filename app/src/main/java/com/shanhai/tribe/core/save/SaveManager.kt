@@ -21,7 +21,7 @@ import java.io.File
 object SaveManager {
 
     const val SAVE_FILE = "save.json"
-    const val SAVE_VERSION = 3
+    const val SAVE_VERSION = 4
 
     fun save(context: Context, state: PlayerState) {
         val json = toJson(state)
@@ -113,8 +113,17 @@ object SaveManager {
         o.put("calendarYear", s.calendarYear)
         o.put("calendarDay", s.calendarDay)
         o.put("lastDefendedKey", s.lastDefendedKey)
+        o.put("defendedKeys", JSONArray(s.defendedKeys.toList()))
+        o.put("pendingDefenseKeys", JSONArray(s.pendingDefenseKeys))
+        // 自动计时时钟锚点（v4 新增；旧档缺失时由 DefenseClock 迁移初始化）
+        o.put("clockAnchorEpochMs", s.clockAnchorEpochMs)
+        o.put("clockAnchorDayIndex", s.clockAnchorDayIndex)
+        o.put("clockMaxDayIndex", s.clockMaxDayIndex)
+        o.put("clockLastSyncEpochMs", s.clockLastSyncEpochMs)
+        o.put("lastProductionDayIndex", s.lastProductionDayIndex)
         o.put("lockedWaveBudget", s.lockedWaveBudget.toDouble())
         o.put("lockedWaveFestival", s.lockedWaveFestival)
+        o.put("lockedWaveKey", s.lockedWaveKey)
         o.put("pendingBuildings", JSONArray().also { a -> s.pendingBuildings.forEach { pb -> a.put(JSONObject().apply {
             put("type", pb.type.name); put("level", pb.level)
         }) } })
@@ -226,8 +235,18 @@ object SaveManager {
         s.calendarYear = o.optInt("calendarYear", 1).coerceAtLeast(1)
         s.calendarDay = o.optInt("calendarDay", 1).coerceIn(1, 45)
         s.lastDefendedKey = o.optInt("lastDefendedKey", 0)
+        s.defendedKeys = getIntList(o.optJSONArray("defendedKeys")).toMutableSet()
+        if (s.defendedKeys.isEmpty() && s.lastDefendedKey != 0) s.defendedKeys.add(s.lastDefendedKey)
+        s.pendingDefenseKeys = getIntList(o.optJSONArray("pendingDefenseKeys")).toMutableList()
+        // 自动计时时钟（v3 及更旧存档无锚点：保持 0，DefenseClock 首次同步时迁移）
+        s.clockAnchorEpochMs = o.optLong("clockAnchorEpochMs", 0L)
+        s.clockAnchorDayIndex = o.optLong("clockAnchorDayIndex", 0L)
+        s.clockMaxDayIndex = o.optLong("clockMaxDayIndex", -1L)
+        s.clockLastSyncEpochMs = o.optLong("clockLastSyncEpochMs", 0L)
+        s.lastProductionDayIndex = o.optLong("lastProductionDayIndex", -1L)
         s.lockedWaveBudget = o.optDouble("lockedWaveBudget", 0.0).toFloat()
         s.lockedWaveFestival = o.optString("lockedWaveFestival", "")
+        s.lockedWaveKey = o.optInt("lockedWaveKey", 0)
         o.optJSONArray("pendingBuildings")?.let { a ->
             for (i in 0 until a.length()) {
                 val pb = a.getJSONObject(i)
@@ -256,6 +275,11 @@ object SaveManager {
     private fun getResources(o: JSONObject?): Resources {
         if (o == null) return Resources.ZERO
         return Resources(o.optInt("jade", 0), o.optInt("wood", 0), o.optInt("dew", 0))
+    }
+
+    private fun getIntList(a: JSONArray?): List<Int> {
+        if (a == null) return emptyList()
+        return (0 until a.length()).map { a.optInt(it) }
     }
 
     private fun getStringList(a: JSONArray?): List<String> {

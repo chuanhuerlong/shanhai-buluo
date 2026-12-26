@@ -8,20 +8,56 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /**
- * 防守模式数值：农历时间线（一年 45 天）、节日兽潮压力系数、
+ * 防守模式数值：农历时间线（一年 45 天）、自动计时时钟、节日兽潮压力系数、
  * 战力评估与预算钳制、统御值、重开 20% 折算。
+ *
+ * 时间自动流逝、永不停：1 游戏日 = 1 真实日（24 小时），一年 45 个真实日，
+ * App 关闭期间照常流逝；每日界限以开局时刻为锚点，每 24 小时进一天，
+ * 节日兽潮在该日锚点时刻（开局的时分秒）发动；
+ * 兽潮到点直接发动（不弹确认），发动前只有征兆、没有倒计时。
  *
  * 兽潮战力预算 = 有效基准战力 × 节日压力系数 × 年份系数。
  * 有效基准以玩家实际防守战力为主，按大殿等级基准上下钳制：
  * 低于基准 75% 按 75% 算（躺平不减压），高于 130% 按 130% 算（超额准备有回报）。
+ * 预算在 T-15 分钟征兆出现时锁定，离线错过则发动时按当时状态锁定。
  */
 object DefenseConfig {
 
     const val YEAR_DAYS = 45
     /** 防守战时长上限（秒），超时且大殿存活判守住 */
     const val DEFENSE_TIME = 300f
-    /** 推进一天的经营产出折算小时数 */
+    /** 每个流逝游戏日的经营产出折算小时数 */
     const val DAY_PRODUCTION_HOURS = 2f
+
+    // ---------------- 自动计时时钟 ----------------
+
+    /** 1 游戏日 = 1 真实日（24 小时）；每日界限以开局时刻为锚点 */
+    const val DAY_MS = 24L * 60 * 60 * 1000
+    /** 环境征兆提前量：兽潮发动前 15 真实分钟（节日当天锚点时刻前 15 分钟） */
+    const val OMEN_ENV_LEAD_MS = 15L * 60 * 1000
+    /** 环境征兆默认持续时长：阴天变暗 10 秒 */
+    const val OMEN_ENV_DURATION_MS = 10_000L
+    /** 地震抖屏提前量：兽潮发动前 5 真实分钟起间歇抖动至发动 */
+    const val OMEN_QUAKE_LEAD_MS = 5L * 60 * 1000
+    /** 抖屏间歇周期：每周期前段抖动、后段平静，避免持续晕眩 */
+    const val QUAKE_PERIOD_MS = 10_000L
+    /** 每周期抖动时长（除夕/中元更久，见 Festival.quakeBurstMs） */
+    const val QUAKE_BURST_MS = 4_000L
+    /** 离线经营产出封顶：单次结算最多按 3 个游戏日量发放（日期与兽潮队列不封顶） */
+    const val OFFLINE_PRODUCTION_CAP_DAYS = 3
+
+    /** 节日征兆的表现变体（overlay 粒子/色调，见 ui/defense/OmenOverlay） */
+    enum class OmenKind {
+        LANTERN,      // 元宵：灯火忽明忽暗 + 红光晕
+        MIST_FIRE,    // 清明：雾起 + 幽火
+        RAIN,         // 端午：雨幕水汽
+        STARLIGHT,    // 七夕：星光闪烁
+        GHOST_GATE,   // 中元：鬼火 + 边缘黑雾 + 阴风（最强）
+        MOON,         // 中秋：月晕 + 月光泛红
+        MOUNTAIN_DUST,// 重阳：山雾 + 落石尘
+        SNOW,         // 冬至：寒风雪花 + 冰霜边缘
+        RED_MIST      // 除夕：红雾 + 沉重脚步震动
+    }
     /** 冬至寒潮：防御塔攻击间隔倍率（攻速降低） */
     const val WINTER_TOWER_INTERVAL_MUL = 1.4f
 
@@ -63,25 +99,43 @@ object DefenseConfig {
         val bossKind: EnemyKind? = null,
         val bossShare: Float = 0f,
         /** 寒潮：防御塔攻速降低 */
-        val winter: Boolean = false
+        val winter: Boolean = false,
+        /** 征兆表现变体 */
+        val omenKind: OmenKind = OmenKind.LANTERN,
+        /** 环境征兆文案（只写现象，不写还剩多久） */
+        val omenCaption: String = "天色骤暗……",
+        /** 地震征兆文案 */
+        val quakeCaption: String = "大地在震颤……",
+        /** 环境征兆持续时长（中元更久） */
+        val omenEnvDurationMs: Long = OMEN_ENV_DURATION_MS,
+        /** 环境征兆变暗程度 0..1（中元最暗） */
+        val omenDarkness: Float = 0.45f,
+        /** 抖屏幅度（dp，除夕最强） */
+        val quakeAmplitudeDp: Float = 6f,
+        /** 每周期抖动时长（除夕/中元更久） */
+        val quakeBurstMs: Long = QUAKE_BURST_MS
     )
 
     val FESTIVALS: List<Festival> = listOf(
         Festival(
             "yuanxiao", "元宵", 5, 0.35f, "灯火通明，灯兽群在夜色中聚集",
-            mapOf(EnemyKind.SWARM to 70, EnemyKind.RESOURCE_RAIDER to 30)
+            mapOf(EnemyKind.SWARM to 70, EnemyKind.RESOURCE_RAIDER to 30),
+            omenKind = OmenKind.LANTERN, omenCaption = "灯火忽明忽暗，红光晕开……"
         ),
         Festival(
             "qingming", "清明", 10, 0.50f, "阴雨连绵，幽魂自荒冢飘出",
-            mapOf(EnemyKind.GHOST to 45, EnemyKind.SWARM to 35, EnemyKind.RESOURCE_RAIDER to 20)
+            mapOf(EnemyKind.GHOST to 45, EnemyKind.SWARM to 35, EnemyKind.RESOURCE_RAIDER to 20),
+            omenKind = OmenKind.MIST_FIRE, omenCaption = "雾气漫起，幽火浮动……"
         ),
         Festival(
             "duanwu", "端午", 15, 0.60f, "江水泛涨，水兽顺流而下",
-            mapOf(EnemyKind.RESOURCE_RAIDER to 40, EnemyKind.SWARM to 35, EnemyKind.TANK to 25)
+            mapOf(EnemyKind.RESOURCE_RAIDER to 40, EnemyKind.SWARM to 35, EnemyKind.TANK to 25),
+            omenKind = OmenKind.RAIN, omenCaption = "雨幕垂落，水汽弥漫……"
         ),
         Festival(
             "qixi", "七夕", 19, 0.55f, "银河横空，双生异兽成对出没",
-            mapOf(EnemyKind.FLYING to 45, EnemyKind.TOWER_BREAKER to 30, EnemyKind.SWARM to 25)
+            mapOf(EnemyKind.FLYING to 45, EnemyKind.TOWER_BREAKER to 30, EnemyKind.SWARM to 25),
+            omenKind = OmenKind.STARLIGHT, omenCaption = "星光异常闪烁……", omenDarkness = 0.35f
         ),
         Festival(
             "zhongyuan", "中元·鬼门开", 23, 1.10f, "鬼门大开，百鬼夜行，鬼王将至",
@@ -89,38 +143,42 @@ object DefenseConfig {
                 EnemyKind.SWARM to 25, EnemyKind.GHOST to 20, EnemyKind.RESOURCE_RAIDER to 15,
                 EnemyKind.TOWER_BREAKER to 15, EnemyKind.HALL_RAIDER to 15, EnemyKind.FLYING to 10
             ),
-            bossKind = EnemyKind.BOSS_GHOST_KING, bossShare = 0.25f
+            bossKind = EnemyKind.BOSS_GHOST_KING, bossShare = 0.25f,
+            omenKind = OmenKind.GHOST_GATE, omenCaption = "鬼火飘摇，黑雾压境，阴风阵阵……",
+            quakeCaption = "阴风呼啸，大地在震颤……",
+            omenEnvDurationMs = 20_000L, omenDarkness = 0.65f,
+            quakeAmplitudeDp = 9f, quakeBurstMs = 5_000L
         ),
         Festival(
             "zhongqiu", "中秋", 28, 0.75f, "月华大盛，飞兽借月光夜袭",
-            mapOf(EnemyKind.FLYING to 50, EnemyKind.GHOST to 20, EnemyKind.TOWER_BREAKER to 30)
+            mapOf(EnemyKind.FLYING to 50, EnemyKind.GHOST to 20, EnemyKind.TOWER_BREAKER to 30),
+            omenKind = OmenKind.MOON, omenCaption = "月晕泛红，月光如血……"
         ),
         Festival(
             "chongyang", "重阳", 33, 0.80f, "登高望远，山兽群自群山涌下",
-            mapOf(EnemyKind.TANK to 45, EnemyKind.HALL_RAIDER to 30, EnemyKind.SWARM to 25)
+            mapOf(EnemyKind.TANK to 45, EnemyKind.HALL_RAIDER to 30, EnemyKind.SWARM to 25),
+            omenKind = OmenKind.MOUNTAIN_DUST, omenCaption = "山雾涌下，落石尘扬……"
         ),
         Festival(
             "dongzhi", "冬至", 39, 0.90f, "寒潮侵袭，防御塔机括迟滞",
             mapOf(EnemyKind.TANK to 35, EnemyKind.HALL_RAIDER to 30, EnemyKind.TOWER_BREAKER to 20, EnemyKind.SWARM to 15),
-            winter = true
+            winter = true,
+            omenKind = OmenKind.SNOW, omenCaption = "寒风骤起，雪花冰霜漫上屋檐……"
         ),
         Festival(
             "chuxi", "除夕", 45, 1.00f, "爆竹声中，年兽踏雪而来",
             mapOf(EnemyKind.SWARM to 60, EnemyKind.RESOURCE_RAIDER to 40),
-            bossKind = EnemyKind.BOSS_NIAN, bossShare = 0.70f
+            bossKind = EnemyKind.BOSS_NIAN, bossShare = 0.70f,
+            omenKind = OmenKind.RED_MIST, omenCaption = "红雾弥漫，远处传来沉重的脚步声……",
+            quakeCaption = "沉重的脚步声由远及近，大地在震颤……",
+            omenEnvDurationMs = 15_000L, omenDarkness = 0.55f,
+            quakeAmplitudeDp = 12f, quakeBurstMs = 6_000L
         )
     )
 
     fun festivalOn(day: Int): Festival? = FESTIVALS.firstOrNull { it.day == day }
 
     fun festivalById(id: String): Festival? = FESTIVALS.firstOrNull { it.id == id }
-
-    /** 下一个节日（含今天）与距今天数；今年已过完返回 null */
-    fun nextFestival(day: Int): Pair<Festival, Int>? =
-        FESTIVALS.filter { it.day >= day }.minByOrNull { it.day }?.let { it to (it.day - day) }
-
-    /** 预兆日：节日的前一天 */
-    fun omenFestivalOn(day: Int): Festival? = festivalOn(day + 1)
 
     fun dateLabel(year: Int, day: Int): String {
         val f = festivalOn(day)
@@ -203,9 +261,9 @@ object DefenseConfig {
         return playerDefensePower(state).coerceIn(baseline * 0.75f, baseline * 1.30f)
     }
 
-    /** 兽潮战力预算 = 有效基准 × 节日压力系数 × 年份系数 */
-    fun waveBudget(state: PlayerState, festival: Festival): Float =
-        effectiveBasePower(state) * festival.pressure * yearCoefficient(state.calendarYear)
+    /** 兽潮战力预算 = 有效基准 × 节日压力系数 × 年份系数（年份取节日所在年，离线排队时日历可能已翻年） */
+    fun waveBudget(state: PlayerState, festival: Festival, year: Int = state.calendarYear): Float =
+        effectiveBasePower(state) * festival.pressure * yearCoefficient(year)
 
     /** 守住奖励：按兽潮预算折算 */
     fun waveReward(budget: Float): Resources = Resources(

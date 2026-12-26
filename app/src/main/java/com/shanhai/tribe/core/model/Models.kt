@@ -129,12 +129,29 @@ data class PlayerState(
     var calendarYear: Int = 1,
     /** 当前天数 1..45（一年压缩为 45 天，第 1 天正月初一） */
     var calendarDay: Int = 1,
-    /** 已守住的节日键：year*100+day，0 表示无 */
+    /** 已守住的节日键：year*100+day，0 表示无（兼容旧档，权威记录见 defendedKeys） */
     var lastDefendedKey: Int = 0,
-    /** 预兆日锁定的兽潮战力预算，0 表示未锁定 */
+    /** 已守住（或迁移时已过去）的节日键集合 year*100+day，自动计时下防重复发动 */
+    var defendedKeys: MutableSet<Int> = mutableSetOf(),
+    /** 已到点未打的兽潮队列（节日键 year*100+day，按日期升序），打开后依次自动发动 */
+    var pendingDefenseKeys: MutableList<Int> = mutableListOf(),
+    // ---- 自动计时时钟锚点（1 游戏日 = 1 真实日 24 小时，见 DefenseConfig.DAY_MS） ----
+    /** 锚点时刻：anchorDayIndex 这一天开始的真实时间戳；0 表示未初始化（新档/旧档迁移） */
+    var clockAnchorEpochMs: Long = 0L,
+    /** 锚点对应的绝对天序号：(year-1)*45 + (day-1)，第 1 年正月初一为 0 */
+    var clockAnchorDayIndex: Long = 0L,
+    /** 已到达过的最大绝对天序号，系统时间倒流时日期不回退 */
+    var clockMaxDayIndex: Long = -1L,
+    /** 上次时钟同步的真实时间戳，用于检测系统时间倒流并修正锚点 */
+    var clockLastSyncEpochMs: Long = 0L,
+    /** 经营产出已结算到的绝对天序号（按流逝游戏日结算，离线封顶见 DefenseConfig） */
+    var lastProductionDayIndex: Long = -1L,
+    /** T-15 征兆时锁定的兽潮战力预算，0 表示未锁定 */
     var lockedWaveBudget: Float = 0f,
     /** 锁定预算对应的节日 id，空表示未锁定 */
     var lockedWaveFestival: String = "",
+    /** 锁定预算对应的节日键 year*100+day，0 表示未锁定 */
+    var lockedWaveKey: Int = 0,
     /** 重开保留的待放置建筑 */
     var pendingBuildings: MutableList<PendingBuilding> = mutableListOf(),
     /** 重开保留解锁的异兽兵种 */

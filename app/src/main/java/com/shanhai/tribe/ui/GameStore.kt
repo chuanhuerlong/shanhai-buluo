@@ -11,9 +11,9 @@ import androidx.compose.ui.geometry.Offset
 import com.shanhai.tribe.core.audio.Audio
 import com.shanhai.tribe.core.audio.SoundId
 import com.shanhai.tribe.core.config.GameConfig
-import com.shanhai.tribe.core.config.DefenseConfig
 import com.shanhai.tribe.core.engine.BattleEngine
 import com.shanhai.tribe.core.engine.DefenseEngine
+import com.shanhai.tribe.core.engine.DefenseClock
 import com.shanhai.tribe.core.engine.DefenseFlow
 import com.shanhai.tribe.core.engine.EconomyEngine
 import com.shanhai.tribe.core.model.BeastType
@@ -55,6 +55,12 @@ class GameStore(private val context: Context) {
     var defenseSpeed by mutableStateOf(1f)
     /** 防守结算是否已应用（守住奖励/建筑移除只应用一次） */
     private var defenseSettled = false
+    /** 正在打的防守战节日键（0 表示无）；时钟同步时排除，防止重复排队 */
+    private var activeDefenseKey = 0
+    /** 当前兽潮征兆（T-15 环境段 / T-5 地震段），AppRoot 全屏 overlay 展示 */
+    var omen by mutableStateOf<DefenseClock.OmenState?>(null)
+        private set
+    private var lastClockSync = 0L
     /** 战斗暂停 / 倍速（1x / 2x） */
     var battlePaused by mutableStateOf(false)
     var battleSpeed by mutableStateOf(1f)
@@ -81,14 +87,44 @@ class GameStore(private val context: Context) {
 
     init {
         state = SaveManager.load(context)
-        EconomyEngine.tick(state, System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        EconomyEngine.tick(state, now)
+        // 自动计时结算：离线期间日期照常流逝，未打兽潮排队，打开后立即依次发动
+        val sync = DefenseClock.sync(state, now)
+        omen = sync.omen
+        lastClockSync = now
         saveNow()
+        if (sync.elapsedDays >= 2 && (sync.gained.jade > 0 || sync.gained.wood > 0 || sync.gained.dew > 0)) {
+            showToast("离线期间产出 ${resStr(sync.gained)}")
+        }
+        maybeLaunchDefense()
+    }
+
+    /**
+     * 时钟同步（每秒）：日期推导、产出结算、到期兽潮排队、T-15 锁预算、征兆判定。
+     * 到点无论在哪个页面直接发动；战役战斗中/防守战中则排队，结算后立即发动。
+     */
+    private fun clockTick(now: Long) {
+        if (now - lastClockSync < 1000) return
+        lastClockSync = now
+        val sync = DefenseClock.sync(state, now, activeDefenseKey)
+        omen = sync.omen
+        if (sync.dayChanged || sync.newlyQueued.isNotEmpty() || sync.elapsedDays > 0) saveNow()
+        maybeLaunchDefense()
+    }
+
+    /** 队列非空且不在战役/防守战斗中时，立即发动队首兽潮（不弹确认） */
+    private fun maybeLaunchDefense() {
+        if (defense != null || battle != null || screen == Screen.BATTLE) return
+        val inst = DefenseClock.peekQueue(state) ?: return
+        startDefense(inst)
     }
 
     /** 每帧调用：战斗模拟 + 经济推进 + 定时存档 */
     fun frameTick(dtSec: Float) {
         frame += 1
         val now = System.currentTimeMillis()
+        clockTick(now)
         battle?.let { b ->
             if (!battlePaused) b.tick(dtSec * battleSpeed)
             drainBattleEvents(b)
@@ -99,7 +135,7 @@ class GameStore(private val context: Context) {
             val r = d.result
             if (r != null && r.won && !defenseSettled) {
                 defenseSettled = true
-                DefenseFlow.applyVictory(state, r)
+                DefenseFlow.applyVictory(state, r, activeDefenseKey)
                 saveNow()
             }
         }
@@ -180,43 +216,26 @@ class GameStore(private val context: Context) {
         battleSpeed = 1f
         saveNow()
         screen = Screen.CAMPAIGN
+        // 战役期间到点的兽潮已排队，结算离开后立即发动
+        maybeLaunchDefense()
     }
 
-    // ---------------- 防守模式 / 农历时间线 ----------------
+    // ---------------- 防守模式 / 自动计时农历时间线 ----------------
 
-    /** 推进一天：产出结算 + 日期推进；节日当天未迎战时直接进入防守 */
-    fun advanceDay() {
-        val pending = DefenseFlow.pendingFestival(state)
-        if (pending != null) {
-            startDefense()
-            return
-        }
-        val r = DefenseFlow.advanceDay(state) ?: return
-        saveNow()
-        Audio.manager.play(SoundId.CLICK)
-        when {
-            r.pendingFestival != null -> {
-                showToast("${r.pendingFestival.name}兽潮来袭！")
-                startDefense()
-            }
-            r.omenFestival != null ->
-                showToast("预兆：${r.omenFestival.omen}。明日兽潮，战力预算已锁定")
-            else -> showToast(
-                "${DefenseConfig.dateLabel(state.calendarYear, state.calendarDay)}，产出 ${resStr(r.gained)}"
-            )
-        }
-    }
-
-    fun startDefense() {
-        val festival = DefenseFlow.pendingFestival(state) ?: run {
-            showToast("今日无兽潮")
-            return
-        }
-        val budget = DefenseFlow.budgetFor(state, festival)
-        defense = DefenseEngine(state, festival, budget)
+    /** 到点自动发动一场兽潮：预算优先用 T-15 锁定值，离线错过则此刻锁定 */
+    private fun startDefense(inst: DefenseClock.FestivalInstance) {
+        state.pendingDefenseKeys.remove(inst.key)
+        activeDefenseKey = inst.key
+        val budget = DefenseClock.budgetFor(state, inst)
+        defense = DefenseEngine(state, inst.festival, budget, festivalYear = inst.year)
         defenseSettled = false
         defenseSpeed = 1f
+        place = null
+        move = null
+        selectedBuildingUid = null
         screen = Screen.DEFENSE
+        saveNow()
+        showToast("${inst.festival.name}兽潮来袭！")
         Audio.manager.play(SoundId.CLICK)
     }
 
@@ -250,19 +269,29 @@ class GameStore(private val context: Context) {
         }
     }
 
-    /** 守住后返回基地（结算已在 frameTick 应用） */
+    /** 守住后离开（结算已在 frameTick 应用）；队列还有兽潮则立即连打下一场 */
     fun leaveDefense() {
         defense = null
+        activeDefenseKey = 0
+        val now = System.currentTimeMillis()
+        val sync = DefenseClock.sync(state, now)
+        omen = sync.omen
+        lastClockSync = now
         saveNow()
         screen = Screen.BASE
+        maybeLaunchDefense()
     }
 
     /** 防守失败（大殿被摧毁）：按 20% 折算重开新局 */
     fun restartAfterDefeat() {
-        val seed = System.currentTimeMillis()
-        state = DefenseFlow.buildRestartState(state, seed)
+        val now = System.currentTimeMillis()
+        // 时钟锚点重置为重开时刻、第 1 年正月初一
+        state = DefenseFlow.buildRestartState(state, seed = now, now = now)
         defense = null
         defenseSettled = false
+        activeDefenseKey = 0
+        omen = null
+        lastClockSync = now
         place = null
         move = null
         selectedBuildingUid = null

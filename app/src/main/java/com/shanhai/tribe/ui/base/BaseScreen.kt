@@ -67,7 +67,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shanhai.tribe.core.config.DefenseConfig
 import com.shanhai.tribe.core.config.GameConfig
-import com.shanhai.tribe.core.engine.DefenseFlow
 import com.shanhai.tribe.core.engine.EconomyEngine
 import com.shanhai.tribe.core.model.BuildingState
 import com.shanhai.tribe.core.model.BuildingType
@@ -776,38 +775,16 @@ private fun DrawScope.drawPlaceBtn(c: Offset, isConfirm: Boolean) {
 
 // ---------------- 农历日历条 ----------------
 
+/** 只显示当前农历日期：时间自动流逝，不显示倒计时、没有推进按钮，兽潮到点自动发动 */
 @Composable
 private fun CalendarBar(store: GameStore) {
     store.frame
     val s = store.state
-    val pending = DefenseFlow.pendingFestival(s)
-    val omen = DefenseConfig.omenFestivalOn(s.calendarDay)
-    val next = DefenseConfig.nextFestival(s.calendarDay)
     UiPanel(Modifier.fillMaxWidth(), paddingH = 16.dp, paddingV = 8.dp) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    DefenseConfig.dateLabel(s.calendarYear, s.calendarDay),
-                    style = uiTextStyle(14.sp, C.GOLD, true)
-                )
-                Text(
-                    when {
-                        pending != null -> "${pending.name}兽潮已至！大殿被摧毁即游戏重来"
-                        omen != null -> "预兆：${omen.omen}。明日${omen.name}兽潮，战力预算已锁定，备好守卫异兽"
-                        next != null -> "下一节日：${next.first.name}（第${next.first.day}天，还有 ${next.second} 天）"
-                        else -> "今年节日已过完，推进到下一年"
-                    },
-                    color = if (pending != null || omen != null) C.HP else C.TEXT_DIM,
-                    fontSize = 11.sp, maxLines = 1
-                )
-            }
-            UiButton(
-                if (pending != null) "迎战兽潮" else "推进一天",
-                UiBtnStyle.PRIMARY,
-                onClick = { store.advanceDay() },
-                width = 120.dp, height = 44.dp, fontSize = 14.sp
-            )
-        }
+        Text(
+            DefenseConfig.dateLabel(s.calendarYear, s.calendarDay),
+            style = uiTextStyle(14.sp, C.GOLD, true)
+        )
     }
 }
 
