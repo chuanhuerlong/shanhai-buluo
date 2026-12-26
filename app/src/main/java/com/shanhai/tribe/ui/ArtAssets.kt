@@ -34,4 +34,6 @@ object ArtAssets {
     fun tile(context: Context, id: String) = load(context, "tiles", id)
     /** 战役地图素材（assets/art/map/） */
     fun mapArt(context: Context, id: String) = load(context, "map", id)
+    /** 兽潮征兆素材（assets/art/omen/omen_<festival>_<name>.png），缺失返回 null 走程序化回退 */
+    fun omen(context: Context, fileName: String) = load(context, "omen", fileName)
 }
