@@ -54,17 +54,55 @@ object DefenseConfig {
      */
     const val PRODUCTION_SETTLE_CAP_DAYS = 3
 
-    /** 节日征兆的表现变体（overlay 粒子/色调，见 ui/defense/OmenOverlay） */
+    /** 节日征兆的表现变体（overlay 粒子/色调，见 ui/defense/OmenOverlay 与 docs/兽潮征兆设计.md） */
     enum class OmenKind {
-        LANTERN,      // 元宵：灯火忽明忽暗 + 红光晕
-        MIST_FIRE,    // 清明：雾起 + 幽火
-        RAIN,         // 端午：雨幕水汽
-        STARLIGHT,    // 七夕：星光闪烁
-        GHOST_GATE,   // 中元：鬼火 + 边缘黑雾 + 阴风（最强）
-        MOON,         // 中秋：月晕 + 月光泛红
-        MOUNTAIN_DUST,// 重阳：山雾 + 落石尘
-        SNOW,         // 冬至：寒风雪花 + 冰霜边缘
-        RED_MIST      // 除夕：红雾 + 沉重脚步震动
+        LANTERN,      // 元宵：暖红夜色 + 灯笼摇曳火星 + 轻震
+        MIST_FIRE,    // 清明：青灰雾 + 幽火 + 纸灰飘
+        RAIN,         // 端午：墨绿雨幕 + 水纹 + 蛇影游地
+        STARLIGHT,    // 七夕：深蓝星空 + 双星坠 + 星尘
+        GHOST_GATE,   // 中元：黑紫鬼门 + 血月 + 鬼火 + 边缘黑雾侵蚀 + 建筑灯火熄灭 + 强震（环境最强）
+        MOON,         // 中秋：银白月光转月晕泛红 + 桂花飘
+        MOUNTAIN_DUST,// 重阳：土黄山雾 + 落石尘 + 中震
+        SNOW,         // 冬至：冰蓝 + 雪花 + 霜冻爬建筑
+        RED_MIST      // 除夕：暗红 + 远处鞭炮火光 + 年兽脚印震动（抖屏最强）
+    }
+
+    /** 征兆粒子类型（Canvas 程序化绘制，数量/颜色见 Festival 字段） */
+    enum class OmenParticle {
+        LANTERN_SWAY,   // 元宵：摇曳灯笼 + 上升火星
+        PAPER_ASH,      // 清明：飘落纸灰（幽火另绘）
+        RAIN_RIPPLE,    // 端午：雨线 + 地面水纹（蛇影另绘）
+        STARDUST,       // 七夕：星尘（双星坠另绘）
+        GHOST_FIRE,     // 中元：鬼火上浮
+        OSMANTHUS,      // 中秋：桂花飘落
+        ROCK_DUST,      // 重阳：落石尘坠落
+        SNOWFLAKE,      // 冬至：雪花斜飘
+        FIRECRACKER     // 除夕：远处鞭炮火光闪烁 + 火星
+    }
+
+    /** 征兆屏幕边缘效果 */
+    enum class OmenEdge {
+        NONE,
+        MIST,             // 雾带压边
+        VIGNETTE_DARK,    // 暗角压边（除夕）
+        BLACK_MIST_ERODE, // 黑雾自边缘向内侵蚀、随进度加深（中元）
+        FROST_CREEP       // 霜冻自边缘向内爬、随进度加深（冬至）
+    }
+
+    /** 征兆建筑特效（overlay 近似：不取建筑坐标，以全屏层模拟，见设计文档） */
+    enum class OmenBuildingEffect {
+        NONE,
+        LANTERN_FLICKER, // 建筑灯火忽明忽暗（元宵）
+        LIGHTS_OUT,      // 建筑灯火接连熄灭（中元）
+        FROST_EDGE       // 建筑边缘结霜（冬至）
+    }
+
+    /** 地震抖屏节奏模式 */
+    enum class QuakePattern {
+        STEADY,    // 均匀间歇抖动
+        RUMBLE,    // 低频轰鸣式抖动（重阳落石）
+        IRREGULAR, // 不规则抽动（中元阴风鬼啸）
+        FOOTSTEP   // 脚步节律：周期性重踏峰值（除夕年兽脚印，最强）
     }
     /** 冬至寒潮：防御塔攻击间隔倍率（攻速降低） */
     const val WINTER_TOWER_INTERVAL_MUL = 1.4f
@@ -118,32 +156,83 @@ object DefenseConfig {
         val omenEnvDurationMs: Long = OMEN_ENV_DURATION_MS,
         /** 环境征兆变暗程度 0..1（中元最暗） */
         val omenDarkness: Float = 0.45f,
-        /** 抖屏幅度（dp，除夕最强） */
+        /** 抖屏幅度（dp）：元宵轻 < 重阳中 < 中元强 < 除夕最强 */
         val quakeAmplitudeDp: Float = 6f,
         /** 每周期抖动时长（除夕/中元更久） */
-        val quakeBurstMs: Long = QUAKE_BURST_MS
+        val quakeBurstMs: Long = QUAKE_BURST_MS,
+        // ---- 征兆差异化参数（程序化效果，改表现改这里；设计见 docs/兽潮征兆设计.md） ----
+        /** 全屏色调 overlay 颜色（ARGB） */
+        val omenTintArgb: Long = 0xFF0A0E18,
+        /** 色调 overlay 强度 0..1（与 omenDarkness 叠加） */
+        val omenTintAlpha: Float = 0.40f,
+        /** 粒子类型 */
+        val omenParticle: OmenParticle = OmenParticle.LANTERN_SWAY,
+        /** 粒子数量 */
+        val omenParticleCount: Int = 30,
+        /** 粒子主色（ARGB） */
+        val omenParticleColorArgb: Long = 0xFFFF5A2A,
+        /** 粒子辅色（ARGB，次级粒子/光晕/建筑特效用） */
+        val omenSecondaryColorArgb: Long = 0xFFFFC46B,
+        /** 屏幕边缘效果 */
+        val omenEdge: OmenEdge = OmenEdge.NONE,
+        /** 建筑特效（overlay 近似） */
+        val omenBuildingEffect: OmenBuildingEffect = OmenBuildingEffect.NONE,
+        /** 抖屏节奏模式 */
+        val quakePattern: QuakePattern = QuakePattern.STEADY
     )
 
     val FESTIVALS: List<Festival> = listOf(
         Festival(
             "yuanxiao", "元宵", 5, 0.35f, "灯火通明，灯兽群在夜色中聚集",
             mapOf(EnemyKind.SWARM to 70, EnemyKind.RESOURCE_RAIDER to 30),
-            omenKind = OmenKind.LANTERN, omenCaption = "灯火忽明忽暗，红光晕开……"
+            omenKind = OmenKind.LANTERN,
+            omenCaption = "灯笼无风自摇，火星四散，夜色泛红……",
+            quakeCaption = "地面轻轻一颤，灯火齐晃……",
+            omenDarkness = 0.35f, quakeAmplitudeDp = 3f, quakeBurstMs = QUAKE_BURST_MS,
+            omenTintArgb = 0xFF2A0E0A, omenTintAlpha = 0.45f,
+            omenParticle = OmenParticle.LANTERN_SWAY, omenParticleCount = 26,
+            omenParticleColorArgb = 0xFFFF5A2A, omenSecondaryColorArgb = 0xFFFFC46B,
+            omenEdge = OmenEdge.NONE, omenBuildingEffect = OmenBuildingEffect.LANTERN_FLICKER,
+            quakePattern = QuakePattern.STEADY
         ),
         Festival(
             "qingming", "清明", 10, 0.50f, "阴雨连绵，幽魂自荒冢飘出",
             mapOf(EnemyKind.GHOST to 45, EnemyKind.SWARM to 35, EnemyKind.RESOURCE_RAIDER to 20),
-            omenKind = OmenKind.MIST_FIRE, omenCaption = "雾气漫起，幽火浮动……"
+            omenKind = OmenKind.MIST_FIRE,
+            omenCaption = "青灰雾起，幽火浮动，纸灰飘落……",
+            quakeCaption = "雾中传来闷响，大地微震……",
+            omenDarkness = 0.45f, quakeAmplitudeDp = 4f, quakeBurstMs = 3_000L,
+            omenTintArgb = 0xFF16201E, omenTintAlpha = 0.45f,
+            omenParticle = OmenParticle.PAPER_ASH, omenParticleCount = 46,
+            omenParticleColorArgb = 0xFF7FE8C8, omenSecondaryColorArgb = 0xFFB8C4C8,
+            omenEdge = OmenEdge.MIST, omenBuildingEffect = OmenBuildingEffect.NONE,
+            quakePattern = QuakePattern.STEADY
         ),
         Festival(
             "duanwu", "端午", 15, 0.60f, "江水泛涨，水兽顺流而下",
             mapOf(EnemyKind.RESOURCE_RAIDER to 40, EnemyKind.SWARM to 35, EnemyKind.TANK to 25),
-            omenKind = OmenKind.RAIN, omenCaption = "雨幕垂落，水汽弥漫……"
+            omenKind = OmenKind.RAIN,
+            omenCaption = "墨绿雨幕垂落，水纹层层扩散……",
+            quakeCaption = "雨声里混着窸窣游动声，大地在震颤……",
+            omenDarkness = 0.45f, quakeAmplitudeDp = 4.5f, quakeBurstMs = 3_000L,
+            omenTintArgb = 0xFF0A2018, omenTintAlpha = 0.45f,
+            omenParticle = OmenParticle.RAIN_RIPPLE, omenParticleCount = 90,
+            omenParticleColorArgb = 0xFFA8C8E8, omenSecondaryColorArgb = 0xFF2E7D5B,
+            omenEdge = OmenEdge.MIST, omenBuildingEffect = OmenBuildingEffect.NONE,
+            quakePattern = QuakePattern.STEADY
         ),
         Festival(
             "qixi", "七夕", 19, 0.55f, "银河横空，双生异兽成对出没",
             mapOf(EnemyKind.FLYING to 45, EnemyKind.TOWER_BREAKER to 30, EnemyKind.SWARM to 25),
-            omenKind = OmenKind.STARLIGHT, omenCaption = "星光异常闪烁……", omenDarkness = 0.35f
+            omenKind = OmenKind.STARLIGHT,
+            omenCaption = "深蓝夜空里双星坠落，星尘洒落……",
+            quakeCaption = "星光摇曳，大地轻轻震颤……",
+            omenDarkness = 0.35f, quakeAmplitudeDp = 3.5f, quakeBurstMs = 2_500L,
+            omenTintArgb = 0xFF060E2A, omenTintAlpha = 0.45f,
+            omenParticle = OmenParticle.STARDUST, omenParticleCount = 110,
+            omenParticleColorArgb = 0xFFFFF2C8, omenSecondaryColorArgb = 0xFF9EC8FF,
+            omenEdge = OmenEdge.NONE, omenBuildingEffect = OmenBuildingEffect.NONE,
+            quakePattern = QuakePattern.STEADY
         ),
         Festival(
             "zhongyuan", "中元·鬼门开", 23, 1.10f, "鬼门大开，百鬼夜行，鬼王将至",
@@ -152,35 +241,73 @@ object DefenseConfig {
                 EnemyKind.TOWER_BREAKER to 15, EnemyKind.HALL_RAIDER to 15, EnemyKind.FLYING to 10
             ),
             bossKind = EnemyKind.BOSS_GHOST_KING, bossShare = 0.25f,
-            omenKind = OmenKind.GHOST_GATE, omenCaption = "鬼火飘摇，黑雾压境，阴风阵阵……",
-            quakeCaption = "阴风呼啸，大地在震颤……",
+            omenKind = OmenKind.GHOST_GATE,
+            omenCaption = "鬼门洞开，血月当空，建筑灯火接连熄灭……",
+            quakeCaption = "阴风呼啸，黑雾侵蚀，大地剧震……",
             omenEnvDurationMs = 20_000L, omenDarkness = 0.65f,
-            quakeAmplitudeDp = 9f, quakeBurstMs = 5_000L
+            quakeAmplitudeDp = 9f, quakeBurstMs = 5_500L,
+            omenTintArgb = 0xFF12061E, omenTintAlpha = 0.55f,
+            omenParticle = OmenParticle.GHOST_FIRE, omenParticleCount = 50,
+            omenParticleColorArgb = 0xFF8CFF9E, omenSecondaryColorArgb = 0xFF6FD8FF,
+            omenEdge = OmenEdge.BLACK_MIST_ERODE,
+            omenBuildingEffect = OmenBuildingEffect.LIGHTS_OUT,
+            quakePattern = QuakePattern.IRREGULAR
         ),
         Festival(
             "zhongqiu", "中秋", 28, 0.75f, "月华大盛，飞兽借月光夜袭",
             mapOf(EnemyKind.FLYING to 50, EnemyKind.GHOST to 20, EnemyKind.TOWER_BREAKER to 30),
-            omenKind = OmenKind.MOON, omenCaption = "月晕泛红，月光如血……"
+            omenKind = OmenKind.MOON,
+            omenCaption = "银白月光渐染月晕，桂花飘落，月色泛红……",
+            quakeCaption = "月晕血红，大地在震颤……",
+            omenDarkness = 0.35f, quakeAmplitudeDp = 5f, quakeBurstMs = 3_500L,
+            omenTintArgb = 0xFF1A2233, omenTintAlpha = 0.40f,
+            omenParticle = OmenParticle.OSMANTHUS, omenParticleCount = 60,
+            omenParticleColorArgb = 0xFFFFE9A8, omenSecondaryColorArgb = 0xFFFF6B57,
+            omenEdge = OmenEdge.NONE, omenBuildingEffect = OmenBuildingEffect.NONE,
+            quakePattern = QuakePattern.STEADY
         ),
         Festival(
             "chongyang", "重阳", 33, 0.80f, "登高望远，山兽群自群山涌下",
             mapOf(EnemyKind.TANK to 45, EnemyKind.HALL_RAIDER to 30, EnemyKind.SWARM to 25),
-            omenKind = OmenKind.MOUNTAIN_DUST, omenCaption = "山雾涌下，落石尘扬……"
+            omenKind = OmenKind.MOUNTAIN_DUST,
+            omenCaption = "土黄山雾涌下，落石尘扬……",
+            quakeCaption = "山体轰鸣，落石滚滚，大地在震颤……",
+            omenDarkness = 0.45f, quakeAmplitudeDp = 6.5f, quakeBurstMs = 4_500L,
+            omenTintArgb = 0xFF2A1E0E, omenTintAlpha = 0.45f,
+            omenParticle = OmenParticle.ROCK_DUST, omenParticleCount = 70,
+            omenParticleColorArgb = 0xFFC8A878, omenSecondaryColorArgb = 0xFFA88860,
+            omenEdge = OmenEdge.MIST, omenBuildingEffect = OmenBuildingEffect.NONE,
+            quakePattern = QuakePattern.RUMBLE
         ),
         Festival(
             "dongzhi", "冬至", 39, 0.90f, "寒潮侵袭，防御塔机括迟滞",
             mapOf(EnemyKind.TANK to 35, EnemyKind.HALL_RAIDER to 30, EnemyKind.TOWER_BREAKER to 20, EnemyKind.SWARM to 15),
             winter = true,
-            omenKind = OmenKind.SNOW, omenCaption = "寒风骤起，雪花冰霜漫上屋檐……"
+            omenKind = OmenKind.SNOW,
+            omenCaption = "冰蓝寒气漫上屋檐，雪花纷飞，霜冻爬上建筑……",
+            quakeCaption = "冻土开裂，大地在震颤……",
+            omenDarkness = 0.45f, quakeAmplitudeDp = 5.5f, quakeBurstMs = 3_500L,
+            omenTintArgb = 0xFF0E1E33, omenTintAlpha = 0.45f,
+            omenParticle = OmenParticle.SNOWFLAKE, omenParticleCount = 120,
+            omenParticleColorArgb = 0xFFFFFFFF, omenSecondaryColorArgb = 0xFFD8EEFF,
+            omenEdge = OmenEdge.FROST_CREEP,
+            omenBuildingEffect = OmenBuildingEffect.FROST_EDGE,
+            quakePattern = QuakePattern.STEADY
         ),
         Festival(
             "chuxi", "除夕", 45, 1.00f, "爆竹声中，年兽踏雪而来",
             mapOf(EnemyKind.SWARM to 60, EnemyKind.RESOURCE_RAIDER to 40),
             bossKind = EnemyKind.BOSS_NIAN, bossShare = 0.70f,
-            omenKind = OmenKind.RED_MIST, omenCaption = "红雾弥漫，远处传来沉重的脚步声……",
-            quakeCaption = "沉重的脚步声由远及近，大地在震颤……",
+            omenKind = OmenKind.RED_MIST,
+            omenCaption = "暗红夜色里远处鞭炮火光闪烁……",
+            quakeCaption = "年兽的脚步由远及近，大地剧震……",
             omenEnvDurationMs = 15_000L, omenDarkness = 0.55f,
-            quakeAmplitudeDp = 12f, quakeBurstMs = 6_000L
+            quakeAmplitudeDp = 12f, quakeBurstMs = 6_500L,
+            omenTintArgb = 0xFF2E0608, omenTintAlpha = 0.50f,
+            omenParticle = OmenParticle.FIRECRACKER, omenParticleCount = 40,
+            omenParticleColorArgb = 0xFFFFB03A, omenSecondaryColorArgb = 0xFFC8402E,
+            omenEdge = OmenEdge.VIGNETTE_DARK, omenBuildingEffect = OmenBuildingEffect.NONE,
+            quakePattern = QuakePattern.FOOTSTEP
         )
     )
 

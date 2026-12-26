@@ -135,6 +135,15 @@ data class PlayerState(
     var defendedKeys: MutableSet<Int> = mutableSetOf(),
     /** 已到点未打的兽潮队列（节日键 year*100+day，按日期升序），打开后依次自动发动 */
     var pendingDefenseKeys: MutableList<Int> = mutableListOf(),
+    /**
+     * 防守进行中标记：正在打的兽潮节日键 year*100+day，0 表示无防守进行中。
+     * 防守真正开始（进入防守战）时写入并立即落盘，正常结算（守住/大殿倒重开）后清除再落盘；
+     * 下次启动读档发现标记未清除 = 兽潮进行时退出/进程被杀，直接判定防守失败重开
+     * （保留 20%，同大殿被摧毁流程，见 DefenseFlow.checkAbandonedDefense）。
+     * 切后台同进程返回不判负（标记只在新进程启动读档时判定）。
+     * 旧存档无此字段时取默认值 0（未进行）。
+     */
+    var defenseInProgressKey: Int = 0,
     // ---- 累计在线时钟（1 游戏日 = 6 小时累计前台在线时长，见 DefenseConfig.DAY_ONLINE_MS） ----
     /**
      * 累计前台在线毫秒：日期由 floor(clockOnlineMs / DAY_ONLINE_MS) 推导，

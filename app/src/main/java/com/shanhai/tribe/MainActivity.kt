@@ -16,6 +16,16 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var store: GameStore
 
+    companion object {
+        /**
+         * 同进程保留的 GameStore：Activity 重建（配置变化等）复用同一实例，
+         * 防守战在内存中继续、切后台返回不判负；进程被杀后静态引用随进程消失，
+         * 新进程新建 store 时启动读档发现「防守进行中」标记即判负重开
+         * （兽潮进行时退出 = 防守失败）。store 只持有 applicationContext，无 Activity 泄漏。
+         */
+        private var retainedStore: GameStore? = null
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // 全面屏：内容延伸至系统栏区域，深色背景配浅色系统图标
         enableEdgeToEdge(
@@ -23,7 +33,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
-        store = GameStore(applicationContext)
+        store = retainedStore ?: GameStore(applicationContext).also { retainedStore = it }
         setContent {
             GameApp(store)
         }

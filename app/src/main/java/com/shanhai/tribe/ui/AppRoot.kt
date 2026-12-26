@@ -3,9 +3,13 @@ package com.shanhai.tribe.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -22,6 +26,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shanhai.tribe.core.config.GameConfig
 import com.shanhai.tribe.ui.base.BaseScreen
+import com.shanhai.tribe.ui.component.UiButton
+import com.shanhai.tribe.ui.component.UiBtnStyle
+import com.shanhai.tribe.ui.component.UiPanel
 import com.shanhai.tribe.ui.battle.BattleScreen
 import com.shanhai.tribe.ui.beast.BeastScreen
 import com.shanhai.tribe.ui.beast.FormationScreen
@@ -80,6 +87,28 @@ fun GameApp(store: GameStore) {
         }
         // 兽潮征兆全屏 overlay（任意页面可见，不拦截触摸）
         OmenOverlay(store)
+        // 启动判负提示：兽潮进行时退出 → 防守失败重开（判定在进入主界面前已完成，
+        // 面板需手动关闭，不自动消失）
+        if (store.startupNotice.isNotEmpty()) {
+            Box(
+                Modifier.fillMaxSize().background(Color(0xAA000000)),
+                contentAlignment = Alignment.Center
+            ) {
+                UiPanel(Modifier.width(460.dp), paddingH = 24.dp, paddingV = 20.dp) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("部落陷落", color = C.HP, fontSize = 24.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Text(store.startupNotice, color = C.TEXT, fontSize = 15.sp)
+                        Spacer(Modifier.height(16.dp))
+                        UiButton(
+                            "重整旗鼓", UiBtnStyle.PRIMARY,
+                            onClick = { store.dismissStartupNotice() },
+                            width = 180.dp, height = 52.dp, fontSize = 16.sp
+                        )
+                    }
+                }
+            }
+        }
         if (store.toast.isNotEmpty()) {
             Surface(
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 52.dp),

@@ -131,7 +131,10 @@ object DefenseClock {
      * 暂停期间反复调用结果不变（不推进日期、不产生新队列）。
      *
      * [activeDefenseKey] 为正在打的防守战节日键：该场已从队列取出，
-     * 同步时不得因「已到点未守住」被重复排队；App 中途被杀则下次打开重新排队补打。
+     * 同步时不得因「已到点未守住」被重复排队。存档中的进行中标记
+     * [PlayerState.defenseInProgressKey] 同样排除排队：兽潮进行时退出/进程被杀
+     * 不再补打，新进程启动读档直接判负重开（DefenseFlow.checkAbandonedDefense，
+     * 在同步之前完成）；同进程切后台返回时标记与 activeDefenseKey 一致，防守继续。
      */
     fun sync(state: PlayerState, activeDefenseKey: Int = 0): SyncResult =
         syncInternal(state, activeDefenseKey, ensureMigrated(state))
@@ -181,6 +184,8 @@ object DefenseClock {
                 if (inst.key in state.defendedKeys) continue
                 if (inst.key in state.pendingDefenseKeys) continue
                 if (inst.key == activeDefenseKey) continue
+                // 进行中标记存在 = 该场正在打（或退出判负待处理），绝不重新排队补打
+                if (inst.key == state.defenseInProgressKey) continue
                 state.pendingDefenseKeys.add(inst.key)
                 newlyQueued.add(inst)
             }
@@ -210,6 +215,7 @@ object DefenseClock {
                 if (inst.key in state.defendedKeys) continue
                 if (inst.key in state.pendingDefenseKeys) continue
                 if (inst.key == activeDefenseKey) continue
+                if (inst.key == state.defenseInProgressKey) continue
                 if (best == null || inst.triggerOnlineMs < best.triggerOnlineMs) best = inst
             }
         }
@@ -312,6 +318,7 @@ object DefenseClock {
         state.lastProductionDayIndex = 0L
         state.defendedKeys.clear()
         state.pendingDefenseKeys.clear()
+        state.defenseInProgressKey = 0
         state.lastDefendedKey = 0
         state.lockedWaveBudget = 0f
         state.lockedWaveFestival = ""

@@ -71,6 +71,12 @@ class GameStore(private val context: Context) {
     /** 任务页初始标签：0 每日任务 / 1 成就 */
     var taskTab by mutableIntStateOf(0)
     var toast by mutableStateOf("")
+    /**
+     * 启动判负提示（兽潮进行时退出 → 防守失败重开）：进入主界面前判定完成，
+     * AppRoot 以需手动关闭的面板展示（不自动消失、不写倒计时）。
+     */
+    var startupNotice by mutableStateOf("")
+        private set
     /** 建造放置模式（底部菜单点选建筑后进入） */
     var place by mutableStateOf<PlaceState?>(null)
     /** 长按移动模式（拖动已摆放建筑） */
@@ -91,6 +97,16 @@ class GameStore(private val context: Context) {
 
     init {
         state = SaveManager.load(context)
+        // 兽潮进行时退出判负：新进程启动读档、进入主界面前先判定——
+        // 存档中「防守进行中」标记未清除 = 上次在兽潮中退出/进程被杀，
+        // 直接判定防守失败重开（保留 20%，同大殿被摧毁流程），不再补打该场；
+        // 队列中尚未开始的兽潮随重开清空（现有重开逻辑）。无标记正常进入。
+        // 切后台同进程返回不走这里（store 实例保留，见 MainActivity），防守继续。
+        val abandoned = DefenseFlow.checkAbandonedDefense(state, seed = System.currentTimeMillis())
+        if (abandoned != null) {
+            state = abandoned.restartState
+            startupNotice = abandoned.message
+        }
         val now = System.currentTimeMillis()
         // 退出期间时间暂停：剔除离线间隔（小时产出不累计、建造/训练计时冻结），
         // 防守时钟只同步不累加——日期停在退出处，退出瞬间已排队的兽潮立即发动。
@@ -103,7 +119,11 @@ class GameStore(private val context: Context) {
         maybeLaunchDefense()
     }
 
-    /** Activity onResume：回到前台，重置在线累加基准（后台时长不计入），队列兽潮立即发动 */
+    /**
+     * Activity onResume：回到前台，重置在线累加基准（后台时长不计入），队列兽潮立即发动。
+     * 切后台同进程返回不判负：防守战实例与进行中标记都在，回来继续打；
+     * 判负只发生在新进程启动读档（init 的 checkAbandonedDefense）。
+     */
     fun onForeground() {
         if (foreground) return
         foreground = true
@@ -118,6 +138,8 @@ class GameStore(private val context: Context) {
      * Activity onPause：切后台/退出，累加到暂停瞬间、产出结算到暂停瞬间并落盘。
      * 之后时钟冻结；进程被杀时靠前台每 5 秒定时落盘兜底，累计在线时长最多丢约 6 秒
      * （5 秒落盘间隔 + 不足 1 秒的未累加余量）。
+     * 防守进行中切后台：标记随落盘保留在存档中——同进程返回继续打不判负，
+     * 进程被杀/退出后重进则启动读档发现标记判负重开。
      */
     fun onBackground() {
         if (foreground) {
@@ -180,6 +202,8 @@ class GameStore(private val context: Context) {
             val r = d.result
             if (r != null && r.won && !defenseSettled) {
                 defenseSettled = true
+                // 守住结算：applyVictory 内清除进行中标记，随即落盘，之后退出不判负。
+                // 大殿倒不在此清标记——重开新局落盘时才清除，结算画面退出仍判负。
                 DefenseFlow.applyVictory(state, r, activeDefenseKey)
                 saveNow()
             }
@@ -239,6 +263,10 @@ class GameStore(private val context: Context) {
         toast = msg
     }
 
+    fun dismissStartupNotice() {
+        startupNotice = ""
+    }
+
     fun goto(s: Screen) {
         Audio.manager.play(SoundId.CLICK)
         screen = s
@@ -271,6 +299,9 @@ class GameStore(private val context: Context) {
     private fun startDefense(inst: DefenseClock.FestivalInstance) {
         state.pendingDefenseKeys.remove(inst.key)
         activeDefenseKey = inst.key
+        // 防守真正开始：写入「防守进行中」标记并随下方 saveNow 立即落盘（不能只存内存）；
+        // 兽潮进行时退出/进程被杀，下次启动读档发现标记即判负重开，不再补打
+        DefenseFlow.markDefenseStarted(state, inst.key)
         val budget = DefenseClock.budgetFor(state, inst)
         defense = DefenseEngine(state, inst.festival, budget, festivalYear = inst.year)
         defenseSettled = false
@@ -324,7 +355,10 @@ class GameStore(private val context: Context) {
         maybeLaunchDefense()
     }
 
-    /** 防守失败（大殿被摧毁）：按 20% 折算重开新局 */
+    /**
+     * 防守失败（大殿被摧毁）：按 20% 折算重开新局。
+     * 重开新局标记为 0，随 saveNow 落盘清除——这是大殿倒的标记清除点。
+     */
     fun restartAfterDefeat() {
         val now = System.currentTimeMillis()
         // 累计在线时长清零、第 1 年正月初一；在线累加基准同步重置

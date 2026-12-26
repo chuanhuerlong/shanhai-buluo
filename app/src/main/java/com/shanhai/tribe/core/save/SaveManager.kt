@@ -21,7 +21,8 @@ import java.io.File
 object SaveManager {
 
     const val SAVE_FILE = "save.json"
-    const val SAVE_VERSION = 5
+    /** v6：新增 defenseInProgressKey（防守进行中标记，兽潮中退出判负）；旧档缺失取 0 */
+    const val SAVE_VERSION = 6
 
     fun save(context: Context, state: PlayerState) {
         val json = toJson(state)
@@ -66,6 +67,8 @@ object SaveManager {
         for (t in BeastType.entries) s.beasts.add(BeastState(t))
         s.beast(BeastType.NINE_TAIL_FOX).count = 2
         s.formation = GameConfig.defaultFormation()
+        // 新局无防守进行中（重开新局同理，标记随重开落盘清除）
+        s.defenseInProgressKey = 0
         // 累计在线时钟从 0 开始：第 1 年正月初一
         s.clockOnlineMs = 0L
         s.clockMaxDayIndex = 0L
@@ -119,6 +122,9 @@ object SaveManager {
         o.put("lastDefendedKey", s.lastDefendedKey)
         o.put("defendedKeys", JSONArray(s.defendedKeys.toList()))
         o.put("pendingDefenseKeys", JSONArray(s.pendingDefenseKeys))
+        // 防守进行中标记（v6）：防守开始时写入落盘、正常结算后清除；
+        // 启动读档发现未清除即判负重开（兽潮进行时退出）
+        o.put("defenseInProgressKey", s.defenseInProgressKey)
         // 累计在线时钟（v5：累计前台在线毫秒；v4 锚点字段不再写出）
         o.put("clockOnlineMs", s.clockOnlineMs)
         o.put("clockMaxDayIndex", s.clockMaxDayIndex)
@@ -240,6 +246,8 @@ object SaveManager {
         s.defendedKeys = getIntList(o.optJSONArray("defendedKeys")).toMutableSet()
         if (s.defendedKeys.isEmpty() && s.lastDefendedKey != 0) s.defendedKeys.add(s.lastDefendedKey)
         s.pendingDefenseKeys = getIntList(o.optJSONArray("pendingDefenseKeys")).toMutableList()
+        // 防守进行中标记（v6 新增）：旧档无此字段取 0 = 未进行，不判负
+        s.defenseInProgressKey = o.optInt("defenseInProgressKey", 0)
         // 累计在线时钟（v4 锚点版/v3 及更旧存档无此字段：保持 -1，
         // DefenseClock 首次同步时迁移——保留存档当前日期/年份/已打/队列，
         // 累计在线时长从当前日期天序号起点开始计，锚点字段直接忽略）

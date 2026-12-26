@@ -21,10 +21,67 @@ import kotlin.random.Random
  * - 大殿被摧毁即防守失败，游戏重来：仅保留上一局 20% 资源、
  *   随机 20% 座建筑（不含大殿、等级保留、待放置）、兵种等级 20% 折算，
  *   时钟锚点重置为重开时刻、第 1 年正月初一。
+ * - 兽潮进行时退出游戏 = 防守失败（等同大殿被摧毁）：防守真正开始时把
+ *   「防守进行中」标记 [PlayerState.defenseInProgressKey] 写入存档并落盘，
+ *   正常结算后清除；新进程启动读档发现标记未清除即判负重开（保留 20% 同上）。
+ *   切后台同进程返回不判负——判定只发生在新进程启动读档（[checkAbandonedDefense]），
+ *   Activity onPause/onResume 不做判定，防守战实例在内存中继续。
  */
 object DefenseFlow {
 
     fun defendedKey(year: Int, day: Int): Int = DefenseClock.defendedKey(year, day)
+
+    /**
+     * 防守真正开始（进入防守战）时写入进行中标记；调用方必须随即落盘，
+     * 不能只存内存——进程被杀/退出后靠存档中的标记判负。
+     */
+    fun markDefenseStarted(state: PlayerState, festivalKey: Int) {
+        require(festivalKey != 0) { "festivalKey 不能为 0" }
+        state.defenseInProgressKey = festivalKey
+    }
+
+    /**
+     * 正常结算后清除进行中标记；调用方随即落盘。
+     * 只清除本场标记（[festivalKey] 与标记一致时），不误清下一场已写入的标记。
+     * 大殿倒的清除点在重开新局落盘时（新局标记为 0），结算画面退出仍判负，
+     * 不能靠退出结算屏逃掉失败。
+     */
+    fun clearDefenseInProgress(state: PlayerState, festivalKey: Int) {
+        if (state.defenseInProgressKey == festivalKey) state.defenseInProgressKey = 0
+    }
+
+    /** 启动判负结果：重开后的新局状态 + 提示文案（不写倒计时） */
+    data class AbandonedDefense(
+        /** 退出时正在打的兽潮节日键 */
+        val festivalKey: Int,
+        /** 按保留 20% 折算重开的新局状态（标记已清除，调用方落盘） */
+        val restartState: PlayerState,
+        /** 给玩家的失败重开提示文案 */
+        val message: String
+    )
+
+    /**
+     * 新进程启动读档判定（进入主界面前调用）：标记未清除 = 上次在兽潮进行时
+     * 退出/进程被杀，直接判定防守失败，按大殿被摧毁同一流程重开（保留 20% 资源/
+     * 随机 20% 建筑/兵种等级 20% 折算，队列清空按现有重开逻辑）。
+     * 无标记（正常退出/旧档）返回 null，正常进入游戏；队列中尚未开始的兽潮不受影响。
+     * 同进程切后台返回不走这里（GameStore 实例与防守战都在内存中继续）。
+     */
+    fun checkAbandonedDefense(state: PlayerState, seed: Long): AbandonedDefense? {
+        val key = state.defenseInProgressKey
+        if (key == 0) return null
+        val festivalName = DefenseClock.instanceOfKey(key)?.festival?.name
+        val restart = buildRestartState(state, seed)
+        // 重开新局标记恒为 0（buildRestartState 显式清除），落盘后下次启动不再判负
+        val message = if (festivalName != null) {
+            "兽潮未退便离场，部落已陷落。\n${festivalName}兽潮进行时退出，防守判定失败——" +
+                "已按保留上一局 20% 资源、随机 20% 建筑、兵种等级 20% 重开新局。"
+        } else {
+            "兽潮未退便离场，部落已陷落。\n兽潮进行时退出，防守判定失败——" +
+                "已按保留上一局 20% 资源、随机 20% 建筑、兵种等级 20% 重开新局。"
+        }
+        return AbandonedDefense(key, restart, message)
+    }
 
     /**
      * 守住结算：永久移除被摧毁建筑、返还存活守卫、发奖励、标记已守住。
@@ -49,6 +106,8 @@ object DefenseFlow {
         state.defendedKeys.add(festivalKey)
         state.lastDefendedKey = festivalKey
         state.pendingDefenseKeys.remove(festivalKey)
+        // 守住正常结算：清除本场进行中标记（调用方随即落盘），之后退出不判负
+        clearDefenseInProgress(state, festivalKey)
         if (state.lockedWaveKey == festivalKey) {
             state.lockedWaveBudget = 0f
             state.lockedWaveFestival = ""
@@ -64,6 +123,9 @@ object DefenseFlow {
      */
     fun buildRestartState(old: PlayerState, seed: Long): PlayerState {
         val s = SaveManager.newGame()
+        // 重开即正常结算落点：进行中标记清除（大殿倒/兽潮中退出判负都走这里），
+        // 调用方落盘后下次启动不再重复判负
+        s.defenseInProgressKey = 0
         s.resources = DefenseConfig.retainedResources(old.resources)
         s.earnedTotal = Resources.ZERO
         // 建筑：随机保留 20% 座（不含大殿），以待放置形式发放
