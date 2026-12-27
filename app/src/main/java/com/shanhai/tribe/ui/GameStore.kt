@@ -11,19 +11,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import com.shanhai.tribe.core.audio.Audio
 import com.shanhai.tribe.core.audio.SoundId
+import com.shanhai.tribe.core.config.DefenseConfig
 import com.shanhai.tribe.core.config.GameConfig
+import com.shanhai.tribe.core.config.TestMode
 import com.shanhai.tribe.core.engine.BattleEngine
 import com.shanhai.tribe.core.engine.DefenseEngine
 import com.shanhai.tribe.core.engine.DefenseClock
 import com.shanhai.tribe.core.engine.DefenseFlow
 import com.shanhai.tribe.core.engine.EconomyEngine
+import com.shanhai.tribe.core.engine.ObstacleEngine
 import com.shanhai.tribe.core.model.BeastType
 import com.shanhai.tribe.core.model.BuildingType
 import com.shanhai.tribe.core.model.PlayerState
 import com.shanhai.tribe.core.model.Resources
 import com.shanhai.tribe.core.save.SaveManager
 
-enum class Screen { BASE, CAMPAIGN, BEAST, FORMATION, TASKS, BATTLE, DEFENSE }
+enum class Screen { BASE, CAMPAIGN, TASKS, BATTLE, DEFENSE }
 
 /** 建造放置模式：选中建筑类型 + 预览格位（左上格）；pendingIndex>=0 表示放置重开保留建筑 */
 data class PlaceState(val type: BuildingType, val gx: Int, val gy: Int, val pendingIndex: Int = -1)
@@ -58,8 +61,11 @@ class GameStore(private val context: Context) {
     private var defenseSettled = false
     /** 正在打的防守战节日键（0 表示无）；时钟同步时排除，防止重复排队 */
     private var activeDefenseKey = 0
-    /** 当前兽潮征兆（T-15 环境段 / T-5 地震段），AppRoot 全屏 overlay 展示 */
-    var omen by mutableStateOf<DefenseClock.OmenState?>(null)
+    /** 最终征兆进行中的兽潮（发动前 15 秒：地震 2 秒 → 正常画面 → 过场视频），无则 null */
+    var finalOmenInst by mutableStateOf<DefenseClock.FestivalInstance?>(null)
+        private set
+    /** 最终征兆剩余秒数（15→0，逐帧递减，overlay 按此判地震/视频段） */
+    var finalOmenLeftSec by mutableStateOf(0f)
         private set
     /** 是否在前台（Activity onResume/onPause 驱动）；前台才累加在线时长 */
     private var foreground = false
@@ -82,8 +88,10 @@ class GameStore(private val context: Context) {
     /** 长按移动模式（拖动已摆放建筑） */
     var move by mutableStateOf<MoveState?>(null)
     var selectedBuildingUid by mutableStateOf<Int?>(null)
+    /** 选中障碍物 uid（点选后右下出现铲除按钮） */
+    var selectedObstacleUid by mutableStateOf<Int?>(null)
     /** 基地相机（世界空间缩放/平移，HUD 不随其变换） */
-    var camZoom by mutableStateOf(1f)
+    var camZoom by mutableStateOf(0.9f)
     var camPan by mutableStateOf(Offset.Zero)
     /** 每帧自增，驱动进度条等逐帧 UI */
     var frame by mutableStateOf(0L)
@@ -95,7 +103,10 @@ class GameStore(private val context: Context) {
     private var lastEco = 0L
     private var lastSave = 0L
 
+
     init {
+        // 测试版判定：applicationId 带 .test 后缀（正式版恒 false，存档亦独立）
+        TestMode.enabled = context.packageName.endsWith(".test")
         state = SaveManager.load(context)
         // 兽潮进行时退出判负：新进程启动读档、进入主界面前先判定——
         // 存档中「防守进行中」标记未清除 = 上次在兽潮中退出/进程被杀，
@@ -112,8 +123,9 @@ class GameStore(private val context: Context) {
         // 防守时钟只同步不累加——日期停在退出处，退出瞬间已排队的兽潮立即发动。
         EconomyEngine.onResume(state, now)
         EconomyEngine.tick(state, now)
-        val sync = DefenseClock.sync(state)
-        omen = sync.omen
+        // 障碍物按真实时间约 2 天生成一次（离线到期补生成有上限）
+        ObstacleEngine.spawnDue(state, now)
+        DefenseClock.sync(state)
         lastOnlineElapsedMs = SystemClock.elapsedRealtime()
         saveNow()
         maybeLaunchDefense()
@@ -129,8 +141,8 @@ class GameStore(private val context: Context) {
         foreground = true
         lastOnlineElapsedMs = SystemClock.elapsedRealtime()
         EconomyEngine.onResume(state, System.currentTimeMillis())
-        val sync = DefenseClock.sync(state, activeDefenseKey)
-        omen = sync.omen
+        if (ObstacleEngine.spawnDue(state, System.currentTimeMillis()) > 0) saveNow()
+        DefenseClock.sync(state, activeDefenseKey)
         maybeLaunchDefense()
     }
 
@@ -150,26 +162,24 @@ class GameStore(private val context: Context) {
         saveNow()
     }
 
-    /** 当前累计在线毫秒（含本秒未累加的前台余量，供征兆 overlay 平滑展示） */
+    /** 当前累计在线毫秒（含本秒未累加的前台余量） */
     fun currentOnlineMs(): Long {
         val base = state.clockOnlineMs.coerceAtLeast(0L)
         if (!foreground) return base
         return base + (SystemClock.elapsedRealtime() - lastOnlineElapsedMs).coerceAtLeast(0L)
     }
 
-    /** 把自上次累加以来的前台时长喂给防守时钟并同步征兆（不发动兽潮） */
+    /** 把自上次累加以来的前台时长喂给防守时钟（不发动兽潮） */
     private fun accumulateOnline(): DefenseClock.SyncResult {
         val elapsed = SystemClock.elapsedRealtime()
         val delta = (elapsed - lastOnlineElapsedMs).coerceAtLeast(0L)
         lastOnlineElapsedMs = elapsed
-        val sync = DefenseClock.advance(state, delta, activeDefenseKey)
-        omen = sync.omen
-        return sync
+        return DefenseClock.advance(state, delta, activeDefenseKey)
     }
 
     /**
-     * 时钟推进（前台每秒）：累加在线时长、日期推导、产出结算、到期兽潮排队、
-     * T-15 锁预算、征兆判定。到点无论在哪个页面直接发动；
+     * 时钟推进（前台每秒）：累加在线时长、日期推导、产出结算、到期兽潮排队。
+     * 到点无论在哪个页面直接发动；
      * 战役战斗中/防守战中则排队，结算后立即发动。后台不调用，时钟暂停。
      */
     private fun clockTick() {
@@ -180,16 +190,37 @@ class GameStore(private val context: Context) {
         maybeLaunchDefense()
     }
 
-    /** 队列非空且不在战役/防守战斗中时，立即发动队首兽潮（不弹确认） */
+    /** 队列非空且不在战役/防守战斗中时，进入最终征兆（15 秒动画后自动开打，不弹确认、无开始按钮） */
     private fun maybeLaunchDefense() {
-        if (defense != null || battle != null || screen == Screen.BATTLE) return
+        if (defense != null || battle != null || screen == Screen.BATTLE || finalOmenInst != null) return
         val inst = DefenseClock.peekQueue(state) ?: return
-        startDefense(inst)
+        beginFinalOmen(inst)
+    }
+
+    /**
+     * 最终征兆（发动前 15 秒）：先地震抖屏 2 秒，之后正常基地画面，
+     * 最后播放该节日过场视频（无视频则等待），结束自动发动防守、无开始按钮。
+     * 预算在此刻锁定，征兆期间拆塔/派兵不减压。
+     */
+    private fun beginFinalOmen(inst: DefenseClock.FestivalInstance) {
+        DefenseClock.lockBudget(state, inst)
+        finalOmenInst = inst
+        finalOmenLeftSec = DefenseConfig.FINAL_OMEN_MS / 1000f
+        showToast("${inst.festival.name}兽潮将至！")
+        Audio.manager.play(SoundId.CLICK)
     }
 
     /** 每帧调用：战斗模拟 + 经济推进 + 定时存档 */
     fun frameTick(dtSec: Float) {
         frame += 1
+        // 最终征兆 15 秒（地震 2 秒 → 正常画面 → 过场视频）结束后自动开打，不得秒开
+        finalOmenInst?.let { inst ->
+            finalOmenLeftSec -= dtSec.coerceAtMost(0.1f) // 卡顿/切后台不跳过征兆
+            if (finalOmenLeftSec <= 0f) {
+                finalOmenInst = null
+                startDefense(inst)
+            }
+        }
         val now = System.currentTimeMillis()
         clockTick()
         battle?.let { b ->
@@ -295,7 +326,7 @@ class GameStore(private val context: Context) {
 
     // ---------------- 防守模式 / 累计在线农历时间线 ----------------
 
-    /** 到点自动发动一场兽潮：预算优先用 T-15 锁定值，错过征兆则此刻锁定 */
+    /** 到点自动发动一场兽潮：预算优先用征兆开始时锁定值 */
     private fun startDefense(inst: DefenseClock.FestivalInstance) {
         state.pendingDefenseKeys.remove(inst.key)
         activeDefenseKey = inst.key
@@ -303,7 +334,7 @@ class GameStore(private val context: Context) {
         // 兽潮进行时退出/进程被杀，下次启动读档发现标记即判负重开，不再补打
         DefenseFlow.markDefenseStarted(state, inst.key)
         val budget = DefenseClock.budgetFor(state, inst)
-        defense = DefenseEngine(state, inst.festival, budget, festivalYear = inst.year)
+        defense = DefenseEngine(state, inst.festival, budget, festivalYear = inst.year).also { it.start() } // 自动开打，无开始防守按钮
         defenseSettled = false
         defenseSpeed = 1f
         place = null
@@ -323,7 +354,7 @@ class GameStore(private val context: Context) {
         } else {
             when {
                 state.beast(type).count <= 0 ->
-                    showToast("池中没有${GameConfig.beastConfig(type).name}，先去训练")
+                    showToast("兽营里没有${GameConfig.beastConfig(type).name}，先去异兽巢训练")
                 d.isDeployBlocked(gx, gy) -> showToast("建筑占位上无法部署")
                 else -> showToast("统御值不足（${d.commandUsed()}/${d.commandCap}）")
             }
@@ -366,7 +397,7 @@ class GameStore(private val context: Context) {
         defense = null
         defenseSettled = false
         activeDefenseKey = 0
-        omen = null
+        finalOmenInst = null
         lastOnlineElapsedMs = SystemClock.elapsedRealtime()
         place = null
         move = null
@@ -381,7 +412,7 @@ class GameStore(private val context: Context) {
         return if (b.deploy(type, gx, gy)) {
             true
         } else {
-            if (state.beast(type).count <= 0) showToast("没有可部署的${GameConfig.beastConfig(type).name}")
+            if (state.beast(type).count <= 0) showToast("兽营里没有可部署的${GameConfig.beastConfig(type).name}")
             else if (b.started) showToast("战斗已经开始")
             else if (b.isDeployBlocked(gx, gy)) showToast("建筑占位及周围 1 格为红区，无法部署")
             else showToast("灵露不足")
@@ -521,7 +552,46 @@ class GameStore(private val context: Context) {
             Audio.manager.play(SoundId.TRAIN)
             showToast("开始训练${GameConfig.beastConfig(type).name}")
         } else {
-            showToast("无法训练：未解锁/队列已满/灵露不足")
+            showToast(when {
+                GameConfig.campCapacity(state) <= 0 -> "没有兽营，先建造兽营存放异兽"
+                GameConfig.campBeastTotal(state) + state.trainingQueue.size >= GameConfig.campCapacity(state) ->
+                    "兽营已满（${GameConfig.campBeastTotal(state)}/${GameConfig.campCapacity(state)}），升级兽营扩容"
+                else -> "无法训练：未解锁/队列已满/灵露不足"
+            })
+        }
+    }
+
+    /** 批量训练：整批入队扣费（兽营容量整批校验） */
+    fun trainBatch(types: List<BeastType>): Boolean {
+        return if (EconomyEngine.startTrainBatch(state, types, System.currentTimeMillis())) {
+            Audio.manager.play(SoundId.TRAIN)
+            showToast("已加入训练队列 ${types.size} 只")
+            saveNow()
+            true
+        } else {
+            showToast(when {
+                GameConfig.campCapacity(state) <= 0 -> "没有兽营，先建造兽营存放异兽"
+                GameConfig.campBeastTotal(state) + state.trainingQueue.size + types.size > GameConfig.campCapacity(state) ->
+                    "兽营容量不足（${GameConfig.campBeastTotal(state) + state.trainingQueue.size}/${GameConfig.campCapacity(state)}），整批无法入队"
+                state.trainingQueue.size + types.size > GameConfig.trainingQueueCap(state) ->
+                    "训练队列已满（上限 ${GameConfig.trainingQueueCap(state)}），升级异兽巢扩容"
+                else -> "无法批量训练：未解锁或灵露不足"
+            })
+            false
+        }
+    }
+
+    /** 铲除选中障碍物（花少量灵木，测试版不扣） */
+    fun clearSelectedObstacle() {
+        val uid = selectedObstacleUid ?: return
+        val ob = state.obstacles.firstOrNull { it.uid == uid } ?: run { selectedObstacleUid = null; return }
+        if (ObstacleEngine.clearObstacle(state, uid)) {
+            selectedObstacleUid = null
+            Audio.manager.play(SoundId.BUILD)
+            showToast("已铲除${ob.type.label}")
+            saveNow()
+        } else {
+            showToast("灵木不足，铲除${ob.type.label}需 ${ob.type.clearWood} 灵木")
         }
     }
 
@@ -548,7 +618,7 @@ class GameStore(private val context: Context) {
             Audio.manager.play(SoundId.UPGRADE)
             showToast("开始升级${GameConfig.beastConfig(type).name}")
         } else {
-            showToast("无法升级")
+            showToast(if (GameConfig.altarLevel(state) < 1) "没有升灵台，先建造升灵台" else "无法升级")
         }
     }
 
@@ -557,29 +627,34 @@ class GameStore(private val context: Context) {
             Audio.manager.play(SoundId.EVOLVE)
             showToast("进化成功！${GameConfig.beastConfig(type).name} 晋升 ${state.beast(type).stars} 星")
         } else {
-            showToast("进化条件不足：需满级且祭坛等级足够")
+            showToast("进化条件不足：需满级且升灵台等级足够")
         }
-    }
-
-    /**
-     * 阵型指派规则（见 README）：
-     * - 同兵种全局最多占 1 格：若 type 已在其他槽位，先清空原槽位；
-     * - 目标槽位已占用时交换：拖拽源是槽位 → 两者互换；来源是列表 → 原占用者退回未指派。
-     */
-    fun assignFormation(target: Int, type: BeastType?) {
-        if (type == null) {
-            state.formation[target] = null
-            return
-        }
-        val cur = state.formation.indexOf(type)
-        if (cur == target) return
-        val displaced = state.formation[target]
-        if (cur >= 0) state.formation[cur] = displaced
-        state.formation[target] = type
-        Audio.manager.play(SoundId.CLICK)
     }
 
     // ---------------- 任务 ----------------
+
+    /**
+     * 测试版专用：手动触发一场兽潮（最终征兆 15 秒：地震→正常画面→视频，之后自动发动，
+     * 走正常防守流程与退出判负）。正式版无入口且此处直接拒绝。
+     */
+    fun debugTriggerDefense(festivalId: String) {
+        if (!TestMode.enabled || defense != null || battle != null || finalOmenInst != null) return
+        val festival = DefenseConfig.festivalById(festivalId) ?: return
+        val year = state.calendarYear
+        val inst = DefenseClock.FestivalInstance(
+            festival = festival, year = year,
+            key = DefenseClock.defendedKey(year, festival.day),
+            dayIndex = DefenseClock.dayIndexOf(year, festival.day),
+            triggerOnlineMs = currentOnlineMs()
+        )
+        beginFinalOmen(inst)
+    }
+
+    fun toggleSound() {
+        state.soundOn = !state.soundOn
+        saveNow()
+        showToast(if (state.soundOn) "音效已开启" else "音效已关闭")
+    }
 
     fun claimTask(id: String) {
         val r = EconomyEngine.claimTask(state, id)

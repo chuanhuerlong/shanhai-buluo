@@ -18,6 +18,17 @@ android {
         versionName = "1.0.0"
     }
 
+    // 测试版与正式版并存：test flavor 包名加 .test 后缀、独立存档，
+    // 启动时按 packageName 置 TestMode（资源无限 + 手动触发兽潮）
+    flavorDimensions += "edition"
+    productFlavors {
+        create("formal") { dimension = "edition" }
+        create("test") {
+            dimension = "edition"
+            applicationIdSuffix = ".test"
+            resValue("string", "app_name", "山海部落测试版")
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false

@@ -12,7 +12,7 @@ object ArtAssets {
     fun load(context: Context, dir: String, name: String): ImageBitmap? {
         val key = "$dir/$name"
         if (cache.containsKey(key)) return cache[key]
-        val bmp = listOf("png", "jpg").firstNotNullOfOrNull { ext ->
+        val bmp = listOf("png", "jpg", "webp").firstNotNullOfOrNull { ext ->
             runCatching {
                 context.assets.open("art/$dir/$name.$ext").use {
                     BitmapFactory.decodeStream(it)?.asImageBitmap()
@@ -34,6 +34,6 @@ object ArtAssets {
     fun tile(context: Context, id: String) = load(context, "tiles", id)
     /** 战役地图素材（assets/art/map/） */
     fun mapArt(context: Context, id: String) = load(context, "map", id)
-    /** 兽潮征兆素材（assets/art/omen/omen_<festival>_<name>.png），缺失返回 null 走程序化回退 */
-    fun omen(context: Context, fileName: String) = load(context, "omen", fileName)
+    /** 地形边缘大块素材（assets/art/terrain/，效果图裁切羽化） */
+    fun terrain(context: Context, id: String) = load(context, "terrain", id)
 }

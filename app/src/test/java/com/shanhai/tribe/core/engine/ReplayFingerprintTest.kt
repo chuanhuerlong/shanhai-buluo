@@ -1,6 +1,7 @@
 package com.shanhai.tribe.core.engine
 
 import com.shanhai.tribe.core.config.GameConfig
+import com.shanhai.tribe.core.model.BeastType
 import com.shanhai.tribe.core.model.BuildingState
 import com.shanhai.tribe.core.model.BuildingType
 import com.shanhai.tribe.core.model.PlayerState
@@ -25,10 +26,9 @@ class ReplayFingerprintTest {
                 BuildingState(uid = 1, type = BuildingType.BEAST_NEST, level = 6)
             )
         )
-        for (type in GameConfig.defaultFormation()) {
-            if (type != null) s.beast(type).count = 10
+        for (type in listOf(BeastType.NINE_TAIL_FOX, BeastType.QIONGQI, BeastType.TAOTIE, BeastType.XUANWU, BeastType.ZHULONG)) {
+            s.beast(type).count = 10
         }
-        s.formation = GameConfig.defaultFormation()
         return s
     }
 
@@ -42,7 +42,7 @@ class ReplayFingerprintTest {
         val state = newState()
         val battle = BattleEngine(GameConfig.levelConfig(id), state)
         battle.dew = 500f
-        val queue = state.formation.filterNotNull().toMutableList()
+        val queue = mutableListOf(BeastType.NINE_TAIL_FOX, BeastType.QIONGQI, BeastType.TAOTIE, BeastType.XUANWU, BeastType.ZHULONG)
         var nextCell = 0
         for (type in queue) {
             if (nextCell < DEPLOY_CELLS.size) {

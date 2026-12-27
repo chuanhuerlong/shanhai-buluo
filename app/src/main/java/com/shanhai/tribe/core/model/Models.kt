@@ -39,16 +39,13 @@ data class Resources(
 /** 异兽兵种 */
 enum class BeastType { NINE_TAIL_FOX, QIONGQI, TAOTIE, XUANWU, YINGLONG, ZHUQUE, ZHULONG, BAIZE }
 
-/** 阵型槽位职责：先锋×2 / 中坚×2 / 后阵×1 */
-enum class SlotRole(val label: String) { VANGUARD("先锋"), CORE("中坚"), REAR("后阵") }
-
 /** 技能类型 */
 enum class SkillType { LIFESTEAL, BERSERK, DEVOUR, SHIELD, HEAL, BURN, PIERCE, AURA }
 
 /** 建筑类型：大殿/资源/兵营/祭坛/防御塔 */
-enum class BuildingType { TOWN_HALL, JADE_MINE, WOOD_LODGE, DEW_SPRING, BEAST_NEST, ALTAR, QINGLUAN_TOWER, LEI_DRUM, XUANWU_CANNON }
+enum class BuildingType { TOWN_HALL, JADE_MINE, WOOD_LODGE, DEW_SPRING, BEAST_NEST, ALTAR, BEAST_CAMP, QINGLUAN_TOWER, LEI_DRUM, XUANWU_CANNON }
 
-/** 基地建筑实例（40×40 等距网格摆放） */
+/** 基地建筑实例（60×60 等距网格摆放） */
 data class BuildingState(
     val uid: Int,
     val type: BuildingType,
@@ -93,6 +90,20 @@ data class BeastState(
 )
 
 /** 重开保留的待放置建筑（随机保留 20%，等级保留，免费放置） */
+/** 基地障碍物类型：杂草/树木/石块（实体占格，阻挡建筑放置与移动落点） */
+enum class ObstacleType(val label: String, val footprint: Int, val clearWood: Int) {
+    WEED("杂草", 1, 20), TREE("树木", 2, 50), ROCK("石块", 2, 80)
+}
+
+/** 障碍物实例（建筑区内随机生成，点选花少量灵木铲除） */
+data class ObstacleState(
+    val uid: Int,
+    val type: ObstacleType,
+    var gridX: Int,
+    var gridY: Int
+)
+
+/** 重开保留的待放置建筑（随机保留 20%，等级保留，免费放置） */
 data class PendingBuilding(
     val type: BuildingType,
     val level: Int
@@ -113,8 +124,8 @@ data class PlayerState(
     var buildings: MutableList<BuildingState> = mutableListOf(),
     var beasts: MutableList<BeastState> = mutableListOf(),
     var trainingQueue: MutableList<TrainingItem> = mutableListOf(),
-    /** 阵型 5 格：先锋×2 / 中坚×2 / 后阵×1 */
-    var formation: MutableList<BeastType?> = MutableList(5) { null },
+    /** 存档基地网格边长（v7 起 60；旧档 40 读档时居中偏移迁移） */
+    var gridSize: Int = 60,
     var winsTotal: Int = 0,
     var tasksDoneTotal: Int = 0,
     var upgradesTotal: Int = 0,
@@ -165,7 +176,11 @@ data class PlayerState(
     var pendingBuildings: MutableList<PendingBuilding> = mutableListOf(),
     /** 重开保留解锁的异兽兵种 */
     var retainedUnlocks: MutableSet<BeastType> = mutableSetOf(),
-    var defenseWinsTotal: Int = 0
+    var defenseWinsTotal: Int = 0,
+    // ---- 基地障碍物（fix7；旧存档缺失时读档预置少量） ----
+    var obstacles: MutableList<ObstacleState> = mutableListOf(),
+    /** 下次障碍物生成的真实时间戳（约每 2 天一次，离线到期补生成有上限）；0 表示未初始化 */
+    var obstacleNextSpawnAt: Long = 0L
 ) {
     fun beast(type: BeastType): BeastState =
         beasts.firstOrNull { it.type == type } ?: BeastState(type).also { beasts.add(it) }

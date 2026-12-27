@@ -1,6 +1,7 @@
 package com.shanhai.tribe.core.render
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
@@ -15,15 +16,44 @@ data class WorldFit(val scale: Float, val dx: Float, val dy: Float)
 /** 基地相机：绕设计世界中心缩放 + 平移（世界单位） */
 data class Camera(val zoom: Float = 1f, val pan: Offset = Offset.Zero) {
     /**
-     * 钳制：zoom 限制在 [minZoom, maxZoom]；pan 保证可视窗口不越出设计世界边界，
-     * zoom <= 1 时可视区覆盖整个世界，pan 强制归零。
+     * 钳制：zoom 限制在 [minZoom, maxZoom]；pan 保证可见窗口中心不越出
+     * 设计世界（允许 [OVERSCROLL] 世界单位过卷看地形边缘）。
+     * 变换为 translate(pan) 后绕世界中心缩放，可见中心 = pivot - pan/zoom，
+     * 故 pan 上限 = zoom × (设计半宽 + 过卷 - 可见半宽)。
      */
     fun clamped(designW: Float, designH: Float, minZoom: Float, maxZoom: Float): Camera {
         val z = zoom.coerceIn(minZoom, maxZoom)
-        val k = (1f - 1f / z.coerceAtLeast(1f)).coerceAtLeast(0f)
-        val hw = designW / 2f * k
-        val hh = designH / 2f * k
+        // zoom<1 时整世界可见，只允许过卷量级的平移
+        val hw = maxOf(z * (designW / 2f + OVERSCROLL - designW / (2f * z)), z * OVERSCROLL)
+        val hh = maxOf(z * (designH / 2f + OVERSCROLL - designH / (2f * z)), z * OVERSCROLL)
         return Camera(z, Offset(pan.x.coerceIn(-hw, hw), pan.y.coerceIn(-hh, hh)))
+    }
+
+    /**
+     * 钳制到世界底图边界内（fix6）：可见矩形不得越出 [bounds]（设计世界坐标），
+     * 不露黑边/空洞。可见尺寸由调用方按当前屏幕/适配/zoom 算出传入；
+     * 可见区比底图还大时中心锁定底图中心。
+     */
+    fun clampedToBounds(
+        designW: Float, designH: Float, minZoom: Float, maxZoom: Float,
+        bounds: Rect, visibleW: Float, visibleH: Float
+    ): Camera {
+        val z = zoom.coerceIn(minZoom, maxZoom)
+        val pivotX = designW / 2f
+        val pivotY = designH / 2f
+        // 可见中心 = pivot - pan/zoom
+        var cx = pivotX - pan.x / z
+        var cy = pivotY - pan.y / z
+        cx = if (visibleW >= bounds.width) (bounds.left + bounds.right) / 2f
+        else cx.coerceIn(bounds.left + visibleW / 2f, bounds.right - visibleW / 2f)
+        cy = if (visibleH >= bounds.height) (bounds.top + bounds.bottom) / 2f
+        else cy.coerceIn(bounds.top + visibleH / 2f, bounds.bottom - visibleH / 2f)
+        return Camera(z, Offset((pivotX - cx) * z, (pivotY - cy) * z))
+    }
+
+    companion object {
+        /** 镜头过卷余量（世界单位）：可拖出设计世界边缘看外围地形 */
+        const val OVERSCROLL = 420f
     }
 }
 
@@ -142,6 +172,17 @@ fun DrawScope.withWorldCamera(
     }
 }
 
+/**
+ * 屏幕拖动位移 → 相机 pan 增量（设计世界单位）。
+ * pan 位于缩放变换之外，屏幕位移 = vp.scale × fit.scale × pan，
+ * 故只除视口/适配系数、不除 zoom：手指移多少屏幕像素，画面就移多少，
+ * 与缩放倍数无关（1:1 跟手）。
+ */
+fun Viewport.panDeltaForScreenDrag(screenPan: Offset, designW: Float, designH: Float): Offset {
+    val k = scale * fit(designW, designH).scale
+    return Offset(screenPan.x / k, screenPan.y / k)
+}
+
 /** 逆相机变换：适配后的世界坐标 → 设计世界坐标（命中测试用） */
 fun Viewport.unapplyCamera(q: Offset, designW: Float, designH: Float, cam: Camera): Offset {
     val pivotX = designW / 2f
@@ -149,5 +190,24 @@ fun Viewport.unapplyCamera(q: Offset, designW: Float, designH: Float, cam: Camer
     return Offset(
         pivotX + (q.x - cam.pan.x - pivotX) / cam.zoom,
         pivotY + (q.y - cam.pan.y - pivotY) / cam.zoom
+    )
+}
+
+/** 当前 zoom 下可见的设计世界尺寸（底图边界钳制用） */
+fun Viewport.visibleDesignSize(designW: Float, designH: Float, zoom: Float): Pair<Float, Float> {
+    val f = fit(designW, designH)
+    return (worldW / (f.scale * zoom)) to (worldH / (f.scale * zoom))
+}
+
+/** 当前镜头可见的设计世界矩形（地形视口裁剪用） */
+fun Viewport.visibleDesignRect(
+    designW: Float, designH: Float, cam: Camera, screenW: Float, screenH: Float
+): Rect {
+    val corners = listOf(
+        Offset(0f, 0f), Offset(screenW, 0f), Offset(0f, screenH), Offset(screenW, screenH)
+    ).map { unapplyCamera(screenToWorld(it.x, it.y, designW, designH), designW, designH, cam) }
+    return Rect(
+        corners.minOf { it.x }, corners.minOf { it.y },
+        corners.maxOf { it.x }, corners.maxOf { it.y }
     )
 }

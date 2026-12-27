@@ -27,7 +27,7 @@ class MovePlaceTest {
 
     @Test
     fun buildingMaxCount_byHallLevel() {
-        // 大殿/异兽巢/祭坛恒为 1
+        // 大殿/异兽巢/升灵台/兽营恒为 1
         assertEquals(1, GameConfig.buildingMaxCount(BuildingType.TOWN_HALL, 10))
         assertEquals(1, GameConfig.buildingMaxCount(BuildingType.BEAST_NEST, 10))
         assertEquals(1, GameConfig.buildingMaxCount(BuildingType.ALTAR, 10))
@@ -45,8 +45,8 @@ class MovePlaceTest {
     fun canPlaceAt_boundsAndOverlap() {
         val s = stateWith(b(1, BuildingType.TOWN_HALL, 18, 20))
         assertFalse(EconomyEngine.canPlaceAt(s, BuildingType.JADE_MINE, -1, 0))
-        assertFalse(EconomyEngine.canPlaceAt(s, BuildingType.JADE_MINE, 38, 0)) // 38+3=41 越界
-        assertTrue(EconomyEngine.canPlaceAt(s, BuildingType.JADE_MINE, 37, 0))  // 37+3=40 贴边
+        assertFalse(EconomyEngine.canPlaceAt(s, BuildingType.JADE_MINE, 58, 0)) // 58+3=61 越界
+        assertTrue(EconomyEngine.canPlaceAt(s, BuildingType.JADE_MINE, 57, 0))  // 57+3=60 贴边
         assertFalse(EconomyEngine.canPlaceAt(s, BuildingType.JADE_MINE, 16, 19)) // 与大殿重叠
         assertTrue(EconomyEngine.canPlaceAt(s, BuildingType.JADE_MINE, 5, 5))
     }

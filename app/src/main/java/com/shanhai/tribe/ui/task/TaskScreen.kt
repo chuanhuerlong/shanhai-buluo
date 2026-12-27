@@ -30,7 +30,7 @@ import com.shanhai.tribe.core.config.GameConfig
 import com.shanhai.tribe.core.engine.EconomyEngine
 import com.shanhai.tribe.ui.GameStore
 import com.shanhai.tribe.ui.component.CostRow
-import com.shanhai.tribe.ui.component.NavBar
+import com.shanhai.tribe.ui.Screen
 import com.shanhai.tribe.ui.component.ResIcon
 import com.shanhai.tribe.ui.component.UiBar
 import com.shanhai.tribe.ui.component.UiBarKind
@@ -60,7 +60,9 @@ fun TaskScreen(store: GameStore) {
         ) {
             if (store.taskTab == 0) DailyTasks(store) else Achievements(store)
         }
-        NavBar(store, Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth().padding(12.dp)) {
+            UiButton("返回基地", UiBtnStyle.SECONDARY, onClick = { store.goto(Screen.BASE) }, width = 140.dp, height = 48.dp, fontSize = 15.sp)
+        }
     }
 }
 

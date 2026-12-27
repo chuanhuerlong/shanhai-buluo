@@ -64,6 +64,7 @@ fun buildingColor(t: BuildingType) = when (t) {
     BuildingType.DEW_SPRING -> C.DEW
     BuildingType.BEAST_NEST -> Color(0xFF9C6B3C)
     BuildingType.ALTAR -> Color(0xFF9C5AC8)
+    BuildingType.BEAST_CAMP -> Color(0xFF2E7D5B)
     BuildingType.QINGLUAN_TOWER -> Color(0xFF8FA8B8)
     BuildingType.LEI_DRUM -> Color(0xFFC8C05A)
     BuildingType.XUANWU_CANNON -> Color(0xFF7A6A8C)

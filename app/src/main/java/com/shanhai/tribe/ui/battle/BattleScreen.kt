@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,8 +65,14 @@ import com.shanhai.tribe.core.engine.BattleEngine
 import com.shanhai.tribe.core.model.BeastType
 import com.shanhai.tribe.core.model.BuildingType
 import com.shanhai.tribe.core.render.SpriteDraw.drawBeast
+import com.shanhai.tribe.core.render.Camera
 import com.shanhai.tribe.core.render.Viewport
-import com.shanhai.tribe.core.render.drawBgCover
+import com.shanhai.tribe.core.render.panDeltaForScreenDrag
+import com.shanhai.tribe.core.render.unapplyCamera
+import com.shanhai.tribe.core.render.withWorldCamera
+import com.shanhai.tribe.core.render.visibleDesignRect
+import com.shanhai.tribe.core.render.visibleDesignSize
+import com.shanhai.tribe.ui.base.TerrainRenderer
 import com.shanhai.tribe.core.render.drawWorldText
 import com.shanhai.tribe.core.render.drawWorldTextBacked
 import com.shanhai.tribe.core.render.withWorld
@@ -234,12 +241,38 @@ private fun BattleCanvas(
     invalidAt: Long,
     onTap: (Int, Int) -> Unit
 ) {
-    val ground = rememberBattleGround(context)
+    // 镜头与基地页一致：双指缩放、单指拖动平移；点选部署与拖动由手势系统区分
+    var camZoom by remember(battle) { mutableStateOf(1.2f) }
+    var camPan by remember(battle) { mutableStateOf(Offset.Zero) }
     Canvas(
-        Modifier.fillMaxSize().pointerInput(battle) {
+        Modifier.fillMaxSize()
+            .pointerInput(battle) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    val vp = Viewport.create(size.width.toFloat(), size.height.toFloat())
+                    val candZoom = (camZoom * zoom)
+                        .coerceIn(GameConfig.CAM_ZOOM_MIN, GameConfig.CAM_ZOOM_MAX)
+                    val (visW, visH) = vp.visibleDesignSize(GameConfig.BATTLE_W, GameConfig.BATTLE_H, candZoom)
+                    val pr = TerrainRenderer.BATTLE.plateRect
+                    val cam = Camera(
+                        candZoom,
+                        camPan + vp.panDeltaForScreenDrag(pan, GameConfig.BATTLE_W, GameConfig.BATTLE_H)
+                    ).clampedToBounds(
+                        GameConfig.BATTLE_W, GameConfig.BATTLE_H,
+                        GameConfig.CAM_ZOOM_MIN, GameConfig.CAM_ZOOM_MAX,
+                        androidx.compose.ui.geometry.Rect(
+                            pr.left + GameConfig.BATTLE_ORIGIN_X, pr.top + GameConfig.BATTLE_ORIGIN_Y,
+                            pr.right + GameConfig.BATTLE_ORIGIN_X, pr.bottom + GameConfig.BATTLE_ORIGIN_Y
+                        ), visW, visH
+                    )
+                    camZoom = cam.zoom
+                    camPan = cam.pan
+                }
+            }
+            .pointerInput(battle) {
             detectTapGestures { off ->
                 val vp = Viewport.create(size.width.toFloat(), size.height.toFloat())
-                val world = vp.screenToWorld(off.x, off.y, GameConfig.BATTLE_W, GameConfig.BATTLE_H)
+                val q = vp.screenToWorld(off.x, off.y, GameConfig.BATTLE_W, GameConfig.BATTLE_H)
+                val world = vp.unapplyCamera(q, GameConfig.BATTLE_W, GameConfig.BATTLE_H, Camera(camZoom, camPan))
                 val (fx, fy) = GameConfig.battleWorldToGridF(
                     world.x - GameConfig.BATTLE_ORIGIN_X,
                     world.y - GameConfig.BATTLE_ORIGIN_Y
@@ -251,13 +284,18 @@ private fun BattleCanvas(
         }
     ) {
         store.frame
-        val chapter = battle.level.chapter
-        ArtAssets.background(context, GameConfig.chapterBg(chapter))?.let { drawBgCover(it) }
-        drawRect(Color(0x33000000))
+        drawRect(Color(0xFF4F9448))
         val vp = Viewport.create(size.width, size.height)
-        withWorld(vp, GameConfig.BATTLE_W, GameConfig.BATTLE_H) {
+        val cam = Camera(camZoom, camPan)
+        // 可见矩形换算到战场中心原点坐标（地形视口裁剪）
+        val visibleDesign = vp.visibleDesignRect(GameConfig.BATTLE_W, GameConfig.BATTLE_H, cam, size.width, size.height)
+        val visible = androidx.compose.ui.geometry.Rect(
+            visibleDesign.left - GameConfig.BATTLE_ORIGIN_X, visibleDesign.top - GameConfig.BATTLE_ORIGIN_Y,
+            visibleDesign.right - GameConfig.BATTLE_ORIGIN_X, visibleDesign.bottom - GameConfig.BATTLE_ORIGIN_Y
+        )
+        withWorldCamera(vp, GameConfig.BATTLE_W, GameConfig.BATTLE_H, cam) {
             translate(GameConfig.BATTLE_ORIGIN_X, GameConfig.BATTLE_ORIGIN_Y) {
-                drawBattleScene(store, battle, tm, context, ground, floaters, selected, selectedBuildingId, invalidCell, invalidAt)
+                drawBattleScene(store, battle, tm, context, visible, camZoom, floaters, selected, selectedBuildingId, invalidCell, invalidAt)
             }
         }
     }
@@ -268,7 +306,8 @@ private fun DrawScope.drawBattleScene(
     battle: BattleEngine,
     tm: TextMeasurer,
     context: Context,
-    ground: ImageBitmap?,
+    visible: androidx.compose.ui.geometry.Rect,
+    camZoom: Float,
     floaters: List<Floater>,
     selected: BeastType?,
     selectedBuildingId: Int?,
@@ -276,7 +315,7 @@ private fun DrawScope.drawBattleScene(
     invalidAt: Long
 ) {
     val battleT = battle.level.timeLimitSec - battle.timeLeft
-    drawGround(ground)
+    with(TerrainRenderer) { drawTerrainBack(context, TerrainRenderer.BATTLE, visible, camZoom) }
     if (!battle.started || selected != null) drawDeployRedZones(battle)
     selectedBuildingId?.let { id -> battle.buildings.firstOrNull { it.id == id && !it.dead } }?.let { b ->
         if (b.rangeCells > 0f) drawRangeCells(b)
@@ -293,6 +332,7 @@ private fun DrawScope.drawBattleScene(
         drawCircle(Color(0x88FFE082), radius = 10f, center = Offset(p.x, p.y))
     }
 
+    with(TerrainRenderer) { drawTerrainFront(context, TerrainRenderer.BATTLE, visible, camZoom) }
     val now = System.currentTimeMillis()
     for (f in floaters) {
         val age = (now - f.bornAt) / 1000f
@@ -324,24 +364,6 @@ private fun DrawScope.drawBattleScene(
     if (store.battlePaused && battle.result == null) {
         drawRect(Color(0x66000000), topLeft = Offset(-1000f, -540f), size = Size(2000f, 1080f))
         drawWorldText(tm, "已暂停 · 点击战场继续", 0f, -20f, 34.sp, C.GOLD, true)
-    }
-}
-
-private fun DrawScope.drawGround(ground: ImageBitmap?) {
-    if (ground != null) {
-        val w = ground.width / 1.5f
-        val h = ground.height / 1.5f
-        drawImage(
-            ground,
-            dstOffset = IntOffset((-w / 2f).roundToInt(), (-h / 2f).roundToInt()),
-            dstSize = IntSize(w.roundToInt(), h.roundToInt())
-        )
-        return
-    }
-    val n = GameConfig.BATTLE_GRID_N
-    for (gy in 0 until n) for (gx in 0 until n) {
-        val (cx, cy) = GameConfig.battleGridToWorld(gx, gy)
-        drawPath(battleCell(cx, cy), if ((gx + gy) % 2 == 0) C.GROUND else C.GROUND_DARK)
     }
 }
 
@@ -619,69 +641,3 @@ private fun ResultOverlay(store: GameStore, r: BattleEngine.BattleResult) {
     }
 }
 
-@Composable
-private fun rememberBattleGround(context: Context): ImageBitmap? = remember(context) {
-    renderBattleGround(context)
-}
-
-private fun renderBattleGround(context: Context): ImageBitmap? {
-    val tile = ArtAssets.tile(context, "tile_grass")?.asAndroidBitmap() ?: return null
-    val stone = ArtAssets.tile(context, "tile_stone")?.asAndroidBitmap()
-    val dirt = ArtAssets.tile(context, "tile_dirt")?.asAndroidBitmap()
-    val k = 1.5f
-    val margin = 34f
-    val minX = -GameConfig.BATTLE_TILE_W * GameConfig.BATTLE_GRID_N / 2f - margin
-    val minY = -GameConfig.BATTLE_TILE_H * GameConfig.BATTLE_GRID_N / 2f - margin
-    val worldW = GameConfig.BATTLE_TILE_W * GameConfig.BATTLE_GRID_N + margin * 2f
-    val worldH = GameConfig.BATTLE_TILE_H * GameConfig.BATTLE_GRID_N + margin * 2f
-    val bmp = Bitmap.createBitmap((worldW * k).roundToInt(), (worldH * k).roundToInt(), Bitmap.Config.ARGB_8888)
-    val cv = AndroidCanvas(bmp)
-    val filter = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    fun px(x: Float) = (x - minX) * k
-    fun py(y: Float) = (y - minY) * k
-
-    val top = GameConfig.battleGridToWorld(0, 0)
-    val right = GameConfig.battleGridToWorld(GameConfig.BATTLE_GRID_N - 1, 0)
-    val bottom = GameConfig.battleGridToWorld(GameConfig.BATTLE_GRID_N - 1, GameConfig.BATTLE_GRID_N - 1)
-    val left = GameConfig.battleGridToWorld(0, GameConfig.BATTLE_GRID_N - 1)
-    fun rim(expand: Float, drop: Float): AndroidPath = AndroidPath().apply {
-        moveTo(px(top.first), py(top.second - GameConfig.BATTLE_TILE_H / 2f - expand + drop))
-        lineTo(px(right.first + GameConfig.BATTLE_TILE_W / 2f + expand), py(right.second + drop))
-        lineTo(px(bottom.first), py(bottom.second + GameConfig.BATTLE_TILE_H / 2f + expand + drop))
-        lineTo(px(left.first - GameConfig.BATTLE_TILE_W / 2f - expand), py(left.second + drop))
-        close()
-    }
-    cv.drawPath(rim(18f, 12f), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x30201A10 })
-    cv.drawPath(rim(14f, 0f), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF4A3A28.toInt() })
-
-    val artW = GameConfig.BATTLE_TILE_W * k
-    val artH = GameConfig.BATTLE_TILE_H / (216f / 384f) * k
-    val artDy = -(230f / 384f - 0.5f) * artH
-    for (gy in 0 until GameConfig.BATTLE_GRID_N) {
-        for (gx in 0 until GameConfig.BATTLE_GRID_N) {
-            val (cx, cy) = GameConfig.battleGridToWorld(gx, gy)
-            val hash = ((gx * 73856093) xor (gy * 19349663)) and 0x7FFFFFFF
-            val img = when {
-                stone != null && hash % 89 == 0 -> stone
-                dirt != null && hash % 83 == 0 -> dirt
-                else -> tile
-            }
-            val l = px(cx - GameConfig.BATTLE_TILE_W / 2f)
-            val t = py(cy + artDy - artH / 2f)
-            cv.drawBitmap(img, null, RectF(l, t, l + artW, t + artH), filter)
-        }
-    }
-    val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x1EFFFFFF
-        strokeWidth = 1.2f * k
-    }
-    for (i in 0..GameConfig.BATTLE_GRID_N) {
-        val a = GameConfig.battleGridToWorld(i.toFloat(), 0f)
-        val b = GameConfig.battleGridToWorld(i.toFloat(), GameConfig.BATTLE_GRID_N.toFloat())
-        cv.drawLine(px(a.first), py(a.second), px(b.first), py(b.second), line)
-        val c = GameConfig.battleGridToWorld(0f, i.toFloat())
-        val d = GameConfig.battleGridToWorld(GameConfig.BATTLE_GRID_N.toFloat(), i.toFloat())
-        cv.drawLine(px(c.first), py(c.second), px(d.first), py(d.second), line)
-    }
-    return bmp.asImageBitmap()
-}

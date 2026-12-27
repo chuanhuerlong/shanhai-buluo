@@ -20,10 +20,9 @@ import com.shanhai.tribe.core.model.Resources
  * - 兽潮到点直接排入 [PlayerState.pendingDefenseKeys]，由上层立即依次发动
  *   （不弹确认、不用玩家同意）；战役/防守战斗中到点则排队，结算后立即发动，
  *   任何一场都不丢弃。
- * - 发动前征兆（无倒计时，均按累计在线时钟计）：T-15 在线分钟环境征兆持续
- *   数秒（阴天变暗 + 节日变体），T-5 在线分钟起地震抖屏间歇重复至发动。
- *   暂停期间征兆窗口随之冻结，回来继续；过期征兆直接跳过，不补播。
- * - 战力预算在 T-15 征兆时锁定；错过征兆则发动时按当时状态锁定。
+ * - 发动前征兆只保留最后 15 秒（地震 2 秒 → 正常画面 → 过场视频，见
+ *   DefenseConfig.FINAL_OMEN_MS 与 ui/defense/OmenOverlay）；无提前环境征兆。
+ * - 战力预算在最终征兆开始时锁定（上层调用 lockBudget）。
  * - 经营产出按累计在线流逝的游戏日结算（每游戏日
  *   [DefenseConfig.DAY_PRODUCTION_HOURS] 小时量），单次结算封顶
  *   [DefenseConfig.PRODUCTION_SETTLE_CAP_DAYS] 天量——在线推进下正常逐日结算、
@@ -52,18 +51,6 @@ object DefenseClock {
         val triggerOnlineMs: Long
     )
 
-    enum class OmenPhase { ENV, QUAKE }
-
-    /** 当前征兆：环境段（T-15 起数秒）或地震段（T-5 起至发动） */
-    data class OmenState(
-        val instance: FestivalInstance,
-        val phase: OmenPhase,
-        /** 本段开始时刻（累计前台在线毫秒） */
-        val phaseStartOnlineMs: Long
-    ) {
-        val festival: Festival get() = instance.festival
-    }
-
     data class SyncResult(
         /** 本次结算的经营产出（无流逝整日时为 ZERO） */
         val gained: Resources,
@@ -71,8 +58,6 @@ object DefenseClock {
         val elapsedDays: Long,
         /** 本次新排入队列的兽潮（按日期升序） */
         val newlyQueued: List<FestivalInstance>,
-        /** 当前征兆（无则 null） */
-        val omen: OmenState?,
         /** 日期是否较上次同步推进 */
         val dayChanged: Boolean,
         /** 是否刚完成旧档迁移 */
@@ -126,8 +111,8 @@ object DefenseClock {
     }
 
     /**
-     * 时钟同步（不累加时长）：旧档迁移 → 日期推导 → 产出结算 → 到期兽潮排队 →
-     * T-15 预算锁定 → 征兆判定。打开游戏/回到前台/战斗结算后调用；
+     * 时钟同步（不累加时长）：旧档迁移 → 日期推导 → 产出结算 → 到期兽潮排队。
+     * 打开游戏/回到前台/战斗结算后调用；
      * 暂停期间反复调用结果不变（不推进日期、不产生新队列）。
      *
      * [activeDefenseKey] 为正在打的防守战节日键：该场已从队列取出，
@@ -193,62 +178,10 @@ object DefenseClock {
         state.pendingDefenseKeys.sortBy { dayIndexOf(it / 100, it % 100) }
         newlyQueued.sortBy { it.dayIndex }
 
-        // ---- 下一场未发动兽潮：T-15 锁预算 + 征兆判定 ----
-        val next = nextUpcoming(state, activeDefenseKey)
-        if (next != null && state.clockOnlineMs >= next.triggerOnlineMs - DefenseConfig.OMEN_ENV_LEAD_MS) {
-            lockBudget(state, next)
-        }
-        val omen = next?.let { omenOf(it, state.clockOnlineMs) }
-
-        return SyncResult(gained, elapsedDays, newlyQueued, omen, dayChanged, migrated)
+        return SyncResult(gained, elapsedDays, newlyQueued, dayChanged, migrated)
     }
 
-    /** 下一场尚未到点的兽潮（未守住、未排队、未在打）；跨年自动找下一年元宵 */
-    fun nextUpcoming(state: PlayerState, activeDefenseKey: Int = 0): FestivalInstance? {
-        if (state.clockOnlineMs < 0L) return null
-        val curYear = yearOf(maxOf(dayIndexAt(state.clockOnlineMs), state.clockMaxDayIndex))
-        var best: FestivalInstance? = null
-        for (year in (curYear - 1).coerceAtLeast(1)..curYear + 1) {
-            for (festival in DefenseConfig.FESTIVALS) {
-                val inst = instance(festival, year)
-                if (inst.triggerOnlineMs <= state.clockOnlineMs) continue
-                if (inst.key in state.defendedKeys) continue
-                if (inst.key in state.pendingDefenseKeys) continue
-                if (inst.key == activeDefenseKey) continue
-                if (inst.key == state.defenseInProgressKey) continue
-                if (best == null || inst.triggerOnlineMs < best.triggerOnlineMs) best = inst
-            }
-        }
-        return best
-    }
-
-    /**
-     * 征兆窗口判定（纯函数，边界含左不含右，时刻均为累计在线毫秒）：
-     * - 环境段：[trigger-15min, trigger-15min+持续时长)
-     * - 地震段：[trigger-5min, trigger)
-     * - 两段之间与过期后均为 null（过期征兆跳过，不补播）
-     */
-    fun omenOf(inst: FestivalInstance, onlineMs: Long): OmenState? {
-        val trigger = inst.triggerOnlineMs
-        val envStart = trigger - DefenseConfig.OMEN_ENV_LEAD_MS
-        val envEnd = envStart + inst.festival.omenEnvDurationMs
-        val quakeStart = trigger - DefenseConfig.OMEN_QUAKE_LEAD_MS
-        return when {
-            onlineMs in envStart until envEnd -> OmenState(inst, OmenPhase.ENV, envStart)
-            onlineMs in quakeStart until trigger -> OmenState(inst, OmenPhase.QUAKE, quakeStart)
-            else -> null
-        }
-    }
-
-    /** 地震抖屏间歇判定：每 [DefenseConfig.QUAKE_PERIOD_MS] 在线周期前段抖动 */
-    fun quakeBurstActive(omen: OmenState, onlineMs: Long): Boolean {
-        if (omen.phase != OmenPhase.QUAKE) return false
-        val t = onlineMs - omen.phaseStartOnlineMs
-        if (t < 0) return false
-        return (t % DefenseConfig.QUAKE_PERIOD_MS) < omen.festival.quakeBurstMs
-    }
-
-    /** T-15 征兆时锁定预算（幂等：同一场只锁一次，之后拆塔/派兵不减压） */
+    /** 最终征兆开始时锁定预算（幂等：同一场只锁一次，征兆期间拆塔/派兵不减压） */
     fun lockBudget(state: PlayerState, inst: FestivalInstance) {
         if (state.lockedWaveKey == inst.key && state.lockedWaveBudget > 0f) return
         state.lockedWaveKey = inst.key
@@ -256,7 +189,7 @@ object DefenseClock {
         state.lockedWaveBudget = DefenseConfig.waveBudget(state, inst.festival, inst.year)
     }
 
-    /** 本场兽潮预算：优先用 T-15 锁定值；错过征兆则发动时按当时状态锁定 */
+    /** 本场兽潮预算：优先用征兆开始时锁定值；未锁则发动时按当时状态锁定 */
     fun budgetFor(state: PlayerState, inst: FestivalInstance): Float {
         if (state.lockedWaveKey == inst.key && state.lockedWaveBudget > 0f) {
             return state.lockedWaveBudget

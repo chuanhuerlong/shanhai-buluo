@@ -17,7 +17,6 @@ class BattleStateMachineTest {
         s.buildings.add(BuildingState(uid = 2, type = BuildingType.BEAST_NEST, level = 6))
         s.buildings.add(BuildingState(uid = 3, type = BuildingType.ALTAR, level = 2))
         for (t in BeastType.entries) s.beast(t).count = 50
-        s.formation = GameConfig.defaultFormation()
         return s
     }
 
@@ -46,7 +45,7 @@ class BattleStateMachineTest {
         val prev = mutableMapOf<Int, BattleEngine.UnitState>()
         val seen = mutableSetOf(BattleEngine.UnitState.Spawn)
         val cells = listOf(0 to 0, 17 to 0, 0 to 17, 17 to 17, 8 to 16, 16 to 8, 1 to 8, 8 to 1)
-        for (type in state.formation.filterNotNull()) {
+        for (type in listOf(BeastType.NINE_TAIL_FOX, BeastType.QIONGQI, BeastType.TAOTIE, BeastType.XUANWU, BeastType.ZHULONG)) {
             val cell = cells.firstOrNull { (gx, gy) -> b.canDeployAt(gx, gy) }
             if (cell != null) b.deploy(type, cell.first, cell.second)
         }

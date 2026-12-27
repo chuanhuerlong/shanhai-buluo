@@ -243,7 +243,9 @@ fun UiButton(
     modifier: Modifier = Modifier,
     width: Dp? = null,
     height: Dp = 48.dp,
-    fontSize: TextUnit = 16.sp
+    fontSize: TextUnit = 16.sp,
+    /** true 时严格按 height（详情页等比缩放用，不被最小高度撑爆） */
+    exactHeight: Boolean = false
 ) {
     // 按钮最小高度：主 52dp / 次 44dp（圆形按钮不限），过小调用点自动放大
     val minH = when (style) {
@@ -257,7 +259,7 @@ fun UiButton(
     Box(
         modifier
             .let { if (width != null) it.width(width) else it }
-            .height(maxOf(height, minH))
+            .height(if (exactHeight) height else maxOf(height, minH))
             .graphicsLayer {
                 val s = if (pressed && enabled) 0.96f else 1f
                 scaleX = s

@@ -179,14 +179,6 @@ class BattleEngine(
         }
     }
 
-    private fun formationBonus(): Map<BeastType, GameConfig.FormationSlot> {
-        val map = mutableMapOf<BeastType, GameConfig.FormationSlot>()
-        state.formation.forEachIndexed { i, type ->
-            if (type != null && type !in map) map[type] = GameConfig.FORMATION_SLOTS[i]
-        }
-        return map
-    }
-
     fun deployableTypes(): List<BeastType> = BeastType.entries.filter { canDeploy(it) }
 
     fun canDeploy(type: BeastType): Boolean {
@@ -194,7 +186,7 @@ class BattleEngine(
         if (result != null) return false
         val bs = state.beast(type)
         val cfg = GameConfig.beastConfig(type)
-        return bs.count > 0 && GameConfig.isBeastUnlocked(state, type) && dew >= cfg.trainDew
+        return bs.count > 0 && GameConfig.isBeastUnlocked(state, type) && (com.shanhai.tribe.core.config.TestMode.enabled || dew >= cfg.trainDew)
     }
 
     fun isDeployBlocked(gx: Int, gy: Int): Boolean {
@@ -219,11 +211,11 @@ class BattleEngine(
         if (!canDeploy(type) || !canDeployAt(gx, gy)) return false
         val cfg = GameConfig.beastConfig(type)
         val bs = state.beast(type)
-        val slot = formationBonus()[type]
-        val hp = cfg.hp(bs.level, bs.stars) * GameConfig.defenseHpBonus(state) * (slot?.hpMul ?: 1f)
-        val atk = cfg.atk(bs.level, bs.stars) * (slot?.atkMul ?: 1f)
-        val interval = cfg.atkInterval / (slot?.atkSpeedMul ?: 1f)
-        val range = cfg.battleRangeCells + (slot?.rangeAdd ?: 0f) / GameConfig.BATTLE_TILE_W
+        // 手动点击部署：无阵型加成，数值取异兽本体（兽营存量即部署池）
+        val hp = cfg.hp(bs.level, bs.stars) * GameConfig.defenseHpBonus(state)
+        val atk = cfg.atk(bs.level, bs.stars)
+        val interval = cfg.atkInterval
+        val range = cfg.battleRangeCells
         val u = Unit(
             id = nextId++, type = type, gx = gx.toFloat(), gy = gy.toFloat(),
             hp = hp, maxHp = hp, atk = atk, interval = interval,
@@ -232,7 +224,7 @@ class BattleEngine(
         )
         units.add(u)
         bs.count -= 1
-        dew -= cfg.trainDew
+        if (!com.shanhai.tribe.core.config.TestMode.enabled) dew -= cfg.trainDew
         deployedCount += 1
         events.add(BattleEvent(EventKind.DEPLOY, u.x, u.y))
         return true

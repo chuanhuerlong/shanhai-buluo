@@ -1,6 +1,7 @@
 package com.shanhai.tribe.core.engine
 
 import com.shanhai.tribe.core.config.GameConfig
+import com.shanhai.tribe.core.config.TestMode
 import com.shanhai.tribe.core.model.BeastType
 import com.shanhai.tribe.core.model.BuildingState
 import com.shanhai.tribe.core.model.BuildingType
@@ -199,13 +200,13 @@ object EconomyEngine {
                     gx, gy, fw, fh,
                     it.gridX, it.gridY, GameConfig.footprintOf(it).first, GameConfig.footprintOf(it).second
                 )
-        }
+        } && !ObstacleEngine.overlapsObstacle(state, gx, gy, fw, fh)
     }
 
     fun canBuild(state: PlayerState, type: BuildingType, gx: Int, gy: Int): Boolean =
         canPlaceAt(state, type, gx, gy) &&
             state.buildings.count { it.type == type } < GameConfig.buildingMaxCount(type, GameConfig.townHallLevel(state)) &&
-            state.resources.canAfford(buildCost(type))
+            TestMode.canAfford(state, buildCost(type))
 
     /** 放置模式初始预览位：从岛中心螺旋向外找第一个可放空位，兜底岛中心 */
     fun placeableSpot(state: PlayerState, type: BuildingType): Pair<Int, Int> {
@@ -225,7 +226,7 @@ object EconomyEngine {
     fun startBuild(state: PlayerState, type: BuildingType, gx: Int, gy: Int, now: Long): Boolean {
         if (!canBuild(state, type, gx, gy)) return false
         val cfg = GameConfig.buildingConfig(type)
-        state.resources -= buildCost(type)
+        TestMode.spend(state, buildCost(type))
         val duration = cfg.timeSec[0] * 1000L
         val (fw, fh) = GameConfig.footprint(type)
         state.buildings.add(BuildingState(
@@ -242,14 +243,14 @@ object EconomyEngine {
     fun canUpgrade(state: PlayerState, b: BuildingState): Boolean {
         val cfg = GameConfig.buildingConfig(b.type)
         return b.buildStartAt == 0L && b.level < cfg.maxLevel &&
-            state.resources.canAfford(upgradeCost(b.type, b.level))
+            TestMode.canAfford(state, upgradeCost(b.type, b.level))
     }
 
     fun startUpgrade(state: PlayerState, uid: Int, now: Long): Boolean {
         val b = state.buildings.firstOrNull { it.uid == uid } ?: return false
         if (!canUpgrade(state, b)) return false
         val cfg = GameConfig.buildingConfig(b.type)
-        state.resources -= upgradeCost(b.type, b.level)
+        TestMode.spend(state, upgradeCost(b.type, b.level))
         b.buildStartAt = now
         b.buildDurationMs = cfg.timeSec[b.level - 1] * 1000L
         return true
@@ -262,16 +263,47 @@ object EconomyEngine {
         val bs = state.beast(type)
         return GameConfig.isBeastUnlocked(state, type) &&
             bs.upgradeStartAt == 0L &&
+            // 训练产出进兽营：现存 + 队列预留不得超过兽营容量（满营/无兽营不可训练）
+            GameConfig.campBeastTotal(state) + state.trainingQueue.size < GameConfig.campCapacity(state) &&
             state.trainingQueue.size < GameConfig.trainingQueueCap(state) &&
-            state.resources.dew >= cfg.trainDew
+            (TestMode.enabled || state.resources.dew >= cfg.trainDew)
     }
 
     fun startTrain(state: PlayerState, type: BeastType, now: Long): Boolean {
         if (!canTrain(state, type)) return false
         val cfg = GameConfig.beastConfig(type)
-        state.resources = state.resources.with(com.shanhai.tribe.core.model.ResourceType.DEW, state.resources.dew - cfg.trainDew)
+        if (!TestMode.enabled) state.resources = state.resources.with(com.shanhai.tribe.core.model.ResourceType.DEW, state.resources.dew - cfg.trainDew)
         val duration = cfg.trainSec * 1000L
         state.trainingQueue.add(TrainingItem(type, now + duration, duration))
+        return true
+    }
+
+    /**
+     * 批量训练（fix7）：整批校验后一次性入队扣费——全部已解锁、兽营容量
+     * （现存+队列+整批）与队列上限、灵露总额任一不满足整批拒绝不扣费。
+     * 队列内顺序训练：完成时刻在现有队列尾部之后逐个顺延。
+     */
+    fun canTrainBatch(state: PlayerState, types: List<BeastType>): Boolean {
+        if (types.isEmpty()) return false
+        if (types.any { !GameConfig.isBeastUnlocked(state, it) || state.beast(it).upgradeStartAt != 0L }) return false
+        if (GameConfig.campBeastTotal(state) + state.trainingQueue.size + types.size > GameConfig.campCapacity(state)) return false
+        if (state.trainingQueue.size + types.size > GameConfig.trainingQueueCap(state)) return false
+        val totalDew = types.sumOf { GameConfig.beastConfig(it).trainDew }
+        return TestMode.enabled || state.resources.dew >= totalDew
+    }
+
+    fun startTrainBatch(state: PlayerState, types: List<BeastType>, now: Long): Boolean {
+        if (!canTrainBatch(state, types)) return false
+        val totalDew = types.sumOf { GameConfig.beastConfig(it).trainDew }
+        if (!TestMode.enabled) state.resources = state.resources.with(
+            com.shanhai.tribe.core.model.ResourceType.DEW, state.resources.dew - totalDew
+        )
+        var tail = maxOf(now, state.trainingQueue.maxOfOrNull { it.finishAt } ?: now)
+        for (type in types) {
+            val duration = GameConfig.beastConfig(type).trainSec * 1000L
+            tail += duration
+            state.trainingQueue.add(TrainingItem(type, tail, duration))
+        }
         return true
     }
 
@@ -279,13 +311,14 @@ object EconomyEngine {
         val bs = state.beast(type)
         val cfg = GameConfig.beastConfig(type)
         return bs.level < cfg.maxLevel && bs.upgradeStartAt == 0L &&
-            state.resources.canAfford(GameConfig.beastUpgradeCost(bs.level))
+            GameConfig.altarLevel(state) >= 1 &&
+            TestMode.canAfford(state, GameConfig.beastUpgradeCost(bs.level))
     }
 
     fun startBeastUpgrade(state: PlayerState, type: BeastType, now: Long): Boolean {
         if (!canUpgradeBeast(state, type)) return false
         val bs = state.beast(type)
-        state.resources -= GameConfig.beastUpgradeCost(bs.level)
+        TestMode.spend(state, GameConfig.beastUpgradeCost(bs.level))
         bs.upgradeStartAt = now
         bs.upgradeDurationMs = GameConfig.beastUpgradeTimeSec(bs.level) * 1000L
         return true
@@ -297,13 +330,13 @@ object EconomyEngine {
         return bs.level >= cfg.maxLevel && bs.stars < cfg.maxStars &&
             bs.upgradeStartAt == 0L &&
             GameConfig.altarLevel(state) >= bs.stars + 1 &&
-            state.resources.canAfford(GameConfig.evolutionCost(bs.stars))
+            TestMode.canAfford(state, GameConfig.evolutionCost(bs.stars))
     }
 
     fun evolve(state: PlayerState, type: BeastType): Boolean {
         if (!canEvolve(state, type)) return false
         val bs = state.beast(type)
-        state.resources -= GameConfig.evolutionCost(bs.stars)
+        TestMode.spend(state, GameConfig.evolutionCost(bs.stars))
         bs.stars += 1
         bs.level = 1
         state.evolutionsTotal += 1
@@ -321,8 +354,8 @@ object EconomyEngine {
         if (b.buildStartAt <= 0L) return false
         val remaining = (b.buildDurationMs - (now - b.buildStartAt)).coerceAtLeast(0L)
         val cost = accelerateCost(remaining)
-        if (!state.resources.canAfford(cost)) return false
-        state.resources -= cost
+        if (!TestMode.canAfford(state, cost)) return false
+        TestMode.spend(state, cost)
         completeBuilds(state, now + remaining + 1)
         return true
     }
@@ -331,8 +364,8 @@ object EconomyEngine {
         val t = state.trainingQueue.getOrNull(index) ?: return false
         val remaining = (t.finishAt - now).coerceAtLeast(0L)
         val cost = accelerateCost(remaining)
-        if (!state.resources.canAfford(cost)) return false
-        state.resources -= cost
+        if (!TestMode.canAfford(state, cost)) return false
+        TestMode.spend(state, cost)
         completeTraining(state, now + remaining + 1)
         return true
     }
@@ -342,8 +375,8 @@ object EconomyEngine {
         if (bs.upgradeStartAt <= 0L) return false
         val remaining = (bs.upgradeDurationMs - (now - bs.upgradeStartAt)).coerceAtLeast(0L)
         val cost = accelerateCost(remaining)
-        if (!state.resources.canAfford(cost)) return false
-        state.resources -= cost
+        if (!TestMode.canAfford(state, cost)) return false
+        TestMode.spend(state, cost)
         completeBeastUpgrades(state, now + remaining + 1)
         return true
     }

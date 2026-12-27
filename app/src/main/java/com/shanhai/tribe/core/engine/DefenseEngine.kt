@@ -17,7 +17,7 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /**
- * 防守战模拟：兽潮从基地边缘进攻玩家自己的 40×40 基地布局。
+ * 防守战模拟：兽潮从基地边缘进攻玩家自己的 60×60 基地布局。
  *
  * - 敌方单位按偏好选建筑（直扑大殿 / 抢资源 / 拆塔 / 最近），地面单位网格寻路绕建筑；
  * - 防御塔沿用攻击模式（青鸾塔只打空中、玄龟炮只打地面、雷鼓台无差别溅射），
@@ -98,6 +98,9 @@ class DefenseEngine(
         var pathIndex: Int = 0
         var repathTimer: Float = 0f
         var targetKey: String = ""
+        /** 守卫集结目标（部署点）；从兽营出场后先奔赴集结点再接敌，-1 表示无 */
+        var rallyGx: Float = -1f
+        var rallyGy: Float = -1f
     }
 
     class Projectile(
@@ -199,23 +202,33 @@ class DefenseEngine(
         return buildings.any { !it.dead && gx >= it.gx && gx < it.gx + it.fw && gy >= it.gy && gy < it.gy + it.fh }
     }
 
-    /** 部署守卫：从异兽池扣除一只（战死永久消失，存活结算返还） */
+    /** 部署守卫：从兽营扣除一只并自兽营出场奔赴部署点（战死永久消失，存活结算回营） */
     fun deployGuard(type: BeastType, gx: Int, gy: Int): Boolean {
         if (!canDeploy(type) || isDeployBlocked(gx, gy)) return false
         val cfg = GameConfig.beastConfig(type)
         val bs = state.beast(type)
         val hp = cfg.hp(bs.level, bs.stars) * GameConfig.defenseHpBonus(state)
-        guards.add(
-            Unit(
-                id = nextId++, isGuard = true, beastType = type, enemyKind = null,
-                gx = gx.toFloat(), gy = gy.toFloat(), hp = hp, maxHp = hp,
-                atk = cfg.atk(bs.level, bs.stars), interval = cfg.atkInterval,
-                speed = cfg.battleSpeedCells, range = cfg.battleRangeCells,
-                flying = cfg.flying
-            )
+        val camp = buildings.firstOrNull { it.type == BuildingType.BEAST_CAMP && !it.dead }
+        // 出场点：兽营外围一圈空地中离部署点最近的一格（营内占位寻路不通）
+        val spawn = camp?.let { c ->
+            val cells = mutableListOf<Pair<Int, Int>>()
+            for (x in c.gx - 1..c.gx + c.fw) { cells.add(x to c.gy - 1); cells.add(x to c.gy + c.fh) }
+            for (y in c.gy..c.gy + c.fh - 1) { cells.add(c.gx - 1 to y); cells.add(c.gx + c.fw to y) }
+            cells.filter { !isDeployBlocked(it.first, it.second) }
+                .minByOrNull { hypot(it.first - gx.toFloat(), it.second - gy.toFloat()) }
+        }
+        val guard = Unit(
+            id = nextId++, isGuard = true, beastType = type, enemyKind = null,
+            gx = spawn?.first?.toFloat() ?: gx.toFloat(), gy = spawn?.second?.toFloat() ?: gy.toFloat(),
+            hp = hp, maxHp = hp,
+            atk = cfg.atk(bs.level, bs.stars), interval = cfg.atkInterval,
+            speed = cfg.battleSpeedCells, range = cfg.battleRangeCells,
+            flying = cfg.flying
         )
+        if (spawn != null) { guard.rallyGx = gx.toFloat(); guard.rallyGy = gy.toFloat() }
+        guards.add(guard)
         bs.count -= 1
-        events.add(DefenseEvent(EventKind.DEPLOY, gx.toFloat(), gy.toFloat()))
+        events.add(DefenseEvent(EventKind.DEPLOY, guard.gx, guard.gy))
         return true
     }
 
@@ -353,6 +366,15 @@ class DefenseEngine(
                 else -> {}
             }
 
+            // 自兽营出场：先奔赴部署集结点，到达后才接敌
+            if (g.rallyGx >= 0f) {
+                if (hypot(g.rallyGx - g.gx, g.rallyGy - g.gy) <= 0.35f) {
+                    g.rallyGx = -1f; g.rallyGy = -1f; g.path = emptyList(); g.targetKey = ""
+                } else {
+                    moveTowardPoint(g, g.rallyGx, g.rallyGy, dt, stopDist = 0.2f)
+                    continue
+                }
+            }
             // 白泽：优先治疗血量最低的友方异兽
             if (g.beastType == BeastType.BAIZE) {
                 val patient = guards.filter { !it.dead && it.id != g.id && it.hp < it.maxHp }

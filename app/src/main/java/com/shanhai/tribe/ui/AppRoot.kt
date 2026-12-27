@@ -30,8 +30,6 @@ import com.shanhai.tribe.ui.component.UiButton
 import com.shanhai.tribe.ui.component.UiBtnStyle
 import com.shanhai.tribe.ui.component.UiPanel
 import com.shanhai.tribe.ui.battle.BattleScreen
-import com.shanhai.tribe.ui.beast.BeastScreen
-import com.shanhai.tribe.ui.beast.FormationScreen
 import com.shanhai.tribe.ui.campaign.CampaignScreen
 import com.shanhai.tribe.ui.defense.DefenseScreen
 import com.shanhai.tribe.ui.defense.OmenOverlay
@@ -58,9 +56,9 @@ fun GameApp(store: GameStore) {
             store.toast = ""
         }
     }
-    // 兽潮征兆地震段：根容器间歇抖屏（逐帧重组仅在征兆期间）
+    // 兽潮征兆开头地震 2 秒：根容器抖屏（逐帧重组仅在征兆期间）
     val density = LocalDensity.current.density
-    if (store.omen != null) store.frame
+    if (store.finalOmenInst != null) store.frame
     val shake = quakeOffset(store, density)
     Box(
         Modifier.fillMaxSize().background(C.BG)
@@ -81,11 +79,9 @@ fun GameApp(store: GameStore) {
             Screen.BATTLE -> BattleScreen(store)
             Screen.DEFENSE -> DefenseScreen(store)
             Screen.CAMPAIGN -> CampaignScreen(store)
-            Screen.BEAST -> BeastScreen(store)
-            Screen.FORMATION -> FormationScreen(store)
             Screen.TASKS -> TaskScreen(store)
         }
-        // 兽潮征兆全屏 overlay（任意页面可见，不拦截触摸）
+        // 兽潮征兆过场视频（最后 4 秒全屏，其余时段无叠加）
         OmenOverlay(store)
         // 启动判负提示：兽潮进行时退出 → 防守失败重开（判定在进入主界面前已完成，
         // 面板需手动关闭，不自动消失）

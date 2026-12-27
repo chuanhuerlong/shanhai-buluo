@@ -51,8 +51,8 @@ class DefenseClockTest {
     @Test
     fun day_online_ms_is_six_hours() {
         assertEquals(6L * 60 * 60 * 1000, DefenseConfig.DAY_ONLINE_MS)
-        assertEquals(15L * 60 * 1000, DefenseConfig.OMEN_ENV_LEAD_MS)
-        assertEquals(5L * 60 * 1000, DefenseConfig.OMEN_QUAKE_LEAD_MS)
+        // 征兆只保留发动前 15 秒（T-15/T-5 分钟环境征兆已删除）
+        assertEquals(15_000L, DefenseConfig.FINAL_OMEN_MS)
     }
 
     @Test
@@ -78,18 +78,16 @@ class DefenseClockTest {
     @Test
     fun pause_does_not_advance() {
         val s = startedState()
-        // 累计在线到元宵发动前 1 在线分钟（地震征兆段）
+        // 累计在线到元宵发动前 1 在线分钟
         DefenseClock.advance(s, day * 4 - min)
         assertEquals(4, s.calendarDay)
         assertTrue(s.pendingDefenseKeys.isEmpty())
-        // 退出/后台暂停：不喂增量、反复同步，日期/队列/征兆全部冻结，不产生离线排队
+        // 退出/后台暂停：不喂增量、反复同步，日期/队列全部冻结，不产生离线排队
         repeat(3) {
             val r = DefenseClock.sync(s)
             assertEquals(4, s.calendarDay)
             assertTrue(s.pendingDefenseKeys.isEmpty())
             assertTrue(r.newlyQueued.isEmpty())
-            assertEquals(DefenseClock.OmenPhase.QUAKE, r.omen?.phase)
-            assertEquals(day * 4 - 5 * min, r.omen?.phaseStartOnlineMs)
         }
         // 零/负增量不推进、不回退
         DefenseClock.advance(s, 0L)
@@ -218,115 +216,45 @@ class DefenseClockTest {
         assertEquals(listOf(105), s.pendingDefenseKeys)
     }
 
-    // ---------------- 征兆窗口与预算锁定（在线时钟） ----------------
+    // ---------------- 征兆时序与预算锁定 ----------------
 
     @Test
-    fun omen_windows_boundaries() {
-        val s = startedState()
-        val trigger = day * 4 // 元宵发动累计在线时刻
-        // T-15 在线分钟前 1 秒：无征兆
-        assertNull(DefenseClock.advance(s, trigger - 15 * min - 1000).omen)
-        // T-15 在线分钟整：环境征兆开始，预算锁定
-        val env = DefenseClock.advance(s, 1000)
-        assertEquals(DefenseClock.OmenPhase.ENV, env.omen?.phase)
-        assertEquals("yuanxiao", env.omen?.festival?.id)
-        assertEquals(trigger - 15 * min, env.omen?.phaseStartOnlineMs)
-        assertEquals(105, s.lockedWaveKey)
-        assertTrue(s.lockedWaveBudget > 0f)
-        // 环境征兆持续 10 秒：+9 秒仍在，+10 秒结束（两段之间安静）
-        assertEquals(
-            DefenseClock.OmenPhase.ENV,
-            DefenseClock.advance(s, 9_000).omen?.phase
-        )
-        assertNull(DefenseClock.advance(s, 1_000).omen)
-        assertNull(DefenseClock.advance(s, 5 * min - 10_000).omen) // T-10 分钟
-        // T-5 在线分钟整：地震征兆开始
-        assertEquals(
-            DefenseClock.OmenPhase.QUAKE,
-            DefenseClock.advance(s, 5 * min).omen?.phase
-        )
-        assertEquals(
-            DefenseClock.OmenPhase.QUAKE,
-            DefenseClock.advance(s, 5 * min - 1000).omen?.phase
-        )
-        // 到点：征兆结束，兽潮排队发动
-        val at = DefenseClock.advance(s, 1000)
-        assertNull(at.omen)
-        assertEquals(listOf(105), s.pendingDefenseKeys)
-    }
-
-    @Test
-    fun omen_freezes_during_pause_and_expired_skipped() {
-        val s = startedState()
-        val trigger = day * 4
-        // 在线到环境征兆开始后 5 秒，退出暂停：征兆冻结不消失、不推进
-        DefenseClock.advance(s, trigger - 15 * min + 5_000)
-        repeat(3) {
-            val r = DefenseClock.sync(s)
-            assertEquals(DefenseClock.OmenPhase.ENV, r.omen?.phase)
-            assertEquals(trigger - 15 * min, r.omen?.phaseStartOnlineMs)
-        }
-        // 回来再在线 5 秒，环境段满 10 秒结束
-        assertNull(DefenseClock.advance(s, 5_000).omen)
-        // T-14 分钟（环境段已过期）暂停再回来：不补播
-        DefenseClock.advance(s, min - 10_000)
-        assertNull(DefenseClock.sync(s).omen)
-        // T-3 分钟：地震段进行中，正常显示
-        assertEquals(
-            DefenseClock.OmenPhase.QUAKE,
-            DefenseClock.advance(s, 11 * min).omen?.phase
-        )
-    }
-
-    @Test
-    fun zhongyuan_omen_longer_and_darker() {
-        val zhongyuan = DefenseConfig.festivalById("zhongyuan")!!
-        val yuanxiao = DefenseConfig.festivalById("yuanxiao")!!
-        val chuxi = DefenseConfig.festivalById("chuxi")!!
-        assertTrue(zhongyuan.omenEnvDurationMs > yuanxiao.omenEnvDurationMs)
-        assertTrue(zhongyuan.omenDarkness > yuanxiao.omenDarkness)
-        assertEquals(DefenseConfig.OmenKind.GHOST_GATE, zhongyuan.omenKind)
-        // 除夕抖屏最强
-        assertEquals(
-            DefenseConfig.FESTIVALS.maxOf { it.quakeAmplitudeDp }, chuxi.quakeAmplitudeDp, 0.001f
-        )
-        // 每节日征兆变体齐全且文案不含倒计时
-        assertEquals(9, DefenseConfig.FESTIVALS.map { it.omenKind }.toSet().size)
+    fun omen_timing_earthquake_then_wait_then_video() {
+        // 发动前 15 秒：先地震 2 秒，正常画面等待，最后 4 秒过场视频，结束开打
+        assertEquals(15_000L, DefenseConfig.FINAL_OMEN_MS)
+        assertEquals(2_000L, DefenseConfig.OMEN_QUAKE_MS)
+        assertEquals(4_000L, DefenseConfig.OMEN_VIDEO_MS)
+        assertTrue(DefenseConfig.OMEN_QUAKE_MS + DefenseConfig.OMEN_VIDEO_MS < DefenseConfig.FINAL_OMEN_MS)
+        // 九节日全视频映射
+        assertEquals(DefenseConfig.FESTIVALS.map { it.id }.toSet(), DefenseConfig.OMEN_VIDEO_ASSETS.keys)
         for (f in DefenseConfig.FESTIVALS) {
-            assertFalse(f.omenCaption.contains("分钟"))
-            assertFalse(f.quakeCaption.contains("分钟"))
+            assertEquals("video/${f.id}_omen.mp4", DefenseConfig.OMEN_VIDEO_ASSETS[f.id])
         }
     }
 
     @Test
-    fun quake_burst_intermittent() {
-        val s = startedState()
-        val trigger = day * 4
-        val omen = DefenseClock.advance(s, trigger - 5 * min).omen!!
-        val start = trigger - 5 * min
-        // 每 10 在线秒周期前 4 秒抖动、后段平静
-        assertTrue(DefenseClock.quakeBurstActive(omen, start))
-        assertTrue(DefenseClock.quakeBurstActive(omen, start + 3_999))
-        assertFalse(DefenseClock.quakeBurstActive(omen, start + 4_000))
-        assertFalse(DefenseClock.quakeBurstActive(omen, start + 9_999))
-        assertTrue(DefenseClock.quakeBurstActive(omen, start + 10_000))
-        // 环境段不抖
-        val envOmen = DefenseClock.OmenState(omen.instance, DefenseClock.OmenPhase.ENV, start)
-        assertFalse(DefenseClock.quakeBurstActive(envOmen, start))
+    fun quake_amplitude_by_festival() {
+        val byId = DefenseConfig.FESTIVALS.associateBy { it.id }
+        // 除夕抖屏最强，其次中元、重阳；元宵最轻
+        assertEquals(DefenseConfig.FESTIVALS.maxOf { it.quakeAmplitudeDp },
+            byId.getValue("chuxi").quakeAmplitudeDp, 0.001f)
+        assertTrue(byId.getValue("chuxi").quakeAmplitudeDp > byId.getValue("zhongyuan").quakeAmplitudeDp)
+        assertTrue(byId.getValue("zhongyuan").quakeAmplitudeDp > byId.getValue("chongyang").quakeAmplitudeDp)
+        assertTrue(byId.getValue("chongyang").quakeAmplitudeDp > byId.getValue("yuanxiao").quakeAmplitudeDp)
+        assertTrue(DefenseConfig.FESTIVALS.all { it.quakeAmplitudeDp > 0f })
     }
 
     @Test
-    fun budget_locked_at_omen_not_relocked() {
+    fun budget_locked_at_final_omen_not_relocked() {
         val s = startedState()
-        val trigger = day * 4
-        DefenseClock.advance(s, trigger - 15 * min)
+        val inst = DefenseClock.instanceOfKey(105)!!
+        DefenseClock.lockBudget(s, inst)
         val locked = s.lockedWaveBudget
         assertTrue(locked > 0f)
-        // 征兆后拆塔/变强都不改锁定值
+        // 锁定后拆塔/变强都不改锁定值，重复锁定不重算
         s.buildings.clear()
-        DefenseClock.advance(s, 10 * min)
+        DefenseClock.lockBudget(s, inst)
         assertEquals(locked, s.lockedWaveBudget, 0.001f)
-        val inst = DefenseClock.instanceOfKey(105)!!
         assertEquals(locked, DefenseClock.budgetFor(s, inst), 0.001f)
     }
 

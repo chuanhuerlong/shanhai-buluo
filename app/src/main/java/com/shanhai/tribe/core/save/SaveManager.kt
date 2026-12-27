@@ -6,6 +6,9 @@ import com.shanhai.tribe.core.model.BeastState
 import com.shanhai.tribe.core.model.BeastType
 import com.shanhai.tribe.core.model.BuildingState
 import com.shanhai.tribe.core.model.BuildingType
+import com.shanhai.tribe.core.engine.ObstacleEngine
+import com.shanhai.tribe.core.model.ObstacleState
+import com.shanhai.tribe.core.model.ObstacleType
 import com.shanhai.tribe.core.model.PendingBuilding
 import com.shanhai.tribe.core.model.PlayerState
 import com.shanhai.tribe.core.model.Resources
@@ -21,8 +24,8 @@ import java.io.File
 object SaveManager {
 
     const val SAVE_FILE = "save.json"
-    /** v6：新增 defenseInProgressKey（防守进行中标记，兽潮中退出判负）；旧档缺失取 0 */
-    const val SAVE_VERSION = 6
+    /** v7：基地 40×40→60×60 居中偏移迁移 + 兽营/升灵台 + 删除阵型；v6 及更旧档自动迁移 */
+    const val SAVE_VERSION = 7
 
     fun save(context: Context, state: PlayerState) {
         val json = toJson(state)
@@ -57,19 +60,23 @@ object SaveManager {
                 BuildingState(uid++, type, 1, gridX = gx, gridY = gy, footprintW = fw, footprintH = fh)
             )
         }
-        // 初始布局：大殿居中，资源建筑散落四周，异兽巢靠后
-        add(BuildingType.TOWN_HALL, 18, 20)
-        add(BuildingType.JADE_MINE, 8, 24)
-        add(BuildingType.WOOD_LODGE, 13, 30)
-        add(BuildingType.DEW_SPRING, 26, 27)
-        add(BuildingType.BEAST_NEST, 20, 12)
+        // 初始布局（60×60）：大殿居中，资源散落，异兽巢/兽营/升灵台靠后
+        add(BuildingType.TOWN_HALL, 28, 30)
+        add(BuildingType.JADE_MINE, 18, 34)
+        add(BuildingType.WOOD_LODGE, 23, 40)
+        add(BuildingType.DEW_SPRING, 36, 37)
+        add(BuildingType.BEAST_NEST, 30, 22)
+        add(BuildingType.BEAST_CAMP, 24, 24)
+        add(BuildingType.ALTAR, 35, 25)
         s.nextUid = uid
         for (t in BeastType.entries) s.beasts.add(BeastState(t))
         s.beast(BeastType.NINE_TAIL_FOX).count = 2
-        s.formation = GameConfig.defaultFormation()
+        s.gridSize = GameConfig.GRID_N
         // 新局无防守进行中（重开新局同理，标记随重开落盘清除）
         s.defenseInProgressKey = 0
         // 累计在线时钟从 0 开始：第 1 年正月初一
+        // 初始基地预置少量障碍物（杂草/树木/石块实体占格）
+        ObstacleEngine.seedInitial(s, System.currentTimeMillis())
         s.clockOnlineMs = 0L
         s.clockMaxDayIndex = 0L
         s.lastProductionDayIndex = 0L
@@ -106,7 +113,7 @@ object SaveManager {
         o.put("trainingQueue", JSONArray().also { a -> s.trainingQueue.forEach { t -> a.put(JSONObject().apply {
             put("type", t.type.name); put("finishAt", t.finishAt); put("durationMs", t.durationMs)
         }) } })
-        o.put("formation", JSONArray().also { a -> s.formation.forEach { a.put(it?.name) } })
+        o.put("gridSize", s.gridSize)
         o.put("winsTotal", s.winsTotal)
         o.put("tasksDoneTotal", s.tasksDoneTotal)
         o.put("upgradesTotal", s.upgradesTotal)
@@ -137,6 +144,10 @@ object SaveManager {
         }) } })
         o.put("retainedUnlocks", JSONArray(s.retainedUnlocks.map { it.name }))
         o.put("defenseWinsTotal", s.defenseWinsTotal)
+        o.put("obstacles", JSONArray().also { a -> s.obstacles.forEach { ob -> a.put(JSONObject().apply {
+            put("uid", ob.uid); put("type", ob.type.name); put("gridX", ob.gridX); put("gridY", ob.gridY)
+        }) } })
+        o.put("obstacleNextSpawnAt", s.obstacleNextSpawnAt)
         return o
     }
 
@@ -180,6 +191,27 @@ object SaveManager {
                 ))
             }
         }
+        // v7 迁移：旧档 40×40 → 60×60，全部已摆放建筑居中偏移 +10 格；
+        // 缺兽营/升灵台的旧档免费补建 Lv.1（找空位），保证异兽体系可用。
+        // gridSize 已是 60 的存档不补建（兽营被摧毁后需花资源重建）。
+        val savedGrid = o.optInt("gridSize", 40)
+        if (savedGrid < GameConfig.GRID_N) {
+            val off = (GameConfig.GRID_N - savedGrid) / 2
+            for (b in s.buildings) if (b.placed()) { b.gridX += off; b.gridY += off }
+            s.gridSize = GameConfig.GRID_N
+            for (type in listOf(BuildingType.BEAST_CAMP, BuildingType.ALTAR)) {
+                if (s.buildings.none { it.type == type }) {
+                    val (gx, gy) = GameConfig.findFreeSpot(s, type, -1)
+                    val (fw, fh) = GameConfig.footprint(type)
+                    s.buildings.add(BuildingState(
+                        uid = s.nextUid++, type = type, level = 1,
+                        gridX = gx, gridY = gy, footprintW = fw, footprintH = fh
+                    ))
+                }
+            }
+        } else {
+            s.gridSize = savedGrid
+        }
         // 迁移修复：越界/重叠摆放重新找空位（坚持数据持久性，不删建筑）
         for (b in s.buildings) {
             val (fw, fh) = GameConfig.footprintOf(b)
@@ -220,16 +252,7 @@ object SaveManager {
                 ))
             }
         }
-        o.optJSONArray("formation")?.let { a ->
-            val f = MutableList(5) { null as BeastType? }
-            for (i in 0 until minOf(a.length(), 5)) {
-                f[i] = enumOrNull<BeastType>(a.optString(i))
-            }
-            s.formation = f
-        } ?: run {
-            // 旧档缺失 formation 字段：按默认阵型填充（兼容规则见 README）
-            s.formation = GameConfig.defaultFormation()
-        }
+        // 阵型已删除：旧档 formation 字段直接忽略
         s.winsTotal = o.optInt("winsTotal", 0)
         s.tasksDoneTotal = o.optInt("tasksDoneTotal", 0)
         s.upgradesTotal = o.optInt("upgradesTotal", 0)
@@ -269,6 +292,27 @@ object SaveManager {
         s.retainedUnlocks = getStringList(o.optJSONArray("retainedUnlocks"))
             .mapNotNull { enumOrNull<BeastType>(it) }.toMutableSet()
         s.defenseWinsTotal = o.optInt("defenseWinsTotal", 0)
+        // 障碍物（fix7）：旧档无此字段 → 预置少量并从现在起约 2 天生成一次
+        val obsArr = o.optJSONArray("obstacles")
+        if (obsArr == null) {
+            ObstacleEngine.seedInitial(s, System.currentTimeMillis())
+        } else {
+            for (i in 0 until obsArr.length()) {
+                val ob = obsArr.getJSONObject(i)
+                s.obstacles.add(ObstacleState(
+                    uid = ob.optInt("uid", s.nextUid++),
+                    type = enumOrDefault(ob.optString("type"), ObstacleType.WEED),
+                    gridX = ob.optInt("gridX", 0), gridY = ob.optInt("gridY", 0)
+                ))
+            }
+            // 与建筑重叠的障碍物（异常档）直接移除，不删建筑
+            s.obstacles.removeAll { ob ->
+                s.buildings.any { b -> b.placed() && GameConfig.rectsOverlap(
+                    ob.gridX, ob.gridY, ob.type.footprint, ob.type.footprint,
+                    b.gridX, b.gridY, GameConfig.footprintOf(b).first, GameConfig.footprintOf(b).second) }
+            }
+            s.obstacleNextSpawnAt = o.optLong("obstacleNextSpawnAt", 0L)
+        }
         // 兼容旧档：补齐缺失的异兽条目
         for (t in BeastType.entries) s.beast(t)
         return s

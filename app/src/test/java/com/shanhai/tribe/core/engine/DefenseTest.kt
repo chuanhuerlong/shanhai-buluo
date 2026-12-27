@@ -131,8 +131,8 @@ class DefenseTest {
         assertTrue(engine.deployGuard(BeastType.NINE_TAIL_FOX, 10, 10))
         assertEquals(1, s.beast(BeastType.NINE_TAIL_FOX).count)
         assertEquals(2, engine.commandUsed())
-        // 建筑占位上不能部署（大殿在 18,20 占 4×4）
-        assertFalse(engine.deployGuard(BeastType.NINE_TAIL_FOX, 19, 21))
+        // 建筑占位上不能部署（大殿在 28,30 占 4×4）
+        assertFalse(engine.deployGuard(BeastType.NINE_TAIL_FOX, 29, 31))
         // 池中没训练的异兽不能派
         assertFalse(engine.canDeploy(BeastType.QIONGQI))
         assertFalse(engine.deployGuard(BeastType.QIONGQI, 10, 12))
@@ -201,12 +201,12 @@ class DefenseTest {
         val s = baseState()
         // 强力防御：高等级玄龟炮 + 青鸾塔 + 守卫
         var uid = 100
-        s.buildings.add(BuildingState(uid++, BuildingType.XUANWU_CANNON, 8, gridX = 14, gridY = 14, footprintW = 3, footprintH = 3))
-        s.buildings.add(BuildingState(uid++, BuildingType.QINGLUAN_TOWER, 8, gridX = 24, gridY = 14, footprintW = 2, footprintH = 2))
+        s.buildings.add(BuildingState(uid++, BuildingType.XUANWU_CANNON, 8, gridX = 24, gridY = 24, footprintW = 3, footprintH = 3))
+        s.buildings.add(BuildingState(uid++, BuildingType.QINGLUAN_TOWER, 8, gridX = 34, gridY = 24, footprintW = 2, footprintH = 2))
         s.beast(BeastType.NINE_TAIL_FOX).count = 4
         val engine = DefenseEngine(s, DefenseConfig.festivalById("yuanxiao")!!, budget = 55f)
-        assertTrue(engine.deployGuard(BeastType.NINE_TAIL_FOX, 16, 18))
-        assertTrue(engine.deployGuard(BeastType.NINE_TAIL_FOX, 22, 18))
+        assertTrue(engine.deployGuard(BeastType.NINE_TAIL_FOX, 26, 28))
+        assertTrue(engine.deployGuard(BeastType.NINE_TAIL_FOX, 32, 28))
         assertEquals(2, s.beast(BeastType.NINE_TAIL_FOX).count)
         engine.start()
         var t = 0f

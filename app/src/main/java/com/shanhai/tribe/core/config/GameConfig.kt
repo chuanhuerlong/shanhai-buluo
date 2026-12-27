@@ -9,27 +9,31 @@ import com.shanhai.tribe.core.model.Resources
 import com.shanhai.tribe.core.model.SkillType
 
 /**
- * 数值表集中配置：建筑 / 异兽 / 阵型 / 关卡 / 每日任务 / 成就。
+ * 数值表集中配置：建筑 / 异兽 / 关卡 / 每日任务 / 成就。
  * 全部数值只在此文件中维护。
  */
 object GameConfig {
 
     // ---------------- 全局 / 基地网格 ----------------
-    /** 基地设计世界尺寸（40×40 等距菱形岛 + 外围远景边距） */
-    const val BASE_W = 2400f
-    const val BASE_H = 1350f
+    /** 基地设计世界尺寸（60×60 等距菱形岛 + 外围远景边距） */
+    const val BASE_W = 3600f
+    const val BASE_H = 2025f
     /** 基地网格边长（格） */
-    const val GRID_N = 40
+    const val GRID_N = 60
     /** 菱形格世界尺寸：宽:高 = 2:1 */
     const val TILE_W = 48f
     const val TILE_H = 24f
     /** 网格原点：格(0,0) 中心的世界坐标 */
-    const val GRID_OX = 1200f
-    const val GRID_OY = 230f
+    const val GRID_OX = 1800f
+    const val GRID_OY = 300f
     const val SQRT2 = 1.4142135f
-    /** 基地相机缩放范围 */
-    const val CAM_ZOOM_MIN = 0.5f
-    const val CAM_ZOOM_MAX = 2.5f
+    /**
+     * 相机缩放范围（基地/进攻/防守共用），按用户 2026-12-27 两张真机截图
+     * 尺寸锁定：缩小端空地菱形宽约占屏宽 53.6%、高约占屏高 60.4%，
+     * 反推 zoom≈0.84；放大端大殿含平台宽约占屏宽 69.6%，反推 zoom≈15。
+     */
+    const val CAM_ZOOM_MIN = 0.84f
+    const val CAM_ZOOM_MAX = 15f
     /** 长按进入移动模式：按住时长(ms) */
     const val LONG_PRESS_MS = 350L
     /** 长按位移阈值（dp，超出视为平移手势，长按取消） */
@@ -72,6 +76,7 @@ object GameConfig {
     fun footprint(type: BuildingType): Pair<Int, Int> = when (type) {
         BuildingType.TOWN_HALL -> 4 to 4
         BuildingType.BEAST_NEST -> 4 to 3
+        BuildingType.BEAST_CAMP -> 4 to 4
         BuildingType.QINGLUAN_TOWER -> 2 to 2
         else -> 3 to 3
     }
@@ -106,6 +111,8 @@ object GameConfig {
             val free = state.buildings.none {
                 it.uid != excludeUid && it.placed() &&
                     rectsOverlap(gx, gy, fw, fh, it.gridX, it.gridY, footprintOf(it).first, footprintOf(it).second)
+            } && state.obstacles.none {
+                rectsOverlap(gx, gy, fw, fh, it.gridX, it.gridY, it.type.footprint, it.type.footprint)
             }
             if (free) return gx to gy
         }
@@ -222,9 +229,14 @@ object GameConfig {
             )
         ),
         BuildingType.ALTAR to BuildingConfig(
-            name = "祭坛", desc = "解锁异兽进化星级", art = "jitan", maxLevel = 6,
+            name = "升灵台", desc = "升级异兽等级与进化星级", art = "shenglingtai", maxLevel = 6,
             hp = genHp(700, 250, 6),
             cost = genCost(600, 800, 0, 1.7, 6), timeSec = genTime(60, 1.5, 6)
+        ),
+        BuildingType.BEAST_CAMP to BuildingConfig(
+            name = "兽营", desc = "存放练好的异兽，容量随等级提升；进攻调用、防守出场", art = "shouying", maxLevel = 10,
+            hp = genHp(900, 300, 10),
+            cost = genCost(700, 900, 0, 1.6, 10), timeSec = genTime(45, 1.45, 10)
         ),
         BuildingType.QINGLUAN_TOWER to BuildingConfig(
             name = "青鸾塔", desc = "单体远程，射速快", art = "qingluanta", maxLevel = 8,
@@ -252,11 +264,11 @@ object GameConfig {
         state.buildings.firstOrNull { it.type == BuildingType.TOWN_HALL }?.level ?: 1
 
     /**
-     * 同类建筑数量上限（按大殿等级）：大殿/异兽巢/祭坛各限一座；
+     * 同类建筑数量上限（按大殿等级）：大殿/异兽巢/升灵台/兽营各限一座；
      * 资源建筑随大殿等级扩容；防御塔上限更高（主力防御）。
      */
     fun buildingMaxCount(type: BuildingType, hallLevel: Int): Int = when (type) {
-        BuildingType.TOWN_HALL, BuildingType.BEAST_NEST, BuildingType.ALTAR -> 1
+        BuildingType.TOWN_HALL, BuildingType.BEAST_NEST, BuildingType.ALTAR, BuildingType.BEAST_CAMP -> 1
         BuildingType.JADE_MINE, BuildingType.WOOD_LODGE, BuildingType.DEW_SPRING -> 1 + hallLevel / 2
         else -> 2 + (hallLevel - 1) / 2
     }
@@ -270,9 +282,20 @@ object GameConfig {
         state.buildings.firstOrNull { it.type == BuildingType.BEAST_NEST }?.level ?: 0
 
     fun altarLevel(state: PlayerState): Int =
-        state.buildings.firstOrNull { it.type == BuildingType.ALTAR }?.level ?: 0
+        state.buildings.firstOrNull { it.type == BuildingType.ALTAR && it.level > 0 }?.level ?: 0
 
-    fun trainingQueueCap(state: PlayerState): Int = nestLevel(state) + 1
+    /** 兽营等级（未建/施工中/被摧毁为 0） */
+    fun campLevel(state: PlayerState): Int =
+        state.buildings.firstOrNull { it.type == BuildingType.BEAST_CAMP && it.level > 0 }?.level ?: 0
+
+    /** 兽营容量：每级 10 只（Lv.1=10 … Lv.10=100），无兽营为 0 */
+    fun campCapacity(state: PlayerState): Int = campLevel(state) * 10
+
+    /** 兽营现存异兽总数（进攻手动部署池 / 防守守卫池） */
+    fun campBeastTotal(state: PlayerState): Int = state.beasts.sumOf { it.count }
+
+    /** 训练队列上限（fix7 批量训练扩容：Lv.1=6，随异兽巢等级涨） */
+    fun trainingQueueCap(state: PlayerState): Int = 4 + nestLevel(state) * 2
 
     /** 防御塔总等级（提供全局异兽生命加成 0.5%/级） */
     fun defenseTotalLevel(state: PlayerState): Int =
@@ -375,40 +398,6 @@ object GameConfig {
         val k = Math.pow(2.0, (stars - 1).toDouble())
         return Resources((300 * k).toInt(), (200 * k).toInt(), (200 * k).toInt())
     }
-
-    // ---------------- 阵型 ----------------
-    data class FormationSlot(
-        val role: com.shanhai.tribe.core.model.SlotRole,
-        val name: String,
-        val hpMul: Float = 1f,
-        val atkMul: Float = 1f,
-        val rangeAdd: Float = 0f,
-        val atkSpeedMul: Float = 1f
-    )
-
-    val FORMATION_SLOTS: List<FormationSlot> = listOf(
-        FormationSlot(com.shanhai.tribe.core.model.SlotRole.VANGUARD, "先锋", hpMul = 1.25f),
-        FormationSlot(com.shanhai.tribe.core.model.SlotRole.VANGUARD, "先锋", hpMul = 1.25f),
-        FormationSlot(com.shanhai.tribe.core.model.SlotRole.CORE, "中坚", atkMul = 1.15f),
-        FormationSlot(com.shanhai.tribe.core.model.SlotRole.CORE, "中坚", atkMul = 1.15f),
-        FormationSlot(com.shanhai.tribe.core.model.SlotRole.REAR, "后阵", rangeAdd = 20f, atkSpeedMul = 1.10f)
-    )
-
-    /** 默认阵型（新档与旧档缺失 formation 字段时填充） */
-    fun defaultFormation(): MutableList<BeastType?> =
-        mutableListOf(
-            BeastType.NINE_TAIL_FOX, BeastType.QIONGQI, BeastType.TAOTIE,
-            BeastType.XUANWU, BeastType.ZHULONG
-        )
-
-    /**
-     * 槽位合法性：后阵（REAR）仅限远程兵种；其余槽位不限。
-     * 同兵种全局最多占 1 格（见 GameStore.assignFormation 与 README 阵型规则）。
-     */
-    fun isLegalForSlot(type: BeastType, slotIndex: Int): Boolean =
-        FORMATION_SLOTS.getOrNull(slotIndex)?.let {
-            it.role != com.shanhai.tribe.core.model.SlotRole.REAR || beastConfig(type).ranged
-        } ?: false
 
     // ---------------- 关卡 ----------------
     data class EnemySpawn(val type: BuildingType, val level: Int, val gx: Int, val gy: Int)

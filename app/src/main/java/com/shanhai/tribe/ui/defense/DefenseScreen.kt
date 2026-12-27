@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +48,14 @@ import com.shanhai.tribe.core.config.DefenseConfig
 import com.shanhai.tribe.core.config.GameConfig
 import com.shanhai.tribe.core.engine.DefenseEngine
 import com.shanhai.tribe.core.model.BeastType
+import com.shanhai.tribe.core.render.Camera
+import com.shanhai.tribe.core.render.Viewport
+import com.shanhai.tribe.core.render.visibleDesignRect
+import com.shanhai.tribe.core.render.visibleDesignSize
+import com.shanhai.tribe.ui.base.TerrainRenderer
+import com.shanhai.tribe.core.render.panDeltaForScreenDrag
+import com.shanhai.tribe.core.render.unapplyCamera
+import com.shanhai.tribe.core.render.withWorldCamera
 import com.shanhai.tribe.ui.ArtAssets
 import com.shanhai.tribe.ui.GameStore
 import com.shanhai.tribe.ui.component.UiBtnStyle
@@ -149,26 +158,19 @@ fun DefenseScreen(store: GameStore) {
                         }
                     }
                     Spacer(Modifier.width(10.dp))
-                    if (!engine.started) {
-                        UiButton(
-                            "开始防守", UiBtnStyle.PRIMARY,
-                            onClick = { engine.start() },
-                            width = 130.dp, height = 52.dp, fontSize = 16.sp
-                        )
-                    } else {
-                        UiButton(
-                            if (store.defenseSpeed > 1f) "2x" else "1x", UiBtnStyle.SECONDARY,
-                            onClick = { store.defenseSpeed = if (store.defenseSpeed > 1f) 1f else 2f },
-                            width = 70.dp, height = 52.dp, fontSize = 16.sp
-                        )
-                    }
+                    // 无开始防守按钮：征兆结束自动开打，这里只有倍速
+                    UiButton(
+                        if (store.defenseSpeed > 1f) "2x" else "1x", UiBtnStyle.SECONDARY,
+                        onClick = { store.defenseSpeed = if (store.defenseSpeed > 1f) 1f else 2f },
+                        width = 70.dp, height = 52.dp, fontSize = 16.sp
+                    )
                 }
                 val poolTotal = BeastType.entries.sumOf { store.state.beast(it).count }
                 Text(
                     when {
                         selected != null -> "已选${GameConfig.beastConfig(selected!!).name}，点地图空地部署"
                         poolTotal <= 0 -> "异兽池是空的——没有训练异兽，只能靠防御塔硬扛"
-                        !engine.started -> "先部署守卫，再点开始防守；战斗中也可继续部署"
+                        !engine.started -> "兽潮进攻中，点选守卫卡再点空地部署"
                         else -> "兽潮进攻中，可继续部署守卫救火"
                     },
                     color = C.TEXT_DIM, fontSize = 12.sp,
@@ -234,23 +236,46 @@ private fun DefenseCanvas(
 ) {
     store.frame
     val context = LocalContext.current
+    // 镜头与基地页一致：双指缩放、单指拖动平移；初始对准基地中心（大殿一带）
+    var camZoom by remember(engine) { mutableStateOf(1.35f) }
+    var camPan by remember(engine) { mutableStateOf(Offset.Zero) }
     Canvas(
-        Modifier.fillMaxSize().pointerInput(engine) {
-            detectTapGestures { offset ->
-                val (scaleF, ox, oy) = fitTransform(size.width.toFloat(), size.height.toFloat())
-                val wx = (offset.x - ox) / scaleF
-                val wy = (offset.y - oy) / scaleF
-                val (gx, gy) = GameConfig.worldToGridF(wx, wy)
-                onTapCell(gx.roundToInt(), gy.roundToInt())
+        Modifier.fillMaxSize()
+            .pointerInput(engine) {
+                detectTransformGestures { _, pan, zoom, _ ->
+                    val vp = Viewport.create(size.width.toFloat(), size.height.toFloat())
+                    val candZoom = (camZoom * zoom)
+                        .coerceIn(GameConfig.CAM_ZOOM_MIN, GameConfig.CAM_ZOOM_MAX)
+                    val (visW, visH) = vp.visibleDesignSize(GameConfig.BASE_W, GameConfig.BASE_H, candZoom)
+                    val cam = Camera(
+                        candZoom,
+                        camPan + vp.panDeltaForScreenDrag(pan, GameConfig.BASE_W, GameConfig.BASE_H)
+                    ).clampedToBounds(
+                        GameConfig.BASE_W, GameConfig.BASE_H,
+                        GameConfig.CAM_ZOOM_MIN, GameConfig.CAM_ZOOM_MAX,
+                        TerrainRenderer.BASE.plateRect, visW, visH
+                    )
+                    camZoom = cam.zoom
+                    camPan = cam.pan
+                }
             }
-        }
+            .pointerInput(engine) {
+                detectTapGestures { offset ->
+                    val vp = Viewport.create(size.width.toFloat(), size.height.toFloat())
+                    val q = vp.screenToWorld(offset.x, offset.y, GameConfig.BASE_W, GameConfig.BASE_H)
+                    val world = vp.unapplyCamera(q, GameConfig.BASE_W, GameConfig.BASE_H, Camera(camZoom, camPan))
+                    val (gx, gy) = GameConfig.worldToGridF(world.x, world.y)
+                    onTapCell(gx.roundToInt(), gy.roundToInt())
+                }
+            }
     ) {
-        val (scaleF, ox, oy) = fitTransform(size.width, size.height)
-        withTransform({
-            translate(ox, oy)
-            scale(scaleF, scaleF, Offset.Zero)
-        }) {
-            drawGround()
+        drawRect(Color(0xFF4F9448))
+        val vp = Viewport.create(size.width, size.height)
+        val cam = Camera(camZoom, camPan)
+        val visible = vp.visibleDesignRect(GameConfig.BASE_W, GameConfig.BASE_H, cam, size.width, size.height)
+        withWorldCamera(vp, GameConfig.BASE_W, GameConfig.BASE_H, cam) {
+            // 与基地页同一片桃花谷地形（无背景层）
+            with(TerrainRenderer) { drawTerrainBack(context, TerrainRenderer.BASE, visible, camZoom) }
             // 建筑与单位按 gx+gy 排序绘制（等距遮挡）
             val drawables = mutableListOf<Pair<Float, () -> Unit>>()
             for (b in engine.buildings) {
@@ -260,47 +285,12 @@ private fun DefenseCanvas(
                 if (!u.dead) drawables.add((u.gx + u.gy + 0.5f) to { drawUnit(u, context) })
             }
             drawables.sortedBy { it.first }.forEach { it.second() }
+            with(TerrainRenderer) { drawTerrainFront(context, TerrainRenderer.BASE, visible, camZoom) }
             for (p in engine.projectiles) {
                 val (px, py) = GameConfig.gridToWorld(p.gx, p.gy)
                 drawCircle(C.GOLD, radius = 5f, center = Offset(px, py - 30f))
             }
         }
-    }
-}
-
-/** 世界坐标（基地网格）→ 屏幕的等比适配变换 */
-private fun fitTransform(w: Float, h: Float): Triple<Float, Float, Float> {
-    // 世界范围约 x:240..2160, y:120..760（含建筑高度余量）
-    val scaleF = minOf(w / 2050f, h / 720f)
-    val ox = w / 2f - 1200f * scaleF
-    val oy = h / 2f - 430f * scaleF
-    return Triple(scaleF, ox, oy)
-}
-
-private fun DrawScope.drawGround() {
-    val n = GameConfig.GRID_N
-    val top = GameConfig.gridToWorld(0, 0)
-    val right = GameConfig.gridToWorld(n - 1, 0)
-    val bottom = GameConfig.gridToWorld(n - 1, n - 1)
-    val left = GameConfig.gridToWorld(0, n - 1)
-    val island = Path().apply {
-        moveTo(top.first, top.second - GameConfig.TILE_H / 2f)
-        lineTo(right.first + GameConfig.TILE_W / 2f, right.second)
-        lineTo(bottom.first, bottom.second + GameConfig.TILE_H / 2f)
-        lineTo(left.first - GameConfig.TILE_W / 2f, left.second)
-        close()
-    }
-    drawPath(island, Color(0xFF2E4A34))
-    drawPath(island, Color(0xFF1E3324), style = Stroke(3f))
-    // 网格线
-    val lineColor = Color(0x22FFFFFF)
-    for (i in 0 until n) {
-        val a = GameConfig.gridToWorld(i, 0)
-        val b = GameConfig.gridToWorld(i, n - 1)
-        drawLine(lineColor, Offset(a.first, a.second), Offset(b.first, b.second), strokeWidth = 1f)
-        val c = GameConfig.gridToWorld(0, i)
-        val d = GameConfig.gridToWorld(n - 1, i)
-        drawLine(lineColor, Offset(c.first, c.second), Offset(d.first, d.second), strokeWidth = 1f)
     }
 }
 
@@ -344,7 +334,7 @@ private fun DrawScope.drawDefenseBuilding(
             scale(artW / img.width, artH / img.height, Offset.Zero)
             translate(-img.width / 2f, -img.height.toFloat())
         }) {
-            drawImage(img, alpha = if (b.hitFlash > 0f) 0.6f else 1f)
+            drawImage(img, alpha = if (b.hitFlash > 0f) 0.6f else 1f, filterQuality = androidx.compose.ui.graphics.FilterQuality.High)
         }
     } else {
         drawRoundRect(

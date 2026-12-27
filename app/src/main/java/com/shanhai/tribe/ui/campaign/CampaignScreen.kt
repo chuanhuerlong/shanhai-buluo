@@ -64,7 +64,7 @@ import com.shanhai.tribe.core.render.withWorldCamera
 import com.shanhai.tribe.ui.ArtAssets
 import com.shanhai.tribe.ui.GameStore
 import com.shanhai.tribe.ui.component.CostRow
-import com.shanhai.tribe.ui.component.NavBar
+import com.shanhai.tribe.ui.Screen
 import com.shanhai.tribe.ui.component.UiBtnStyle
 import com.shanhai.tribe.ui.component.UiButton
 import com.shanhai.tribe.ui.component.UiPanel
@@ -129,7 +129,9 @@ fun CampaignScreen(store: GameStore) {
                 }
             }
             Spacer(Modifier.weight(1f))
-            NavBar(store, Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth().padding(12.dp)) {
+                UiButton("返回基地", UiBtnStyle.SECONDARY, onClick = { store.goto(Screen.BASE) }, width = 140.dp, height = 48.dp, fontSize = 15.sp)
+            }
         }
     }
     selectedLevel?.let { id -> LevelDetailPanel(store, id) { selectedLevel = null } }
