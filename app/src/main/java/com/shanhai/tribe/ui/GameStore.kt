@@ -552,16 +552,20 @@ class GameStore(private val context: Context) {
             Audio.manager.play(SoundId.TRAIN)
             showToast("开始训练${GameConfig.beastConfig(type).name}")
         } else {
+            val housing = GameConfig.beastConfig(type).housingSpace
             showToast(when {
                 GameConfig.campCapacity(state) <= 0 -> "没有兽营，先建造兽营存放异兽"
-                GameConfig.campBeastTotal(state) + state.trainingQueue.size >= GameConfig.campCapacity(state) ->
-                    "兽营已满（${GameConfig.campBeastTotal(state)}/${GameConfig.campCapacity(state)}），升级兽营扩容"
-                else -> "无法训练：未解锁/队列已满/灵露不足"
+                GameConfig.campBeastTotal(state) + GameConfig.trainingQueuePopulation(state) + housing >
+                    GameConfig.campCapacity(state) ->
+                    "兽营人口已满（${GameConfig.campBeastTotal(state)}/${GameConfig.campCapacity(state)}），升级兽营扩容"
+                GameConfig.trainingQueuePopulation(state) + housing > GameConfig.trainingQueueCap(state) ->
+                    "训练队列人口已满（上限 ${GameConfig.trainingQueueCap(state)}），升级异兽巢扩容"
+                else -> "无法训练：未解锁/麒麟限带/灵露不足"
             })
         }
     }
 
-    /** 批量训练：整批入队扣费（兽营容量整批校验） */
+    /** 批量训练：整批入队扣费（人口口径整批校验：队列人口/兽营容量/灵露） */
     fun trainBatch(types: List<BeastType>): Boolean {
         return if (EconomyEngine.startTrainBatch(state, types, System.currentTimeMillis())) {
             Audio.manager.play(SoundId.TRAIN)
@@ -569,13 +573,15 @@ class GameStore(private val context: Context) {
             saveNow()
             true
         } else {
+            val batchPop = types.sumOf { GameConfig.beastConfig(it).housingSpace }
             showToast(when {
                 GameConfig.campCapacity(state) <= 0 -> "没有兽营，先建造兽营存放异兽"
-                GameConfig.campBeastTotal(state) + state.trainingQueue.size + types.size > GameConfig.campCapacity(state) ->
-                    "兽营容量不足（${GameConfig.campBeastTotal(state) + state.trainingQueue.size}/${GameConfig.campCapacity(state)}），整批无法入队"
-                state.trainingQueue.size + types.size > GameConfig.trainingQueueCap(state) ->
-                    "训练队列已满（上限 ${GameConfig.trainingQueueCap(state)}），升级异兽巢扩容"
-                else -> "无法批量训练：未解锁或灵露不足"
+                GameConfig.campBeastTotal(state) + GameConfig.trainingQueuePopulation(state) + batchPop >
+                    GameConfig.campCapacity(state) ->
+                    "兽营容量人口不足（${GameConfig.campBeastTotal(state) + GameConfig.trainingQueuePopulation(state)}/${GameConfig.campCapacity(state)}），整批无法入队"
+                GameConfig.trainingQueuePopulation(state) + batchPop > GameConfig.trainingQueueCap(state) ->
+                    "训练队列人口已满（上限 ${GameConfig.trainingQueueCap(state)}），升级异兽巢扩容"
+                else -> "无法批量训练：未解锁/麒麟限带/灵露不足"
             })
             false
         }
@@ -595,13 +601,30 @@ class GameStore(private val context: Context) {
         }
     }
 
-    fun accelerateTrain(index: Int) {
-        if (EconomyEngine.accelerateTraining(state, index, System.currentTimeMillis())) {
+    /** 加速训练：顺序训练只加速队首（正在训练那只），后续队列整体提前 */
+    fun accelerateTrain() {
+        if (EconomyEngine.accelerateTraining(state, 0, System.currentTimeMillis())) {
             Audio.manager.play(SoundId.TRAIN)
-            showToast("加速完成，训练已结束")
+            showToast("加速完成，队首训练已结束")
+            saveNow()
         } else {
             showToast("灵玉不足，无法加速")
         }
+    }
+
+    /**
+     * 防御塔 15 级分支选择：0 未选 / 1=A / 2=B（详情页专名按钮）。
+     * 假设：允许随时切换，无冷却/无费用（fix8 整合假设，待用户确认）。
+     */
+    fun setBranch(uid: Int, branch: Int) {
+        val b = state.buildings.firstOrNull { it.uid == uid } ?: return
+        if (!GameConfig.isTower(b.type) || b.level < 15 || branch !in 1..2) return
+        b.branch = branch
+        saveNow()
+        Audio.manager.play(SoundId.CLICK)
+        val names = GameConfig.branchNames(b.type)
+        val label = if (branch == 1) names?.first else names?.second
+        showToast("${GameConfig.buildingConfig(b.type).name} 已切换为「${label ?: if (branch == 1) "A" else "B"}」")
     }
 
     fun accelerateBeast(type: BeastType) {
@@ -623,11 +646,17 @@ class GameStore(private val context: Context) {
     }
 
     fun evolve(type: BeastType) {
+        // 进化不再要求满级：扣费后计时（升灵台任务条显示进度），完成时星级+1
         if (EconomyEngine.evolve(state, type)) {
             Audio.manager.play(SoundId.EVOLVE)
-            showToast("进化成功！${GameConfig.beastConfig(type).name} 晋升 ${state.beast(type).stars} 星")
+            showToast("开始进化${GameConfig.beastConfig(type).name}，完成后晋升 ${state.beast(type).stars + 1} 星")
+            saveNow()
         } else {
-            showToast("进化条件不足：需满级且升灵台等级足够")
+            val bs = state.beast(type)
+            showToast(
+                "进化条件不足：需升灵台 Lv.${GameConfig.evolutionAltarReq(bs.stars)}" +
+                    "且资源足够（当前升灵台 Lv.${GameConfig.altarLevel(state)}）"
+            )
         }
     }
 

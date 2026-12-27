@@ -24,12 +24,18 @@ object ArtAssets {
     }
 
     fun beast(context: Context, id: String) = load(context, "beasts", "beast_$id")
+    /** 异兽图缺失时回退到兜底异兽图（新兽无素材时不崩、不留空白）；仍缺失返回 null 走色块+首字 */
+    fun beastOr(context: Context, id: String, fallbackId: String) =
+        beast(context, id) ?: beast(context, fallbackId)
     fun building(context: Context, id: String) = load(context, "buildings", "building_$id")
     fun background(context: Context, id: String) = load(context, "backgrounds", "bg_$id")
     fun icon(context: Context, id: String) = load(context, "icons", "icon_$id")
     fun ui(context: Context, id: String) = load(context, "ui", "ui_$id")
     /** 等距俯视建筑（assets/art/buildings_iso/iso_<id>.png） */
     fun buildingIso(context: Context, id: String) = load(context, "buildings_iso", "iso_$id")
+    /** 等距建筑图缺失时回退到兜底建筑图（新建筑无素材时不崩）；仍缺失返回 null 走色块+首字 */
+    fun buildingIsoOr(context: Context, id: String, fallbackId: String) =
+        buildingIso(context, id) ?: buildingIso(context, fallbackId)
     /** 地面砖与装饰（assets/art/tiles/） */
     fun tile(context: Context, id: String) = load(context, "tiles", id)
     /** 战役地图素材（assets/art/map/） */

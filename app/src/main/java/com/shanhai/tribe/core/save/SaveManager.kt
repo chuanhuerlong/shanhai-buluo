@@ -105,10 +105,12 @@ object SaveManager {
             put("gridX", b.gridX); put("gridY", b.gridY)
             put("footprintW", b.footprintW); put("footprintH", b.footprintH)
             put("buildStartAt", b.buildStartAt); put("buildDurationMs", b.buildDurationMs)
+            put("branch", b.branch)
         }) } })
         o.put("beasts", JSONArray().also { a -> s.beasts.forEach { b -> a.put(JSONObject().apply {
             put("type", b.type.name); put("level", b.level); put("stars", b.stars); put("count", b.count)
             put("upgradeStartAt", b.upgradeStartAt); put("upgradeDurationMs", b.upgradeDurationMs)
+            put("evolving", b.evolving)
         }) } })
         o.put("trainingQueue", JSONArray().also { a -> s.trainingQueue.forEach { t -> a.put(JSONObject().apply {
             put("type", t.type.name); put("finishAt", t.finishAt); put("durationMs", t.durationMs)
@@ -148,6 +150,9 @@ object SaveManager {
             put("uid", ob.uid); put("type", ob.type.name); put("gridX", ob.gridX); put("gridY", ob.gridY)
         }) } })
         o.put("obstacleNextSpawnAt", s.obstacleNextSpawnAt)
+        // fix8：保护盾 / 产出暂存镜像（枚举一律按 name 存取，新枚举名自动兼容）
+        o.put("shieldUntilAt", s.shieldUntilAt)
+        o.put("producerStored", putResources(s.producerStored))
         return o
     }
 
@@ -187,7 +192,9 @@ object SaveManager {
                     gridX = gx, gridY = gy,
                     footprintW = fw, footprintH = fh,
                     buildStartAt = b.optLong("buildStartAt", 0L),
-                    buildDurationMs = b.optLong("buildDurationMs", 0L)
+                    buildDurationMs = b.optLong("buildDurationMs", 0L),
+                    // fix8：防御塔 15 级分支，旧档缺失默认 0 未选
+                    branch = b.optInt("branch", 0)
                 ))
             }
         }
@@ -238,7 +245,9 @@ object SaveManager {
                     stars = b.optInt("stars", 1),
                     count = b.optInt("count", 0),
                     upgradeStartAt = b.optLong("upgradeStartAt", 0L),
-                    upgradeDurationMs = b.optLong("upgradeDurationMs", 0L)
+                    upgradeDurationMs = b.optLong("upgradeDurationMs", 0L),
+                    // fix8：进化计时标记，旧档缺失默认 false（按升级处理）
+                    evolving = b.optBoolean("evolving", false)
                 ))
             }
         }
@@ -313,7 +322,10 @@ object SaveManager {
             }
             s.obstacleNextSpawnAt = o.optLong("obstacleNextSpawnAt", 0L)
         }
-        // 兼容旧档：补齐缺失的异兽条目
+        // fix8：保护盾 / 产出暂存镜像，旧档缺失取默认值（无盾 / 暂存 0）
+        s.shieldUntilAt = o.optLong("shieldUntilAt", 0L)
+        s.producerStored = getResources(o.optJSONObject("producerStored"))
+        // 兼容旧档：补齐缺失的异兽条目（含新增祸斗/麒麟）
         for (t in BeastType.entries) s.beast(t)
         return s
     }

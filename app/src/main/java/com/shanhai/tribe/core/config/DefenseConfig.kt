@@ -79,17 +79,19 @@ object DefenseConfig {
         val baseAtk: Float,
         val speedCells: Float,
         val flying: Boolean,
-        val pref: EnemyPref
+        val pref: EnemyPref,
+        /** 基础护甲（fix8-B 自拟：冲殿兽/山兽/Boss 为重甲>=30，玄龟炮+55%与破甲对其生效） */
+        val armor: Float = 0f
     ) {
-        SWARM("灯兽群", BeastType.NINE_TAIL_FOX, 50f, 10f, 2.0f, false, EnemyPref.NEAREST),
-        RESOURCE_RAIDER("掠夺兽", BeastType.TAOTIE, 85f, 18f, 1.8f, false, EnemyPref.RESOURCE),
-        TOWER_BREAKER("拆塔兽", BeastType.QIONGQI, 125f, 27f, 1.6f, false, EnemyPref.DEFENSE),
-        HALL_RAIDER("冲殿兽", BeastType.XUANWU, 230f, 25f, 1.3f, false, EnemyPref.HALL),
-        FLYING("飞兽", BeastType.ZHUQUE, 95f, 23f, 1.9f, true, EnemyPref.NEAREST),
-        TANK("山兽", BeastType.XUANWU, 360f, 17f, 1.1f, false, EnemyPref.HALL),
-        GHOST("幽魂", BeastType.YINGLONG, 80f, 20f, 1.9f, true, EnemyPref.NEAREST),
-        BOSS_GHOST_KING("鬼王", BeastType.ZHULONG, 900f, 55f, 1.2f, false, EnemyPref.HALL),
-        BOSS_NIAN("年兽", BeastType.TAOTIE, 1200f, 65f, 1.25f, false, EnemyPref.HALL)
+        SWARM("灯兽群", BeastType.NINE_TAIL_FOX, 50f, 10f, 2.0f, false, EnemyPref.NEAREST, armor = 0f),
+        RESOURCE_RAIDER("掠夺兽", BeastType.TAOTIE, 85f, 18f, 1.8f, false, EnemyPref.RESOURCE, armor = 15f),
+        TOWER_BREAKER("拆塔兽", BeastType.QIONGQI, 125f, 27f, 1.6f, false, EnemyPref.DEFENSE, armor = 20f),
+        HALL_RAIDER("冲殿兽", BeastType.XUANWU, 230f, 25f, 1.3f, false, EnemyPref.HALL, armor = 35f),
+        FLYING("飞兽", BeastType.ZHUQUE, 95f, 23f, 1.9f, true, EnemyPref.NEAREST, armor = 5f),
+        TANK("山兽", BeastType.XUANWU, 360f, 17f, 1.1f, false, EnemyPref.HALL, armor = 45f),
+        GHOST("幽魂", BeastType.YINGLONG, 80f, 20f, 1.9f, true, EnemyPref.NEAREST, armor = 0f),
+        BOSS_GHOST_KING("鬼王", BeastType.ZHULONG, 900f, 55f, 1.2f, false, EnemyPref.HALL, armor = 30f),
+        BOSS_NIAN("年兽", BeastType.TAOTIE, 1200f, 65f, 1.25f, false, EnemyPref.HALL, armor = 40f)
     }
 
     data class Festival(
@@ -173,17 +175,8 @@ object DefenseConfig {
 
     // ---------------- 统御值 ----------------
 
-    /** 每只守卫异兽占用的统御值 */
-    fun commandCost(type: BeastType): Int = when (type) {
-        BeastType.NINE_TAIL_FOX -> 2
-        BeastType.QIONGQI -> 3
-        BeastType.TAOTIE -> 4
-        BeastType.XUANWU -> 5
-        BeastType.YINGLONG -> 4
-        BeastType.ZHUQUE -> 4
-        BeastType.ZHULONG -> 5
-        BeastType.BAIZE -> 4
-    }
+    /** 每只守卫异兽占用的统御值 = 人口权重（BeastConfig.housingSpace，总案 3.1/4.1） */
+    fun commandCost(type: BeastType): Int = GameConfig.beastConfig(type).housingSpace
 
     /** 统御值上限，随大殿等级提升 */
     fun commandCap(hallLevel: Int): Int = 8 + 4 * (hallLevel - 1).coerceAtLeast(0)
@@ -262,7 +255,9 @@ object DefenseConfig {
         val atk: Float,
         /** 出场延迟（秒） */
         val spawnDelay: Float,
-        val boss: Boolean = false
+        val boss: Boolean = false,
+        /** 基础护甲（取 EnemyKind.armor） */
+        val armor: Float = kind.armor
     ) {
         val power: Float get() = unitPower(hp, atk)
     }

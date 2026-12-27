@@ -296,7 +296,13 @@ private fun LevelDetailPanel(store: GameStore, id: Int, onClose: () -> Unit) {
                         if (bmp != null) {
                             Image(bitmap = bmp, contentDescription = null, modifier = Modifier.size(28.dp))
                         } else {
-                            Box(Modifier.size(28.dp).background(buildingColor(type), RoundedCornerShape(4.dp)))
+                            // 新建筑无美术素材：色块+首字兜底
+                            Box(Modifier.size(28.dp).background(buildingColor(type), RoundedCornerShape(4.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(GameConfig.buildingConfig(type).name.take(1),
+                                    color = Color.White, fontSize = 13.sp)
+                            }
                         }
                         Text(
                             " ${GameConfig.buildingConfig(type).name} Lv.$level ×${list.size}",

@@ -33,13 +33,16 @@ object EconomyEngine {
 
     fun todayStr(now: Long) = dayFormat.format(Date(now))
 
-    /** 每小时总产量（只算已完成建造的资源建筑）；单位：资源/小时，见 GameConfig.producePerHour */
+    /**
+     * 每小时总产量（单位：资源/小时，见 GameConfig.producePerHour）。
+     * 总案 2.1 升级不停产：升级中照常按已完成等级产出（不跳过 buildStartAt）；
+     * 建造中 level=0 时 producePerHour[-1] 取不到值、产量为 0。
+     */
     fun productionPerHour(state: PlayerState): Resources {
         var jade = 0f
         var wood = 0f
         var dew = 0f
         for (b in state.buildings) {
-            if (b.buildStartAt > 0) continue
             val cfg = GameConfig.buildingConfig(b.type)
             val perHour = cfg.producePerHour.getOrNull(b.level - 1) ?: 0
             when (cfg.produceType) {
@@ -117,15 +120,33 @@ object EconomyEngine {
             takeInt(perHour.jade * hours, 0),
             takeInt(perHour.wood * hours, 1),
             takeInt(perHour.dew * hours, 2)
-        ).capAt(GameConfig.storageCap(state))
+        )
         if (gain.jade > 0 || gain.wood > 0 || gain.dew > 0) {
-            state.resources = (state.resources + gain).capAt(GameConfig.storageCap(state))
+            // 只封顶增量、不没收超容量存量（Resources.addCapped）
+            state.resources = state.resources.addCapped(gain, GameConfig.storageCap(state))
+            mirrorProducerStored(state, gain)
             state.earnedTotal = state.earnedTotal + gain
             bumpTask(state, "collect_jade", gain.jade)
             bumpTask(state, "collect_wood", gain.wood)
             bumpTask(state, "collect_dew", gain.dew)
         }
         state.lastSeenAt = now
+    }
+
+    /**
+     * 产出暂存镜像（总案 2.2/2.3）：产出直接入 resources（不改变现有玩法），
+     * 同时把同量镜像进 producerStored，按各产出建筑 bufferCap 总和封顶、
+     * 且不超过现有 resources；PVP 掠夺按 producerStored 的 50% 计算。
+     * EconomyEngine 小时产出与 DefenseClock 游戏日产出共用此口径，
+     * 调用前须先把 gain 入 resources。
+     */
+    fun mirrorProducerStored(state: PlayerState, gain: Resources) {
+        val mirrored = (state.producerStored + gain).capAt(GameConfig.producerBufferCap(state))
+        state.producerStored = Resources(
+            minOf(mirrored.jade, state.resources.jade),
+            minOf(mirrored.wood, state.resources.wood),
+            minOf(mirrored.dew, state.resources.dew)
+        )
     }
 
     /** 主循环推进：前台在线产出、建造/升级/训练完成、每日刷新、成就检查 */
@@ -153,11 +174,10 @@ object EconomyEngine {
         }
     }
 
+    /** 顺序训练：只按队列顺序完成已到期的队首（后续条目即使到期也等队首先完成） */
     private fun completeTraining(state: PlayerState, now: Long) {
-        val done = state.trainingQueue.filter { it.finishAt <= now }
-        if (done.isEmpty()) return
-        state.trainingQueue.removeAll(done)
-        for (t in done) {
+        while (state.trainingQueue.isNotEmpty() && state.trainingQueue.first().finishAt <= now) {
+            val t = state.trainingQueue.removeAt(0)
             state.beast(t.type).count += 1
             state.trainedTotal += 1
             bumpTask(state, "train_1", 1)
@@ -168,10 +188,17 @@ object EconomyEngine {
     private fun completeBeastUpgrades(state: PlayerState, now: Long) {
         for (bs in state.beasts) {
             if (bs.upgradeStartAt > 0 && now - bs.upgradeStartAt >= bs.upgradeDurationMs) {
-                bs.level += 1
+                if (bs.evolving) {
+                    // 进化完成：星级+1、等级不重置（总案 3.3）
+                    bs.stars += 1
+                    bs.evolving = false
+                    state.evolutionsTotal += 1
+                } else {
+                    bs.level += 1
+                    state.beastUpgradesTotal += 1
+                }
                 bs.upgradeStartAt = 0
                 bs.upgradeDurationMs = 0
-                state.beastUpgradesTotal += 1
             }
         }
     }
@@ -237,35 +264,75 @@ object EconomyEngine {
         return true
     }
 
-    fun upgradeCost(type: BuildingType, level: Int): Resources =
-        GameConfig.buildingConfig(type).cost[level - 1]
+    /**
+     * 从 level 升到 level+1 的造价 = cost[level]（cost[i]=达到 Lv.(i+1) 造价，
+     * fix8 新语义）；满级时钳到最后一项避免越界（canUpgrade 已拦截满级）。
+     */
+    fun upgradeCost(type: BuildingType, level: Int): Resources {
+        val cost = GameConfig.buildingConfig(type).cost
+        return cost[level.coerceIn(0, cost.lastIndex)]
+    }
+
+    /**
+     * 灵韵星盘 15B「聚宝司南」光环内塔升级造价 -12%（fix8 总案）：
+     * 目标为防御塔、且建筑中心距任一座已放置的 15 级 B 分支灵韵星盘
+     * （不含自身）中心 ≤4.5 格时，各资源造价 ×0.88 向下取整；
+     * 否则为原价。多座光环不叠加（只打一次折）。
+     */
+    fun upgradeCost(state: PlayerState, b: BuildingState): Resources {
+        val base = upgradeCost(b.type, b.level)
+        if (!GameConfig.isTower(b.type) || !b.placed()) return base
+        fun center(x: BuildingState): Pair<Float, Float> {
+            val (fw, fh) = GameConfig.footprintOf(x)
+            return (x.gridX + (fw - 1) / 2f) to (x.gridY + (fh - 1) / 2f)
+        }
+        val (cx, cy) = center(b)
+        val inAura = state.buildings.any { o ->
+            o.uid != b.uid && o.type == BuildingType.LINGYUN_DISK &&
+                o.level >= 15 && o.branch == 2 && o.placed() &&
+                kotlin.math.hypot(center(o).first - cx, center(o).second - cy) <= 4.5f
+        }
+        return if (inAura) base * 0.88f else base
+    }
 
     fun canUpgrade(state: PlayerState, b: BuildingState): Boolean {
         val cfg = GameConfig.buildingConfig(b.type)
         return b.buildStartAt == 0L && b.level < cfg.maxLevel &&
-            TestMode.canAfford(state, upgradeCost(b.type, b.level))
+            TestMode.canAfford(state, upgradeCost(state, b))
     }
 
     fun startUpgrade(state: PlayerState, uid: Int, now: Long): Boolean {
         val b = state.buildings.firstOrNull { it.uid == uid } ?: return false
         if (!canUpgrade(state, b)) return false
         val cfg = GameConfig.buildingConfig(b.type)
-        TestMode.spend(state, upgradeCost(b.type, b.level))
+        TestMode.spend(state, upgradeCost(state, b))
         b.buildStartAt = now
-        b.buildDurationMs = cfg.timeSec[b.level - 1] * 1000L
+        // 升级耗时 = timeSec[level]（达到下一等级的耗时，fix8 新语义）
+        b.buildDurationMs = cfg.timeSec[b.level.coerceIn(0, cfg.timeSec.lastIndex)] * 1000L
         return true
     }
 
     // ---------------- 训练 / 养成 ----------------
+
+    /** 麒麟限带校验：营中 + 队列 + 新增麒麟数 ≤ maxQilin（升灵台 15 级为 2） */
+    private fun qilinLimitOk(state: PlayerState, adding: Int): Boolean =
+        state.beast(BeastType.QILIN).count +
+            state.trainingQueue.count { it.type == BeastType.QILIN } + adding <= GameConfig.maxQilin(state)
+
+    /** 单只训练实际耗时(ms)：基础耗时 / (1 + 异兽巢训练加速) */
+    private fun trainDurationMs(state: PlayerState, type: BeastType): Long =
+        Math.round(GameConfig.beastConfig(type).trainSec * 1000.0 / (1.0 + GameConfig.nestTrainAccel(state)))
 
     fun canTrain(state: PlayerState, type: BeastType): Boolean {
         val cfg = GameConfig.beastConfig(type)
         val bs = state.beast(type)
         return GameConfig.isBeastUnlocked(state, type) &&
             bs.upgradeStartAt == 0L &&
-            // 训练产出进兽营：现存 + 队列预留不得超过兽营容量（满营/无兽营不可训练）
-            GameConfig.campBeastTotal(state) + state.trainingQueue.size < GameConfig.campCapacity(state) &&
-            state.trainingQueue.size < GameConfig.trainingQueueCap(state) &&
+            // 人口校验：营人口 + 队列人口 + 新增人口 ≤ 兽营容量，队列人口 ≤ 队列上限
+            GameConfig.campBeastTotal(state) + GameConfig.trainingQueuePopulation(state) +
+                cfg.housingSpace <= GameConfig.campCapacity(state) &&
+            GameConfig.trainingQueuePopulation(state) + cfg.housingSpace <= GameConfig.trainingQueueCap(state) &&
+            (type != BeastType.QILIN || qilinLimitOk(state, 1)) &&
             (TestMode.enabled || state.resources.dew >= cfg.trainDew)
     }
 
@@ -273,21 +340,26 @@ object EconomyEngine {
         if (!canTrain(state, type)) return false
         val cfg = GameConfig.beastConfig(type)
         if (!TestMode.enabled) state.resources = state.resources.with(com.shanhai.tribe.core.model.ResourceType.DEW, state.resources.dew - cfg.trainDew)
-        val duration = cfg.trainSec * 1000L
-        state.trainingQueue.add(TrainingItem(type, now + duration, duration))
+        // 顺序训练：完成时刻在现有队列尾部之后顺延
+        val duration = trainDurationMs(state, type)
+        val tail = maxOf(now, state.trainingQueue.maxOfOrNull { it.finishAt } ?: now)
+        state.trainingQueue.add(TrainingItem(type, tail + duration, duration))
         return true
     }
 
     /**
-     * 批量训练（fix7）：整批校验后一次性入队扣费——全部已解锁、兽营容量
-     * （现存+队列+整批）与队列上限、灵露总额任一不满足整批拒绝不扣费。
-     * 队列内顺序训练：完成时刻在现有队列尾部之后逐个顺延。
+     * 批量训练：整批校验后一次性入队扣费——全部已解锁、兽营人口容量
+     * （营+队列+整批人口）、队列人口上限、麒麟限带、灵露总额任一不满足整批拒绝。
+     * 队列内顺序训练：完成时刻在现有队列尾部之后逐个顺延（耗时含巢训练加速）。
      */
     fun canTrainBatch(state: PlayerState, types: List<BeastType>): Boolean {
         if (types.isEmpty()) return false
         if (types.any { !GameConfig.isBeastUnlocked(state, it) || state.beast(it).upgradeStartAt != 0L }) return false
-        if (GameConfig.campBeastTotal(state) + state.trainingQueue.size + types.size > GameConfig.campCapacity(state)) return false
-        if (state.trainingQueue.size + types.size > GameConfig.trainingQueueCap(state)) return false
+        val batchPop = types.sumOf { GameConfig.beastConfig(it).housingSpace }
+        if (GameConfig.campBeastTotal(state) + GameConfig.trainingQueuePopulation(state) + batchPop >
+            GameConfig.campCapacity(state)) return false
+        if (GameConfig.trainingQueuePopulation(state) + batchPop > GameConfig.trainingQueueCap(state)) return false
+        if (!qilinLimitOk(state, types.count { it == BeastType.QILIN })) return false
         val totalDew = types.sumOf { GameConfig.beastConfig(it).trainDew }
         return TestMode.enabled || state.resources.dew >= totalDew
     }
@@ -300,18 +372,21 @@ object EconomyEngine {
         )
         var tail = maxOf(now, state.trainingQueue.maxOfOrNull { it.finishAt } ?: now)
         for (type in types) {
-            val duration = GameConfig.beastConfig(type).trainSec * 1000L
+            val duration = trainDurationMs(state, type)
             tail += duration
             state.trainingQueue.add(TrainingItem(type, tail, duration))
         }
         return true
     }
 
+    /**
+     * 异兽升级双门控（总案 3.3）：等级 < 星级等级上限（1★4/2★6/3★8/4★9/5★10）
+     * 且 < 升灵台最高等级表；无升灵台时上限为 0、不可升级。
+     */
     fun canUpgradeBeast(state: PlayerState, type: BeastType): Boolean {
         val bs = state.beast(type)
-        val cfg = GameConfig.beastConfig(type)
-        return bs.level < cfg.maxLevel && bs.upgradeStartAt == 0L &&
-            GameConfig.altarLevel(state) >= 1 &&
+        val cap = minOf(GameConfig.starLevelCap(bs.stars), GameConfig.altarMaxBeastLevel(state))
+        return bs.level < cap && bs.upgradeStartAt == 0L &&
             TestMode.canAfford(state, GameConfig.beastUpgradeCost(bs.level))
     }
 
@@ -319,27 +394,40 @@ object EconomyEngine {
         if (!canUpgradeBeast(state, type)) return false
         val bs = state.beast(type)
         TestMode.spend(state, GameConfig.beastUpgradeCost(bs.level))
+        bs.evolving = false
         bs.upgradeStartAt = now
-        bs.upgradeDurationMs = GameConfig.beastUpgradeTimeSec(bs.level) * 1000L
+        // 升级耗时除以升灵台研究速度（总案 3.2）
+        bs.upgradeDurationMs =
+            Math.round(GameConfig.beastUpgradeTimeSec(bs.level) * 1000.0 / GameConfig.altarResearchSpeed(state))
         return true
     }
 
+    /**
+     * 进化门控（总案 3.3）：不再要求满级；升灵台等级 ≥ [3,6,9,12][星级-1]，
+     * 且未满星、当前无升级/进化计时。
+     */
     fun canEvolve(state: PlayerState, type: BeastType): Boolean {
         val bs = state.beast(type)
         val cfg = GameConfig.beastConfig(type)
-        return bs.level >= cfg.maxLevel && bs.stars < cfg.maxStars &&
+        return bs.stars < cfg.maxStars &&
             bs.upgradeStartAt == 0L &&
-            GameConfig.altarLevel(state) >= bs.stars + 1 &&
+            GameConfig.altarLevel(state) >= GameConfig.evolutionAltarReq(bs.stars) &&
             TestMode.canAfford(state, GameConfig.evolutionCost(bs.stars))
     }
 
-    fun evolve(state: PlayerState, type: BeastType): Boolean {
+    /**
+     * 开始进化：扣费并以 upgradeStartAt 计时（evolving=true 区分），
+     * 完成时星级+1、等级不重置（见 completeBeastUpgrades）；
+     * 耗时 = evolutionTimeSec / 升灵台研究速度。
+     */
+    fun evolve(state: PlayerState, type: BeastType, now: Long = System.currentTimeMillis()): Boolean {
         if (!canEvolve(state, type)) return false
         val bs = state.beast(type)
         TestMode.spend(state, GameConfig.evolutionCost(bs.stars))
-        bs.stars += 1
-        bs.level = 1
-        state.evolutionsTotal += 1
+        bs.evolving = true
+        bs.upgradeStartAt = now
+        bs.upgradeDurationMs =
+            Math.round(GameConfig.evolutionTimeSec(bs.stars) * 1000.0 / GameConfig.altarResearchSpeed(state))
         return true
     }
 
@@ -360,13 +448,27 @@ object EconomyEngine {
         return true
     }
 
+    /**
+     * 加速训练：顺序训练只允许加速队首（index 必须为 0）；
+     * 加速后队首立即完成，后续条目 finishAt 整体提前剩余时长。
+     */
     fun accelerateTraining(state: PlayerState, index: Int, now: Long): Boolean {
-        val t = state.trainingQueue.getOrNull(index) ?: return false
+        if (index != 0) return false
+        val t = state.trainingQueue.firstOrNull() ?: return false
         val remaining = (t.finishAt - now).coerceAtLeast(0L)
         val cost = accelerateCost(remaining)
         if (!TestMode.canAfford(state, cost)) return false
         TestMode.spend(state, cost)
-        completeTraining(state, now + remaining + 1)
+        state.trainingQueue.removeAt(0)
+        state.beast(t.type).count += 1
+        state.trainedTotal += 1
+        bumpTask(state, "train_1", 1)
+        bumpTask(state, "train_2", 1)
+        if (remaining > 0 && state.trainingQueue.isNotEmpty()) {
+            state.trainingQueue = state.trainingQueue
+                .map { it.copy(finishAt = it.finishAt - remaining) }
+                .toMutableList()
+        }
         return true
     }
 

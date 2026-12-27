@@ -31,19 +31,34 @@ data class Resources(
     fun capAt(cap: Resources) =
         Resources(minOf(jade, cap.jade), minOf(wood, cap.wood), minOf(dew, cap.dew))
 
+    /**
+     * 只封顶增量、不没收超容量存量（fix8）：当前已超容量（如初始灵玉
+     * 1500 > 基础容量 400、旧档库存）时原样保留，增量不再叠加；
+     * 未超容量时最多涨到容量上限。
+     */
+    fun addCapped(gain: Resources, cap: Resources): Resources {
+        fun one(cur: Int, add: Int, capEach: Int) =
+            if (cur >= capEach) cur else minOf(capEach, cur + add)
+        return Resources(
+            one(jade, gain.jade, cap.jade),
+            one(wood, gain.wood, cap.wood),
+            one(dew, gain.dew, cap.dew)
+        )
+    }
+
     companion object {
         val ZERO = Resources()
     }
 }
 
 /** 异兽兵种 */
-enum class BeastType { NINE_TAIL_FOX, QIONGQI, TAOTIE, XUANWU, YINGLONG, ZHUQUE, ZHULONG, BAIZE }
+enum class BeastType { NINE_TAIL_FOX, QIONGQI, TAOTIE, XUANWU, YINGLONG, ZHUQUE, ZHULONG, BAIZE, HUODAO, QILIN }
 
 /** 技能类型 */
-enum class SkillType { LIFESTEAL, BERSERK, DEVOUR, SHIELD, HEAL, BURN, PIERCE, AURA }
+enum class SkillType { LIFESTEAL, BERSERK, DEVOUR, SHIELD, HEAL, BURN, PIERCE, AURA, SELF_DESTRUCT, HOLY }
 
 /** 建筑类型：大殿/资源/兵营/祭坛/防御塔 */
-enum class BuildingType { TOWN_HALL, JADE_MINE, WOOD_LODGE, DEW_SPRING, BEAST_NEST, ALTAR, BEAST_CAMP, QINGLUAN_TOWER, LEI_DRUM, XUANWU_CANNON }
+enum class BuildingType { TOWN_HALL, JADE_MINE, WOOD_LODGE, DEW_SPRING, BEAST_NEST, ALTAR, BEAST_CAMP, QINGLUAN_TOWER, LEI_DRUM, XUANWU_CANNON, DEW_STORAGE, WOOD_STORAGE, JADE_STORAGE, HANYU_TOWER, YONG_CAMP, CHIZHANG_DING, LINGYUN_DISK }
 
 /** 基地建筑实例（60×60 等距网格摆放） */
 data class BuildingState(
@@ -62,6 +77,8 @@ data class BuildingState(
     var buildStartAt: Long = 0L,
     /** 建造/升级总时长(毫秒)，用于显示进度 */
     var buildDurationMs: Long = 0L,
+    /** 防御塔 15 级分支：0 未选 / 1=A / 2=B（总案 6.2） */
+    var branch: Int = 0,
     // ---- 运行期表现字段：不落盘 ----
     /** 受击闪白/抖动 0..1，受击置 1 后由帧循环衰减 */
     var hitFlash: Float = 0f,
@@ -86,7 +103,9 @@ data class BeastState(
     var count: Int = 0,
     /** 升级开始时间戳，0 表示空闲 */
     var upgradeStartAt: Long = 0L,
-    var upgradeDurationMs: Long = 0L
+    var upgradeDurationMs: Long = 0L,
+    /** true 表示当前 upgradeStartAt 计时是进化（星级+1、等级不重置），false 为升级 */
+    var evolving: Boolean = false
 )
 
 /** 重开保留的待放置建筑（随机保留 20%，等级保留，免费放置） */
@@ -178,6 +197,13 @@ data class PlayerState(
     var retainedUnlocks: MutableSet<BeastType> = mutableSetOf(),
     var defenseWinsTotal: Int = 0,
     // ---- 基地障碍物（fix7；旧存档缺失时读档预置少量） ----
+    /** 防守战败保护盾到期真实时间戳（总案 2.3：8h/14h 阶梯），0 表示无盾 */
+    var shieldUntilAt: Long = 0L,
+    /**
+     * 产出建筑暂存镜像（总案 2.2 暂存上限封顶）：产出照常直接入 resources，
+     * 本字段同步镜像其中「暂存」部分，PVP 掠夺按此 50% 计算（见 GameConfig.lootable）。
+     */
+    var producerStored: Resources = Resources.ZERO,
     var obstacles: MutableList<ObstacleState> = mutableListOf(),
     /** 下次障碍物生成的真实时间戳（约每 2 天一次，离线到期补生成有上限）；0 表示未初始化 */
     var obstacleNextSpawnAt: Long = 0L

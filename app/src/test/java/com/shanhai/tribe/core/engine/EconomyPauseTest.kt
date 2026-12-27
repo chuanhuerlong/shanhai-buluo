@@ -63,12 +63,17 @@ class EconomyPauseTest {
         assertTrue(s.trainingQueue.isEmpty())
         assertEquals(foxBefore + 1, fox.count)
         assertEquals(foxLevel, fox.level) // 异兽升级还剩 5 秒
-        assertTrue(s.resources.jade > 0)
-        assertTrue(s.resources.jade < perHour.jade / 10)
+        // fix8 新产出灵玉 5/h：50 秒在线不足 1 灵玉（旧口径 >0 已过期），
+        // 只断言未超 1 小时量；满 1 小时在线后应恰得 perHour.jade
+        assertTrue(s.resources.jade <= 1)
+        assertTrue(s.resources.jade < perHour.jade)
 
         // 再在线 6 秒：异兽升级完成
         EconomyEngine.tick(s, reopen + 56_000)
         assertEquals(foxLevel + 1, fox.level)
+        // 累计在线满 1 小时：灵玉恰按 5/h 结算（存储容量未封顶此量）
+        EconomyEngine.tick(s, reopen + 3600_000)
+        assertEquals(perHour.jade, s.resources.jade)
     }
 
     @Test

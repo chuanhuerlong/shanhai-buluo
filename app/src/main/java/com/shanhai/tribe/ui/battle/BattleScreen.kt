@@ -327,6 +327,10 @@ private fun DrawScope.drawBattleScene(
     for (u in battle.units.sortedBy { it.gy + it.gx }) {
         drawBattleUnit(u, battleT, tm, context)
     }
+    // 敌方机关俑营木石甲士（fix8：此前只参与战斗不绘制，玩家看不见拦截者）
+    for (d in battle.defenders.filter { !it.dead }.sortedBy { it.gy + it.gx }) {
+        drawBattleDefender(d, tm, context)
+    }
     for (p in battle.projectiles) {
         drawCircle(Color(0xFFFFE082), radius = 5f, center = Offset(p.x, p.y))
         drawCircle(Color(0x88FFE082), radius = 10f, center = Offset(p.x, p.y))
@@ -493,6 +497,30 @@ private fun DrawScope.drawBattleUnit(u: BattleEngine.Unit, battleT: Float, tm: T
     drawUiBarWorld(hpBarImg, u.x, u.y - lift - 92f, 48f, 12f, (u.hp / u.maxHp).coerceIn(0f, 1f))
 }
 
+/** 木石甲士：石青色块 + 「甲/巨」字 + 血条（巨灵为 15A 合体，体型放大） */
+private fun DrawScope.drawBattleDefender(d: BattleEngine.Unit, tm: TextMeasurer, context: Context) {
+    val w = if (d.isGiant) 62f else 40f
+    val h = if (d.isGiant) 74f else 50f
+    drawCircle(Color(0x33000000), radius = w * 0.42f, center = Offset(d.x, d.y + 12f))
+    drawRoundRect(
+        if (d.hitFlash > 0f) Color(0xFFB8C4C9) else Color(0xFF5E737C),
+        topLeft = Offset(d.x - w / 2f, d.y - h + 12f),
+        size = Size(w, h),
+        cornerRadius = CornerRadius(8f)
+    )
+    drawRoundRect(
+        Color(0xFF2E3B42),
+        topLeft = Offset(d.x - w / 2f, d.y - h + 12f),
+        size = Size(w, h),
+        cornerRadius = CornerRadius(8f),
+        style = Stroke(2.5f)
+    )
+    drawWorldText(tm, if (d.isGiant) "巨" else "甲", d.x, d.y - h / 2f, if (d.isGiant) 24.sp else 17.sp, Color.White, true)
+    if (d.shield > 0f) drawCircle(C.DEW, radius = w * 0.62f, center = Offset(d.x, d.y - h / 2f + 12f), style = Stroke(2.5f))
+    val hpBarImg = ArtAssets.ui(context, "hp_bar")
+    drawUiBarWorld(hpBarImg, d.x, d.y - h - 6f, 48f, 12f, (d.hp / d.maxHp).coerceIn(0f, 1f))
+}
+
 private fun battleCell(cx: Float, cy: Float): Path = Path().apply {
     moveTo(cx, cy - GameConfig.BATTLE_TILE_H / 2f)
     lineTo(cx + GameConfig.BATTLE_TILE_W / 2f, cy)
@@ -559,7 +587,7 @@ private fun DeployTray(
                             color = if (can) C.GOLD else C.TEXT_DIM, fontSize = 8.sp, maxLines = 1
                         )
                         Text(
-                            if (!unlocked) "未解锁" else "露${cfg.trainDew}·存${bs.count}",
+                            if (!unlocked) "未解锁" else "露${cfg.trainDew}·存${bs.count}·人口${cfg.housingSpace}",
                             color = if (can) C.DEW else C.TEXT_DIM, fontSize = 8.sp, maxLines = 1
                         )
                     }

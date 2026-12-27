@@ -44,6 +44,8 @@ fun beastColor(t: BeastType) = when (t) {
     BeastType.ZHUQUE -> Color(0xFFE85A5A)
     BeastType.ZHULONG -> Color(0xFFD8A83B)
     BeastType.BAIZE -> Color(0xFFB8C8D8)
+    BeastType.HUODAO -> Color(0xFFD8542E)
+    BeastType.QILIN -> Color(0xFFE8C56B)
 }
 
 fun beastChar(t: BeastType) = when (t) {
@@ -55,6 +57,8 @@ fun beastChar(t: BeastType) = when (t) {
     BeastType.ZHUQUE -> "雀"
     BeastType.ZHULONG -> "烛"
     BeastType.BAIZE -> "泽"
+    BeastType.HUODAO -> "祸"
+    BeastType.QILIN -> "麟"
 }
 
 fun buildingColor(t: BuildingType) = when (t) {
@@ -68,4 +72,11 @@ fun buildingColor(t: BuildingType) = when (t) {
     BuildingType.QINGLUAN_TOWER -> Color(0xFF8FA8B8)
     BuildingType.LEI_DRUM -> Color(0xFFC8C05A)
     BuildingType.XUANWU_CANNON -> Color(0xFF7A6A8C)
+    BuildingType.DEW_STORAGE -> Color(0xFF3E7CB8)
+    BuildingType.WOOD_STORAGE -> Color(0xFF5A8C4A)
+    BuildingType.JADE_STORAGE -> Color(0xFF2E9E7B)
+    BuildingType.HANYU_TOWER -> Color(0xFF9FD4E8)
+    BuildingType.YONG_CAMP -> Color(0xFFA87C50)
+    BuildingType.CHIZHANG_DING -> Color(0xFFB84A3A)
+    BuildingType.LINGYUN_DISK -> Color(0xFF7A6AC8)
 }

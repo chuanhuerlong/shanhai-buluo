@@ -106,7 +106,7 @@ fun DefenseScreen(store: GameStore) {
                 )
                 Text(
                     "兽潮剩余 ${engine.enemiesRemaining}/${engine.totalEnemies}　" +
-                        "统御 ${engine.commandUsed()}/${engine.commandCap}　" +
+                        "统御(人口) ${engine.commandUsed()}/${engine.commandCap}　" +
                         "时间 ${engine.timeLeft.toInt()}s",
                     color = C.TEXT, fontSize = 13.sp
                 )
@@ -127,7 +127,8 @@ fun DefenseScreen(store: GameStore) {
                             val unlocked = GameConfig.isBeastUnlocked(store.state, type)
                             if (!unlocked && count <= 0) continue
                             val cfg = GameConfig.beastConfig(type)
-                            val cost = DefenseConfig.commandCost(type)
+                            // 统御按人口计：每只守卫占 housingSpace 点统御
+                            val cost = cfg.housingSpace
                             val enabled = engine.canDeploy(type)
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
@@ -145,7 +146,7 @@ fun DefenseScreen(store: GameStore) {
                                         fontSize = 13.sp, maxLines = 1
                                     )
                                     Text(
-                                        "池中 $count · 统御 $cost",
+                                        "池中 $count · 人口$cost",
                                         color = when {
                                             selected == type -> C.INK
                                             enabled -> C.TEXT_DIM

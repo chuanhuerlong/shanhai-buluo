@@ -153,8 +153,14 @@ object DefenseClock {
                 (perHour.wood * hours).toInt(),
                 (perHour.dew * hours).toInt()
             )
-            state.resources = (state.resources + gained).capAt(GameConfig.storageCap(state))
+            // 只封顶增量、不没收超容量存量（初始灵玉 1500 > 基础容量 400）
+            state.resources = state.resources.addCapped(gained, GameConfig.storageCap(state))
+            // 游戏日产出同样镜像暂存（与 EconomyEngine 小时产出同一口径）
+            EconomyEngine.mirrorProducerStored(state, gained)
             state.earnedTotal = state.earnedTotal + gained
+            EconomyEngine.bumpTask(state, "collect_jade", gained.jade)
+            EconomyEngine.bumpTask(state, "collect_wood", gained.wood)
+            EconomyEngine.bumpTask(state, "collect_dew", gained.dew)
             state.lastProductionDayIndex = curIdx
         }
 

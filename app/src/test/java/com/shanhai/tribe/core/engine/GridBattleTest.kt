@@ -16,7 +16,8 @@ class GridBattleTest {
 
     private fun state(): PlayerState {
         val s = PlayerState()
-        s.buildings.add(BuildingState(uid = 1, type = BuildingType.BEAST_NEST, level = 6))
+        // fix8 解锁上调（应龙7/朱雀8/烛龙11/麒麟15）：fixture 巢升至 15 级全解锁
+        s.buildings.add(BuildingState(uid = 1, type = BuildingType.BEAST_NEST, level = 15))
         for (t in BeastType.entries) s.beast(t).count = 20
         return s
     }
@@ -79,20 +80,32 @@ class GridBattleTest {
     }
 
     @Test
-    fun qingluan_only_hits_air_and_xuangui_only_hits_ground() {
+    fun qingluan_hits_air_and_ground_and_xuangui_only_hits_ground() {
         val qing = engine(
             listOf(
                 GameConfig.EnemySpawn(BuildingType.QINGLUAN_TOWER, 1, 8, 8),
                 GameConfig.EnemySpawn(BuildingType.TOWN_HALL, 1, 8, 14)
             )
         )
+        // fix8 总案：青鸾对空地（旧口径仅对空已过期）；空地分开两场断言，
+        // 同场时塔先打近者，3 秒内另一方未必受伤
         assertTrue(qing.deploy(BeastType.NINE_TAIL_FOX, 5, 8))
-        assertTrue(qing.deploy(BeastType.YINGLONG, 8, 5))
+        // 先抓引用：青鸾 42 伤/0.5s，九尾 90 血 3 秒内可能阵亡被移除
+        val ground = qing.units.first { it.type == BeastType.NINE_TAIL_FOX }
         qing.startCombat()
         repeat(180) { qing.tick(1f / 60f) }
-        val ground = qing.units.first { it.type == BeastType.NINE_TAIL_FOX }
-        val air = qing.units.first { it.type == BeastType.YINGLONG }
-        assertEquals(ground.maxHp, ground.hp, 0.001f)
+        assertTrue(ground.hp < ground.maxHp)
+
+        val qingAir = engine(
+            listOf(
+                GameConfig.EnemySpawn(BuildingType.QINGLUAN_TOWER, 1, 8, 8),
+                GameConfig.EnemySpawn(BuildingType.TOWN_HALL, 1, 8, 14)
+            )
+        )
+        assertTrue(qingAir.deploy(BeastType.YINGLONG, 8, 5))
+        val air = qingAir.units.first { it.type == BeastType.YINGLONG }
+        qingAir.startCombat()
+        repeat(180) { qingAir.tick(1f / 60f) }
         assertTrue(air.hp < air.maxHp)
 
         val xuan = engine(
@@ -103,10 +116,10 @@ class GridBattleTest {
         )
         assertTrue(xuan.deploy(BeastType.TAOTIE, 5, 8))
         assertTrue(xuan.deploy(BeastType.YINGLONG, 8, 5))
-        xuan.startCombat()
-        repeat(180) { xuan.tick(1f / 60f) }
         val tank = xuan.units.first { it.type == BeastType.TAOTIE }
         val flyer = xuan.units.first { it.type == BeastType.YINGLONG }
+        xuan.startCombat()
+        repeat(180) { xuan.tick(1f / 60f) }
         assertTrue(tank.hp < tank.maxHp)
         assertEquals(flyer.maxHp, flyer.hp, 0.001f)
     }
@@ -184,7 +197,8 @@ class GridBattleTest {
         assertNotNull(r)
         r!!
         assertTrue(r.won)
-        val base = Resources(800, 320, 720)
+        // fix8 新产出战利品：矿Lv2玉8/h、林Lv1木20/h、泉Lv3露45/h，各×2h
+        val base = Resources(16, 40, 90)
         val bonus = base * GameConfig.BATTLE_HALL_LOOT_BONUS
         assertEquals(base + bonus, r.reward)
         assertEquals(bonus, r.hallBonus)

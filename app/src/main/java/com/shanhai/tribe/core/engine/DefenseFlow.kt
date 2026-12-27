@@ -89,18 +89,25 @@ object DefenseFlow {
      * 不能用当前日期推导）；缺省按当前日期（兼容旧调用）。
      * 锁定预算只在本场正是锁定对象时清除，不影响已为下一场锁定的预算。
      */
+    /**
+     * 返回本次授予的战后护盾小时数（0=未授予）：按总案 2.3，建筑损失>=70%或守军全灭
+     * 14h，建筑损失>=30%或守军阵亡>=50% 8h，写入 state.shieldUntilAt
+     * （GameConfig.applyDefenseShield，取较晚者不缩短已有盾）。
+     */
     fun applyVictory(
         state: PlayerState,
         result: DefenseEngine.DefenseResult,
-        festivalKey: Int = defendedKey(state.calendarYear, state.calendarDay)
-    ) {
+        festivalKey: Int = defendedKey(state.calendarYear, state.calendarDay),
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
         require(result.won) { "applyVictory 只处理守住结算" }
         val destroyed = result.destroyedUids.toSet()
         state.buildings.removeAll { it.uid in destroyed }
         for ((type, count) in result.survivors) {
             state.beast(type).count += count
         }
-        state.resources = (state.resources + result.reward).capAt(GameConfig.storageCap(state))
+        // 只封顶增量、不没收超容量存量（初始灵玉 1500 > 基础容量 400）
+        state.resources = state.resources.addCapped(result.reward, GameConfig.storageCap(state))
         state.earnedTotal = state.earnedTotal + result.reward
         state.defenseWinsTotal += 1
         state.defendedKeys.add(festivalKey)
@@ -113,6 +120,10 @@ object DefenseFlow {
             state.lockedWaveFestival = ""
             state.lockedWaveKey = 0
         }
+        // 战后保护盾：守卫战死永久消失，防车轮战清光兽营（总案 2.3）
+        return GameConfig.applyDefenseShield(
+            state, result.destroyedRatio, result.guardLossRatio, nowMs
+        )
     }
 
     /**

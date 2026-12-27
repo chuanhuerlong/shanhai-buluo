@@ -31,10 +31,11 @@ class MovePlaceTest {
         assertEquals(1, GameConfig.buildingMaxCount(BuildingType.TOWN_HALL, 10))
         assertEquals(1, GameConfig.buildingMaxCount(BuildingType.BEAST_NEST, 10))
         assertEquals(1, GameConfig.buildingMaxCount(BuildingType.ALTAR, 10))
-        // 资源建筑：1 + hallLevel/2
+        // fix8 总案：产出建筑各 1（旧式 1+hallLevel/2 已过期），存储建筑各 2
         assertEquals(1, GameConfig.buildingMaxCount(BuildingType.JADE_MINE, 1))
-        assertEquals(3, GameConfig.buildingMaxCount(BuildingType.JADE_MINE, 4))
-        assertEquals(6, GameConfig.buildingMaxCount(BuildingType.JADE_MINE, 10))
+        assertEquals(1, GameConfig.buildingMaxCount(BuildingType.JADE_MINE, 4))
+        assertEquals(1, GameConfig.buildingMaxCount(BuildingType.JADE_MINE, 10))
+        assertEquals(2, GameConfig.buildingMaxCount(BuildingType.JADE_STORAGE, 10))
         // 防御塔：2 + (hallLevel-1)/2
         assertEquals(2, GameConfig.buildingMaxCount(BuildingType.QINGLUAN_TOWER, 1))
         assertEquals(3, GameConfig.buildingMaxCount(BuildingType.QINGLUAN_TOWER, 3))
@@ -114,7 +115,7 @@ class MovePlaceTest {
     fun buildCompletesToLevelOne() {
         // 新建：施工中 level=0，完成后恰为 Lv.1（回归：曾误变 Lv.2）
         val s = stateWith(b(1, BuildingType.TOWN_HALL, 18, 20))
-        s.resources = Resources(5000, 5000, 0)
+        s.resources = Resources(5000, 5000, 5000) // fix8 升灵台建造耗灵露 375
         val now = 1_000_000L
         assertTrue(EconomyEngine.startBuild(s, BuildingType.ALTAR, 0, 0, now))
         val built = s.buildings.first { it.type == BuildingType.ALTAR }

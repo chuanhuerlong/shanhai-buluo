@@ -124,13 +124,13 @@ class DefenseTest {
     @Test
     fun deploy_guard_respects_pool_and_command() {
         val s = baseState()
-        // 新档池中 2 只九尾狐（统御 2/只，大殿 1 级上限 8）
+        // 新档池中 2 只九尾狐（fix8 统御按人口计：九尾狐人口 1，大殿 1 级上限 8）
         assertEquals(2, s.beast(BeastType.NINE_TAIL_FOX).count)
         val engine = DefenseEngine(s, DefenseConfig.festivalById("yuanxiao")!!, budget = 55f)
         assertTrue(engine.canDeploy(BeastType.NINE_TAIL_FOX))
         assertTrue(engine.deployGuard(BeastType.NINE_TAIL_FOX, 10, 10))
         assertEquals(1, s.beast(BeastType.NINE_TAIL_FOX).count)
-        assertEquals(2, engine.commandUsed())
+        assertEquals(1, engine.commandUsed())
         // 建筑占位上不能部署（大殿在 28,30 占 4×4）
         assertFalse(engine.deployGuard(BeastType.NINE_TAIL_FOX, 29, 31))
         // 池中没训练的异兽不能派
@@ -141,7 +141,7 @@ class DefenseTest {
         var deployed = 1
         while (engine.deployGuard(BeastType.NINE_TAIL_FOX, 5 + deployed, 5)) deployed++
         assertTrue(engine.commandUsed() <= engine.commandCap)
-        assertEquals(4, deployed) // 8 统御 / 每只 2 = 4 只
+        assertEquals(8, deployed) // 8 统御 / 每只人口 1 = 8 只
     }
 
     // ---------------- 重开 20% 折算 ----------------

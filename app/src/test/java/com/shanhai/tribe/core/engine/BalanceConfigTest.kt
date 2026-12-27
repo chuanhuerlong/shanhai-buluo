@@ -1,0 +1,339 @@
+package com.shanhai.tribe.core.engine
+
+import com.shanhai.tribe.core.config.GameConfig
+import com.shanhai.tribe.core.model.BeastType
+import com.shanhai.tribe.core.model.BuildingState
+import com.shanhai.tribe.core.model.BuildingType
+import com.shanhai.tribe.core.model.PlayerState
+import com.shanhai.tribe.core.model.Resources
+import com.shanhai.tribe.core.model.SkillType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * fix8-A 全局数值平衡总案（定稿版）抽查：
+ * 资源/存储表、七塔面板、异兽人口护甲、容量/队列/统御公式、
+ * 升级进化双门控、青鸾 vs 九尾四阶段 TTK、训练人口校验与队首加速。
+ */
+class BalanceConfigTest {
+
+    private var uid = 1
+    private fun stateWith(vararg buildings: Pair<BuildingType, Int>): PlayerState {
+        val s = PlayerState()
+        s.resources = Resources(999_999, 999_999, 999_999)
+        for ((type, level) in buildings) {
+            s.buildings.add(BuildingState(uid++, type, level, gridX = 0, gridY = 0))
+        }
+        for (t in BeastType.entries) s.beast(t)
+        return s
+    }
+
+    @Test
+    fun all_buildings_max_level_15_and_cost_semantics() {
+        for ((type, cfg) in GameConfig.BUILDINGS) {
+            assertEquals("$type maxLevel", 15, cfg.maxLevel)
+            assertEquals("$type cost size", 15, cfg.cost.size)
+            assertEquals("$type timeSec size", 15, cfg.timeSec.size)
+            assertEquals("$type hp size", 15, cfg.hp.size)
+        }
+        // cost[i]=达到 Lv.(i+1) 造价：建造=cost[0]，升 1→2=cost[1]
+        assertEquals(Resources(0, 150, 0), EconomyEngine.buildCost(BuildingType.QINGLUAN_TOWER))
+        assertEquals(Resources(0, 300, 0), EconomyEngine.upgradeCost(BuildingType.QINGLUAN_TOWER, 1))
+        assertEquals(Resources(2400, 9000, 0), EconomyEngine.upgradeCost(BuildingType.QINGLUAN_TOWER, 4))
+        assertEquals(Resources(60000, 200000, 0), EconomyEngine.upgradeCost(BuildingType.QINGLUAN_TOWER, 14))
+        // 寒玉/灵韵主耗灵露，赤瘴专用表
+        assertEquals(Resources(0, 0, 150), EconomyEngine.buildCost(BuildingType.HANYU_TOWER))
+        assertEquals(Resources(20, 90, 0), EconomyEngine.buildCost(BuildingType.CHIZHANG_DING))
+        assertEquals(Resources(60000, 120000, 0), EconomyEngine.upgradeCost(BuildingType.CHIZHANG_DING, 14))
+    }
+
+    @Test
+    fun resource_and_storage_tables_spot_check() {
+        val spring = GameConfig.buildingConfig(BuildingType.DEW_SPRING)
+        val mine = GameConfig.buildingConfig(BuildingType.JADE_MINE)
+        // 产出 Lv.1/5/15（露/木同表，玉单表）
+        assertEquals(20, spring.producePerHour[0]); assertEquals(90, spring.producePerHour[4])
+        assertEquals(700, spring.producePerHour[14])
+        assertEquals(5, mine.producePerHour[0]); assertEquals(25, mine.producePerHour[4])
+        assertEquals(200, mine.producePerHour[14])
+        // 暂存上限 Lv.1/5/15
+        assertEquals(160, spring.bufferCap[0]); assertEquals(800, spring.bufferCap[4])
+        assertEquals(7000, spring.bufferCap[14])
+        assertEquals(40, mine.bufferCap[0]); assertEquals(2000, mine.bufferCap[14])
+        // 存储单座容量 Lv.1/5/15
+        val dewStore = GameConfig.buildingConfig(BuildingType.DEW_STORAGE)
+        val jadeStore = GameConfig.buildingConfig(BuildingType.JADE_STORAGE)
+        assertEquals(1500, dewStore.storageCapEach[0]); assertEquals(12000, dewStore.storageCapEach[4])
+        assertEquals(200000, dewStore.storageCapEach[14])
+        assertEquals(400, jadeStore.storageCapEach[0]); assertEquals(60000, jadeStore.storageCapEach[14])
+        // 资源建筑造价/耗时：Lv.1 木60/30s，Lv.5 木950+玉100/35min，Lv.15 木18500+玉2200/26h
+        assertEquals(Resources(0, 60, 0), spring.cost[0]); assertEquals(30, spring.timeSec[0])
+        assertEquals(Resources(100, 950, 0), spring.cost[4]); assertEquals(2100, spring.timeSec[4])
+        assertEquals(Resources(2200, 18500, 0), spring.cost[14]); assertEquals(93600, spring.timeSec[14])
+        // 存储造价约 1.25x：Lv.1 木80，Lv.5 木1190+玉120，Lv.15 木23120+玉2750
+        assertEquals(Resources(0, 80, 0), dewStore.cost[0])
+        assertEquals(Resources(120, 1190, 0), dewStore.cost[4])
+        assertEquals(Resources(2750, 23120, 0), dewStore.cost[14])
+    }
+
+    @Test
+    fun storage_cap_from_storage_buildings_not_hall() {
+        val s = stateWith(BuildingType.TOWN_HALL to 15)
+        assertEquals(Resources(400, 1500, 1500), GameConfig.storageCap(s))
+        s.buildings.add(BuildingState(uid++, BuildingType.DEW_STORAGE, 5, gridX = 0, gridY = 0))
+        s.buildings.add(BuildingState(uid++, BuildingType.DEW_STORAGE, 1, gridX = 0, gridY = 0))
+        s.buildings.add(BuildingState(uid++, BuildingType.JADE_STORAGE, 0, gridX = 0, gridY = 0))
+        val cap = GameConfig.storageCap(s)
+        assertEquals(1500 + 12000 + 1500, cap.dew)
+        assertEquals(400, cap.jade) // 建造中 level=0 不计
+        // 数量上限：产出各 1、存储各 2、塔保留旧式
+        assertEquals(1, GameConfig.buildingMaxCount(BuildingType.DEW_SPRING, 15))
+        assertEquals(2, GameConfig.buildingMaxCount(BuildingType.DEW_STORAGE, 1))
+        assertEquals(2 + 7, GameConfig.buildingMaxCount(BuildingType.QINGLUAN_TOWER, 15))
+    }
+
+    @Test
+    fun seven_towers_spot_check() {
+        fun cfg(t: BuildingType) = GameConfig.buildingConfig(t)
+        // Lv.1 / Lv.15 HP 与攻击（总案 5.2）
+        assertEquals(220, cfg(BuildingType.QINGLUAN_TOWER).hp[0])
+        assertEquals(1265, cfg(BuildingType.QINGLUAN_TOWER).hp[14])
+        assertEquals(42, cfg(BuildingType.QINGLUAN_TOWER).damage[0])
+        assertEquals(242, cfg(BuildingType.QINGLUAN_TOWER).damage[14])
+        assertEquals(1495, cfg(BuildingType.LEI_DRUM).hp[14])
+        assertEquals(356, cfg(BuildingType.LEI_DRUM).damage[14])
+        assertEquals(1840, cfg(BuildingType.XUANWU_CANNON).hp[14])
+        assertEquals(1035, cfg(BuildingType.XUANWU_CANNON).damage[14])
+        assertEquals(1438, cfg(BuildingType.HANYU_TOWER).hp[14])
+        assertEquals(161, cfg(BuildingType.HANYU_TOWER).damage[14])
+        // 机关俑营：本体 HP 400→2300，甲士 HP 260→1495、攻击 24→138
+        assertEquals(400, cfg(BuildingType.YONG_CAMP).hp[0])
+        assertEquals(2300, cfg(BuildingType.YONG_CAMP).hp[14])
+        assertEquals(260, cfg(BuildingType.YONG_CAMP).summonHp[0])
+        assertEquals(1495, cfg(BuildingType.YONG_CAMP).summonHp[14])
+        assertEquals(138, cfg(BuildingType.YONG_CAMP).damage[14])
+        assertEquals(1610, cfg(BuildingType.CHIZHANG_DING).hp[14])
+        assertEquals(184, cfg(BuildingType.CHIZHANG_DING).damage[14])
+        assertEquals(1380, cfg(BuildingType.LINGYUN_DISK).hp[14])
+        // 对空规则（总案 5.1）
+        assertTrue(cfg(BuildingType.QINGLUAN_TOWER).canHitAir)
+        assertTrue(cfg(BuildingType.LEI_DRUM).canHitAir)
+        assertTrue(cfg(BuildingType.HANYU_TOWER).canHitAir)
+        assertFalse(cfg(BuildingType.XUANWU_CANNON).canHitAir)
+        assertFalse(cfg(BuildingType.YONG_CAMP).canHitAir)
+        assertFalse(cfg(BuildingType.CHIZHANG_DING).canHitAir)
+        // 射程/溅射
+        assertEquals(6f, cfg(BuildingType.QINGLUAN_TOWER).rangeCells, 0.001f)
+        assertEquals(8f, cfg(BuildingType.XUANWU_CANNON).rangeCells, 0.001f)
+        assertEquals(1.8f, cfg(BuildingType.LEI_DRUM).splashCells, 0.001f)
+        assertEquals(3f, cfg(BuildingType.HANYU_TOWER).splashCells, 0.001f)
+    }
+
+    @Test
+    fun beast_table_housing_armor_unlock() {
+        fun cfg(t: BeastType) = GameConfig.beastConfig(t)
+        assertEquals(10, GameConfig.BEASTS.size)
+        // 人口 / 护甲 / 解锁（总案 4.1）
+        val expect = mapOf(
+            BeastType.NINE_TAIL_FOX to Triple(1, 0f, 1),
+            BeastType.QIONGQI to Triple(2, 15f, 2),
+            BeastType.TAOTIE to Triple(4, 35f, 3),
+            BeastType.BAIZE to Triple(3, 10f, 4),
+            BeastType.XUANWU to Triple(6, 60f, 5),
+            BeastType.YINGLONG to Triple(4, 20f, 7),
+            BeastType.ZHUQUE to Triple(4, 5f, 8),
+            BeastType.HUODAO to Triple(3, 10f, 10),
+            BeastType.ZHULONG to Triple(5, 5f, 11),
+            BeastType.QILIN to Triple(8, 45f, 15)
+        )
+        for ((type, e) in expect) {
+            assertEquals("$type housing", e.first, cfg(type).housingSpace)
+            assertEquals("$type armor", e.second, cfg(type).armor, 0.001f)
+            assertEquals("$type unlock", e.third, cfg(type).unlockNestLevel)
+        }
+        assertTrue(cfg(BeastType.TAOTIE).isHeavy)
+        assertTrue(cfg(BeastType.XUANWU).isHeavy)
+        assertTrue(cfg(BeastType.QILIN).isHeavy)
+        assertFalse(cfg(BeastType.YINGLONG).isHeavy)
+        // 技能百分比口径与新技能类型
+        assertEquals(0.30f, cfg(BeastType.NINE_TAIL_FOX).skillParam, 0.001f)
+        assertEquals(0.20f, cfg(BeastType.XUANWU).skillParam, 0.001f)
+        assertEquals(0.12f, cfg(BeastType.YINGLONG).skillParam, 0.001f)
+        assertEquals(0.22f, cfg(BeastType.ZHUQUE).skillParam, 0.001f)
+        assertEquals(6.5f, cfg(BeastType.HUODAO).skillParam, 0.001f)
+        assertEquals(SkillType.SELF_DESTRUCT, cfg(BeastType.HUODAO).skill)
+        assertEquals(SkillType.HOLY, cfg(BeastType.QILIN).skill)
+        // 异兽巢解锁表与配置一致
+        val nest = GameConfig.buildingConfig(BuildingType.BEAST_NEST)
+        assertEquals(listOf(BeastType.BAIZE), nest.unlockBeasts[3])
+        assertEquals(listOf(BeastType.HUODAO), nest.unlockBeasts[9])
+        assertEquals(listOf(BeastType.QILIN), nest.unlockBeasts[14])
+    }
+
+    @Test
+    fun capacity_queue_command_formulas() {
+        val s = stateWith(
+            BuildingType.TOWN_HALL to 15, BuildingType.BEAST_NEST to 15,
+            BuildingType.BEAST_CAMP to 15, BuildingType.ALTAR to 15
+        )
+        assertEquals(150, GameConfig.campCapacity(s))
+        assertEquals(160, GameConfig.trainingQueueCap(s))
+        assertEquals(64, GameConfig.commandCap(s))
+        assertEquals(0.60f, GameConfig.nestTrainAccel(s), 0.001f)
+        val s1 = stateWith(
+            BuildingType.TOWN_HALL to 1, BuildingType.BEAST_NEST to 1,
+            BuildingType.BEAST_CAMP to 1, BuildingType.ALTAR to 1
+        )
+        assertEquals(10, GameConfig.campCapacity(s1))
+        assertEquals(20, GameConfig.trainingQueueCap(s1))
+        assertEquals(8, GameConfig.commandCap(s1))
+        assertEquals(0f, GameConfig.nestTrainAccel(s1), 0.001f)
+        // 无巢队列上限为 0
+        assertEquals(0, GameConfig.trainingQueueCap(stateWith(BuildingType.TOWN_HALL to 1)))
+        // 人口占用 vs 只数
+        s.beast(BeastType.XUANWU).count = 2
+        s.beast(BeastType.NINE_TAIL_FOX).count = 3
+        assertEquals(2 * 6 + 3, GameConfig.campBeastTotal(s))
+        assertEquals(5, GameConfig.campBeastCount(s))
+    }
+
+    @Test
+    fun beast_upgrade_evolution_gating_and_costs() {
+        // 升级公式抽查（总案 3.3）
+        assertEquals(Resources(0, 0, 150), GameConfig.beastUpgradeCost(1))
+        assertEquals(Resources(0, 0, 5000), GameConfig.beastUpgradeCost(9))
+        assertEquals(900, GameConfig.beastUpgradeTimeSec(1))
+        assertEquals(38655, GameConfig.beastUpgradeTimeSec(9))
+        assertEquals(Resources(450, 800, 1200), GameConfig.evolutionCost(1))
+        assertEquals(Resources(18000, 36000, 48000), GameConfig.evolutionCost(4))
+        assertEquals(14400, GameConfig.evolutionTimeSec(1))
+        assertEquals(172800, GameConfig.evolutionTimeSec(4))
+        // 星级等级上限
+        assertEquals(4, GameConfig.starLevelCap(1)); assertEquals(6, GameConfig.starLevelCap(2))
+        assertEquals(8, GameConfig.starLevelCap(3)); assertEquals(9, GameConfig.starLevelCap(4))
+        assertEquals(10, GameConfig.starLevelCap(5))
+
+        val s = stateWith(BuildingType.ALTAR to 1, BuildingType.BEAST_NEST to 1, BuildingType.BEAST_CAMP to 1)
+        val fox = s.beast(BeastType.NINE_TAIL_FOX)
+        fox.level = 4
+        assertFalse("1★ 上限 Lv.4", EconomyEngine.canUpgradeBeast(s, BeastType.NINE_TAIL_FOX))
+        // 进化不再要求满级，但升灵台需 Lv.3
+        assertFalse(EconomyEngine.canEvolve(s, BeastType.NINE_TAIL_FOX))
+        s.buildings.first { it.type == BuildingType.ALTAR }.level = 3
+        fox.level = 2
+        assertTrue("未满级可进化", EconomyEngine.canEvolve(s, BeastType.NINE_TAIL_FOX))
+        assertTrue(EconomyEngine.evolve(s, BeastType.NINE_TAIL_FOX, 1000L))
+        assertTrue(fox.evolving)
+        assertEquals(1, fox.stars) // 计时完成前不升星
+        EconomyEngine.tick(s, 1000L + fox.upgradeDurationMs + 1)
+        assertEquals(2, fox.stars)
+        assertEquals(2, fox.level) // 等级不重置
+        assertFalse(fox.evolving)
+        // 升灵台科技
+        s.buildings.first { it.type == BuildingType.ALTAR }.level = 5
+        assertEquals(1.05f, GameConfig.altarTechHpBonus(s), 0.001f)
+        assertEquals(1f, GameConfig.splashDamageTakenMul(s), 0.001f)
+        s.buildings.first { it.type == BuildingType.ALTAR }.level = 15
+        assertEquals(0.85f, GameConfig.splashDamageTakenMul(s), 0.001f)
+        assertEquals(2, GameConfig.maxQilin(s))
+    }
+
+    @Test
+    fun qingluan_vs_fox_ttk_four_stages() {
+        val tower = GameConfig.buildingConfig(BuildingType.QINGLUAN_TOWER)
+        val fox = GameConfig.beastConfig(BeastType.NINE_TAIL_FOX)
+        // 四阶段：塔 Lv.1/5/10/15 vs 九尾 Lv.1/1★、Lv.5/2★、Lv.8/3★、Lv.10/5★
+        // TTK = HP / (单发/攻间隔)，九尾护甲 0 无减伤（不含连珠羽/追风诀期望加成）
+        val stages = listOf(
+            Triple(1, 1, 1), Triple(5, 5, 2), Triple(10, 8, 3), Triple(15, 10, 5)
+        )
+        for ((towerLv, foxLv, foxStars) in stages) {
+            val dps = tower.damage[towerLv - 1] / tower.atkInterval
+            val ttk = fox.hp(foxLv, foxStars) / dps
+            assertTrue("塔Lv$towerLv TTK=$ttk 应在 0.8~1.2s", ttk in 0.8f..1.2f)
+        }
+    }
+
+    @Test
+    fun training_population_and_qilin_limit() {
+        val s = stateWith(
+            BuildingType.TOWN_HALL to 15, BuildingType.BEAST_NEST to 15,
+            BuildingType.BEAST_CAMP to 1, BuildingType.ALTAR to 1
+        )
+        // 兽营 Lv.1 容量 10 人口：玄武 6 人口可训 1 只，第 2 只超容量
+        assertTrue(EconomyEngine.canTrain(s, BeastType.XUANWU))
+        assertTrue(EconomyEngine.startTrain(s, BeastType.XUANWU, 0L))
+        assertEquals(6, GameConfig.trainingQueuePopulation(s))
+        assertFalse(EconomyEngine.canTrain(s, BeastType.XUANWU))
+        assertTrue(EconomyEngine.canTrain(s, BeastType.TAOTIE)) // 6+4=10 恰满
+        // 麒麟限带 1：营中已有 1 只则不可再训（容量放宽后校验）
+        s.buildings.first { it.type == BuildingType.BEAST_CAMP }.level = 15
+        s.trainingQueue.clear()
+        s.beast(BeastType.QILIN).count = 1
+        assertFalse(EconomyEngine.canTrain(s, BeastType.QILIN))
+        s.buildings.first { it.type == BuildingType.ALTAR }.level = 15
+        assertTrue("双生灵契后限带 2", EconomyEngine.canTrain(s, BeastType.QILIN))
+        // 训练耗时含巢加速：巢 Lv.15 +60%，九尾 15s → 9375ms
+        s.beast(BeastType.QILIN).count = 0
+        assertTrue(EconomyEngine.startTrain(s, BeastType.NINE_TAIL_FOX, 0L))
+        assertEquals(9375L, s.trainingQueue.last().durationMs)
+    }
+
+    @Test
+    fun accelerate_training_head_only_and_shifts_rest() {
+        val s = stateWith(
+            BuildingType.TOWN_HALL to 1, BuildingType.BEAST_NEST to 2,
+            BuildingType.BEAST_CAMP to 5, BuildingType.ALTAR to 1
+        )
+        val now = 1_000_000L
+        assertTrue(EconomyEngine.startTrainBatch(
+            s, listOf(BeastType.NINE_TAIL_FOX, BeastType.QIONGQI, BeastType.NINE_TAIL_FOX), now))
+        // 顺序训练链式顺延（巢 Lv.2 加速 +4%：九尾 14423ms / 穷奇 28846ms）
+        assertEquals(now + 14_423, s.trainingQueue[0].finishAt)
+        assertEquals(now + 14_423 + 28_846, s.trainingQueue[1].finishAt)
+        assertEquals(now + 14_423 + 28_846 + 14_423, s.trainingQueue[2].finishAt)
+        // 只允许加速队首
+        assertFalse(EconomyEngine.accelerateTraining(s, 1, now))
+        assertEquals(3, s.trainingQueue.size)
+        // 加速队首：立即入营，后续整体提前剩余时长
+        val foxBefore = s.beast(BeastType.NINE_TAIL_FOX).count
+        assertTrue(EconomyEngine.accelerateTraining(s, 0, now))
+        assertEquals(foxBefore + 1, s.beast(BeastType.NINE_TAIL_FOX).count)
+        assertEquals(2, s.trainingQueue.size)
+        assertEquals(now + 28_846, s.trainingQueue[0].finishAt)
+        assertEquals(now + 28_846 + 14_423, s.trainingQueue[1].finishAt)
+    }
+
+    @Test
+    fun loot_and_shield_rules() {
+        val s = stateWith(BuildingType.DEW_SPRING to 15, BuildingType.DEW_STORAGE to 15)
+        s.resources = Resources(0, 0, 100_000)
+        s.producerStored = Resources(0, 0, 7000)
+        // Lv.15 产出建筑掠夺保护封顶 10%
+        assertEquals(0.10f, GameConfig.lootProtection(s), 0.001f)
+        // 暂存 50% + 存储 15%×0.9，未超单场上限（容量 201500 的 20%）
+        assertEquals(3500 + 13_500, GameConfig.lootable(s).dew)
+        // 护盾阶梯
+        val now = 5_000_000L
+        assertEquals(0, GameConfig.applyDefenseShield(s, 0.2f, 0.4f, now))
+        assertFalse(GameConfig.isShielded(s, now))
+        assertEquals(8, GameConfig.applyDefenseShield(s, 0.3f, 0f, now))
+        assertTrue(GameConfig.isShielded(s, now + 7 * 3600_000L))
+        assertEquals(14, GameConfig.applyDefenseShield(s, 0f, 1f, now))
+        assertEquals(now + 14 * 3600_000L, s.shieldUntilAt)
+    }
+
+    @Test
+    fun production_continues_during_upgrade() {
+        val s = stateWith(BuildingType.DEW_SPRING to 5)
+        val spring = s.buildings.first()
+        spring.buildStartAt = 1000L
+        spring.buildDurationMs = 3600_000L
+        // 升级中照常按已完成等级（Lv.5=90/时）产出
+        assertEquals(90, EconomyEngine.productionPerHour(s).dew)
+        spring.level = 0
+        assertEquals(0, EconomyEngine.productionPerHour(s).dew)
+    }
+}

@@ -109,7 +109,13 @@ fun BuildingDetailScaffold(
                 val bmp = ArtAssets.buildingIso(LocalContext.current, cfg.art)
                 Box(Modifier.size(ds(36f)), contentAlignment = Alignment.Center) {
                     if (bmp != null) Image(bitmap = bmp, contentDescription = null, modifier = Modifier.size(ds(34f)))
-                    else Box(Modifier.size(ds(34f)).background(buildingColor(b.type), RoundedCornerShape(ds(8f))))
+                    // 新建筑无美术素材：色块+首字兜底，缺图不崩
+                    else Box(Modifier.size(ds(34f)).background(buildingColor(b.type), RoundedCornerShape(ds(8f))),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(cfg.name.take(1), style = uiTextStyle(fs(16f), Color.White, true),
+                            textAlign = TextAlign.Center)
+                    }
                 }
                 Text(
                     if (b.level <= 0) "${cfg.name}  施工中" else "${cfg.name}  Lv.${b.level}",
@@ -159,11 +165,14 @@ private fun BuildingUpgradeFooter(store: GameStore, b: BuildingState) {
             }
         }
     } else if (b.level < cfg.maxLevel) {
-        val cost = EconomyEngine.upgradeCost(b.type, b.level)
+        // fix8 语义：cost[level]=升到 level+1 造价、timeSec[level]=升到 level+1 耗时；
+        // 灵韵 15B 光环内塔造价 -12%（upgradeCost(state,b) 重载，与扣费一致）
+        val cost = EconomyEngine.upgradeCost(store.state, b)
+        val discounted = cost != EconomyEngine.upgradeCost(b.type, b.level)
         val affordable = TestMode.canAfford(store.state, cost)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("升级费用 · 耗时 ${cfg.timeSec.getOrNull(b.level - 1) ?: 0}s",
+                Text("升级费用${if (discounted) "（灵韵光环 -12%）" else ""} · 耗时 ${cfg.timeSec.getOrNull(b.level) ?: 0}s",
                     color = C.TEXT_DIM, fontSize = fs(11f))
                 CostRow(cost, affordable, iconSize = ds(14f), textSize = fs(12f))
             }
