@@ -163,16 +163,16 @@ object SaveManager {
         s.nextUid = o.optInt("nextUid", 1)
         s.lastSeenAt = o.optLong("lastSeenAt", 0L)
         val ls = o.optJSONObject("levelStars")
-        if (ls != null) for (k in ls.keys()) s.levelStars[k.toInt()] = ls.getInt(k)
+        if (ls != null) for (k in ls.keys()) k.toIntOrNull()?.let { s.levelStars[it] = ls.optInt(k) }
         s.dailyDate = o.optString("dailyDate", "")
         s.dailyTaskIds = getStringList(o.optJSONArray("dailyTaskIds")).toMutableList()
         val dp = o.optJSONObject("dailyProgress")
-        if (dp != null) for (k in dp.keys()) s.dailyProgress[k] = dp.getInt(k)
+        if (dp != null) for (k in dp.keys()) s.dailyProgress[k] = dp.optInt(k)
         s.dailyClaimed = getStringList(o.optJSONArray("dailyClaimed")).toMutableSet()
         s.achievements = getStringList(o.optJSONArray("achievements")).toMutableSet()
         o.optJSONArray("buildings")?.let { a ->
             for (i in 0 until a.length()) {
-                val b = a.getJSONObject(i)
+                val b = a.optJSONObject(i) ?: continue
                 val type = enumOrDefault(b.optString("type"), BuildingType.TOWN_HALL)
                 val (fw, fh) =
                     if (b.optInt("footprintW", 0) > 0 && b.optInt("footprintH", 0) > 0)
@@ -188,13 +188,13 @@ object SaveManager {
                 s.buildings.add(BuildingState(
                     uid = b.optInt("uid", 0),
                     type = type,
-                    level = b.optInt("level", 1),
+                    level = b.optInt("level", 1).coerceIn(1, GameConfig.buildingConfig(type).maxLevel),
                     gridX = gx, gridY = gy,
                     footprintW = fw, footprintH = fh,
                     buildStartAt = b.optLong("buildStartAt", 0L),
                     buildDurationMs = b.optLong("buildDurationMs", 0L),
                     // fix8：防御塔 15 级分支，旧档缺失默认 0 未选
-                    branch = b.optInt("branch", 0)
+                    branch = b.optInt("branch", 0).coerceIn(0, 2)
                 ))
             }
         }
@@ -238,12 +238,14 @@ object SaveManager {
         }
         o.optJSONArray("beasts")?.let { a ->
             for (i in 0 until a.length()) {
-                val b = a.getJSONObject(i)
+                val b = a.optJSONObject(i) ?: continue
+                val bType = enumOrDefault(b.optString("type"), BeastType.NINE_TAIL_FOX)
+                if (s.beasts.any { it.type == bType }) continue // 重复条目只保留第一条
                 s.beasts.add(BeastState(
-                    type = enumOrDefault(b.optString("type"), BeastType.NINE_TAIL_FOX),
-                    level = b.optInt("level", 1),
-                    stars = b.optInt("stars", 1),
-                    count = b.optInt("count", 0),
+                    type = bType,
+                    level = b.optInt("level", 1).coerceIn(1, 10),
+                    stars = b.optInt("stars", 1).coerceIn(1, 5),
+                    count = b.optInt("count", 0).coerceAtLeast(0),
                     upgradeStartAt = b.optLong("upgradeStartAt", 0L),
                     upgradeDurationMs = b.optLong("upgradeDurationMs", 0L),
                     // fix8：进化计时标记，旧档缺失默认 false（按升级处理）
@@ -253,7 +255,7 @@ object SaveManager {
         }
         o.optJSONArray("trainingQueue")?.let { a ->
             for (i in 0 until a.length()) {
-                val t = a.getJSONObject(i)
+                val t = a.optJSONObject(i) ?: continue
                 s.trainingQueue.add(TrainingItem(
                     type = enumOrDefault(t.optString("type"), BeastType.NINE_TAIL_FOX),
                     finishAt = t.optLong("finishAt", 0L),
@@ -291,7 +293,7 @@ object SaveManager {
         s.lockedWaveKey = o.optInt("lockedWaveKey", 0)
         o.optJSONArray("pendingBuildings")?.let { a ->
             for (i in 0 until a.length()) {
-                val pb = a.getJSONObject(i)
+                val pb = a.optJSONObject(i) ?: continue
                 s.pendingBuildings.add(PendingBuilding(
                     type = enumOrDefault(pb.optString("type"), BuildingType.JADE_MINE),
                     level = pb.optInt("level", 1).coerceAtLeast(1)
@@ -307,7 +309,7 @@ object SaveManager {
             ObstacleEngine.seedInitial(s, System.currentTimeMillis())
         } else {
             for (i in 0 until obsArr.length()) {
-                val ob = obsArr.getJSONObject(i)
+                val ob = obsArr.optJSONObject(i) ?: continue
                 s.obstacles.add(ObstacleState(
                     uid = ob.optInt("uid", s.nextUid++),
                     type = enumOrDefault(ob.optString("type"), ObstacleType.WEED),
@@ -325,6 +327,9 @@ object SaveManager {
         // fix8：保护盾 / 产出暂存镜像，旧档缺失取默认值（无盾 / 暂存 0）
         s.shieldUntilAt = o.optLong("shieldUntilAt", 0L)
         s.producerStored = getResources(o.optJSONObject("producerStored"))
+        // uid 防撞：nextUid 必须大于所有已有建筑/障碍物 uid
+        val maxUid = (s.buildings.map { it.uid } + s.obstacles.map { it.uid }).maxOrNull() ?: 0
+        if (s.nextUid <= maxUid) s.nextUid = maxUid + 1
         // 兼容旧档：补齐缺失的异兽条目（含新增祸斗/麒麟）
         for (t in BeastType.entries) s.beast(t)
         return s

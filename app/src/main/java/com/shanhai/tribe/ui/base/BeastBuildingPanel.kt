@@ -144,19 +144,7 @@ fun BeastBuildingPanel(store: GameStore, b: BuildingState, onClose: () -> Unit) 
                 Spacer(Modifier.height(ds(6f)))
                 AltarActionRow(store, selected)
             }
-            else -> { // BEAST_CAMP：只显示已训练好的异兽（count>0）
-                val cap = GameConfig.campCapacity(s).coerceAtLeast(1)
-                Text(
-                    "存放人口 ${GameConfig.campBeastTotal(s)}/${GameConfig.campCapacity(s)}" +
-                        "（共 ${GameConfig.campBeastCount(s)} 只）· 进攻部署与防守守卫都从兽营调用",
-                    color = C.TEXT_DIM, fontSize = fs(12f), maxLines = 1
-                )
-                Spacer(Modifier.height(ds(4f)))
-                UiBar(
-                    (GameConfig.campBeastTotal(s).toFloat() / cap).coerceIn(0f, 1f),
-                    UiBarKind.PROGRESS, Modifier.fillMaxWidth(), height = ds(12f)
-                )
-                Spacer(Modifier.height(ds(6f)))
+            else -> { // BEAST_CAMP（fix9）：只展示已训练异兽的缩略图和对应数量，不带其他简介
                 val owned = BeastType.entries.filter { s.beast(it).count > 0 }
                 if (owned.isEmpty()) {
                     Box(
@@ -170,14 +158,52 @@ fun BeastBuildingPanel(store: GameStore, b: BuildingState, onClose: () -> Unit) 
                         )
                     }
                 } else {
-                    val effective = if (selected in owned) selected else owned.first()
-                    BeastCardGrid(store, owned, effective, showCost = false,
-                        onSelect = { selected = it })
-                    Spacer(Modifier.height(ds(6f)))
-                    SelectedBeastLine(store, effective)
+                    CampThumbGrid(store, owned)
                 }
             }
         }
+    }
+}
+
+/** 兽营缩略图网格（fix9）：每格只有异兽缩略图 + 数量，无名称/等级/简介 */
+@Composable
+private fun CampThumbGrid(store: GameStore, owned: List<BeastType>) {
+    store.frame
+    val s = store.state
+    Column(Modifier.height(ds(112f)), verticalArrangement = Arrangement.spacedBy(ds(6f))) {
+        val rows = owned.chunked(5)
+        rows.forEach { rowTypes ->
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(ds(6f))) {
+                rowTypes.forEach { type ->
+                    val cfg = GameConfig.beastConfig(type)
+                    val img = ArtAssets.beast(LocalContext.current, cfg.art)
+                    Box(
+                        Modifier.weight(1f).fillMaxHeight()
+                            .background(C.PANEL, RoundedCornerShape(ds(12f)))
+                            .border(ds(1f), C.TEXT_DIM, RoundedCornerShape(ds(12f))),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (img != null) {
+                            Image(bitmap = img, contentDescription = cfg.name,
+                                modifier = Modifier.size(ds(44f)))
+                        } else {
+                            Box(Modifier.size(ds(40f)).background(beastColor(type), RoundedCornerShape(ds(20f))),
+                                contentAlignment = Alignment.Center
+                            ) { Text(beastChar(type), color = Color.White, fontSize = fs(16f)) }
+                        }
+                        Text(
+                            "×${s.beast(type).count}", color = C.GOLD,
+                            style = uiTextStyle(fs(13f), C.GOLD, true), maxLines = 1,
+                            modifier = Modifier.align(Alignment.BottomEnd)
+                                .background(C.PANEL, RoundedCornerShape(ds(6f)))
+                                .padding(horizontal = ds(4f), vertical = ds(1f))
+                        )
+                    }
+                }
+                repeat(5 - rowTypes.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        repeat(2 - rows.size) { Spacer(Modifier.weight(1f)) }
     }
 }
 
@@ -464,20 +490,19 @@ private fun NestActionRow(
                 width = ds(150f), height = ds(46f), exactHeight = true, fontSize = fs(15f)
             )
             Spacer(Modifier.height(ds(6f)))
-            // 加速固定在训练按钮正下方，只加速队首，费用按队首剩余；无训练中置灰占位
-            val head = s.trainingQueue.firstOrNull()
-            if (head != null) {
-                val leftMs = (head.finishAt - System.currentTimeMillis()).coerceAtLeast(0)
-                val acc = EconomyEngine.accelerateCost(leftMs)
+            // 加速固定在训练按钮正下方（fix9）：整个队列立即完成，费用按剩余总时长阶梯计价
+            if (s.trainingQueue.isNotEmpty()) {
+                val leftMs = EconomyEngine.trainingQueueRemainingMs(s, System.currentTimeMillis())
+                val acc = EconomyEngine.trainingQueueAccelerateCost(leftMs)
                 UiButton(
-                    "加速队首 玉${acc.jade}", UiBtnStyle.SECONDARY,
+                    "加速整队 玉${acc.jade}", UiBtnStyle.SECONDARY,
                     enabled = TestMode.canAfford(s, acc),
                     onClick = { store.accelerateTrain() },
                     width = ds(150f), height = ds(40f), exactHeight = true, fontSize = fs(13f)
                 )
             } else {
                 UiButton(
-                    "加速队首", UiBtnStyle.SECONDARY,
+                    "加速整队", UiBtnStyle.SECONDARY,
                     enabled = false, onClick = {},
                     width = ds(150f), height = ds(40f), exactHeight = true, fontSize = fs(13f)
                 )
@@ -490,8 +515,10 @@ private fun NestActionRow(
 @Composable
 private fun AltarTaskBar(store: GameStore, type: BeastType) {
     store.frame
-    val bs = store.state.beast(type)
-    val cfg = GameConfig.beastConfig(type)
+    // fix9：升灵台一次只能进行一种升级，任务条显示当前忙碌的异兽（不随选中变化）
+    val busyType = EconomyEngine.altarBusyBeast(store.state) ?: type
+    val bs = store.state.beast(busyType)
+    val cfg = GameConfig.beastConfig(busyType)
     if (bs.upgradeStartAt > 0) {
         val now = System.currentTimeMillis()
         val leftMs = (bs.upgradeDurationMs - (now - bs.upgradeStartAt)).coerceAtLeast(0)
@@ -506,7 +533,7 @@ private fun AltarTaskBar(store: GameStore, type: BeastType) {
             Spacer(Modifier.width(ds(10f)))
             UiButton(
                 "加速 玉${EconomyEngine.accelerateCost(leftMs).jade}", UiBtnStyle.PRIMARY,
-                onClick = { store.accelerateBeast(type) },
+                onClick = { store.accelerateBeast(busyType) },
                 width = ds(140f), height = ds(38f), exactHeight = true, fontSize = fs(13f)
             )
         }
@@ -553,42 +580,47 @@ private fun AltarPreviewStrip(store: GameStore, type: BeastType) {
                     "${cfg.name} Lv.${bs.level} ★${bs.stars} · 人口${cfg.housingSpace} · $stats · 护甲 ${cfg.armor.toInt()}",
                     style = uiTextStyle(fs(13f), C.TEXT, true), maxLines = 1
                 )
-                Text("【${cfg.skillName}】${cfg.skillDesc} · ${cfg.desc}",
+                Text("【${cfg.skillName}】${cfg.skillDesc}",
                     color = C.TEXT_DIM, fontSize = fs(11f), maxLines = 1)
             }
         }
     }
 }
 
-/** 升灵台操作行：升级 / 进化（进化不再要求满级，启用条件按 canEvolve，显示费用玉/木/露与耗时） */
+/** 升灵台操作行（fix9）：左下只显示费用和时间；升灵台忙碌时升级/进化禁用并提示互斥 */
 @Composable
 private fun AltarActionRow(store: GameStore, type: BeastType) {
     store.frame
     val s = store.state
     val cfg = GameConfig.beastConfig(type)
     val bs = s.beast(type)
-    if (bs.upgradeStartAt > 0) return
+    val busy = EconomyEngine.altarBusyBeast(s)
     val upCost = GameConfig.beastUpgradeCost(bs.level)
     val affordable = TestMode.canAfford(s, upCost)
     val evoCost = GameConfig.evolutionCost(bs.stars)
     val canEvolve = EconomyEngine.canEvolve(s, type)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("升级费用 · 耗时 ${fmtSec(GameConfig.beastUpgradeTimeSec(bs.level).toLong())}",
-                color = C.TEXT_DIM, fontSize = fs(11f), maxLines = 1)
-            CostRow(upCost, affordable, iconSize = ds(14f), textSize = fs(12f))
+            if (busy != null) {
+                Text(
+                    "${GameConfig.beastConfig(busy).name}升级/进化中 · 一次只能进行一种",
+                    color = C.GOLD, fontSize = fs(12f), maxLines = 1
+                )
+            }
             Text(
-                if (bs.stars >= cfg.maxStars) "已满星"
-                else "进化费用 ${costStr(evoCost)} · 耗时 ${fmtSec(GameConfig.evolutionTimeSec(bs.stars).toLong())}" +
-                    " · 需升灵台 Lv.${GameConfig.evolutionAltarReq(bs.stars)}" +
-                    if (canEvolve) "" else "（条件未满足）",
-                color = if (canEvolve) C.DEW else C.TEXT_DIM, fontSize = fs(11f), maxLines = 1
+                "升级 ${costStr(upCost)} · ${fmtSec(GameConfig.beastUpgradeTimeSec(bs.level).toLong())}",
+                color = C.TEXT_DIM, fontSize = fs(12f), maxLines = 1
+            )
+            Text(
+                if (bs.stars >= cfg.maxStars) "进化 已满星"
+                else "进化 ${costStr(evoCost)} · ${fmtSec(GameConfig.evolutionTimeSec(bs.stars).toLong())}",
+                color = if (canEvolve) C.DEW else C.TEXT_DIM, fontSize = fs(12f), maxLines = 1
             )
         }
         UiButton(
             if (bs.level >= cfg.maxLevel) "已满级" else "升级异兽",
             UiBtnStyle.PRIMARY,
-            enabled = bs.level < cfg.maxLevel,
+            enabled = busy == null && bs.level < cfg.maxLevel,
             onClick = {
                 if (affordable) store.upgradeBeast(type)
                 else store.showToast("资源不足：还差${gapStr(s.resources, upCost)}")
@@ -599,7 +631,7 @@ private fun AltarActionRow(store: GameStore, type: BeastType) {
         UiButton(
             if (bs.stars >= cfg.maxStars) "已满星" else "进化 ★${bs.stars}→${bs.stars + 1}",
             UiBtnStyle.SECONDARY,
-            enabled = canEvolve,
+            enabled = busy == null && canEvolve,
             onClick = { store.evolve(type) },
             width = ds(150f), height = ds(46f), exactHeight = true, fontSize = fs(14f)
         )

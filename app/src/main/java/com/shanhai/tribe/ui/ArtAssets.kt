@@ -24,6 +24,8 @@ object ArtAssets {
     }
 
     fun beast(context: Context, id: String) = load(context, "beasts", "beast_$id")
+    /** 召唤单位图（assets/art/beasts/unit_<id>.png，如甲士 jiashi / 巨灵 juling） */
+    fun unit(context: Context, id: String) = load(context, "beasts", "unit_$id")
     /** 异兽图缺失时回退到兜底异兽图（新兽无素材时不崩、不留空白）；仍缺失返回 null 走色块+首字 */
     fun beastOr(context: Context, id: String, fallbackId: String) =
         beast(context, id) ?: beast(context, fallbackId)

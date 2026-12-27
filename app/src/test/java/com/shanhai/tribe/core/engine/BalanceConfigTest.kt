@@ -282,7 +282,7 @@ class BalanceConfigTest {
     }
 
     @Test
-    fun accelerate_training_head_only_and_shifts_rest() {
+    fun accelerate_training_whole_queue_fix9() {
         val s = stateWith(
             BuildingType.TOWN_HALL to 1, BuildingType.BEAST_NEST to 2,
             BuildingType.BEAST_CAMP to 5, BuildingType.ALTAR to 1
@@ -294,16 +294,13 @@ class BalanceConfigTest {
         assertEquals(now + 14_423, s.trainingQueue[0].finishAt)
         assertEquals(now + 14_423 + 28_846, s.trainingQueue[1].finishAt)
         assertEquals(now + 14_423 + 28_846 + 14_423, s.trainingQueue[2].finishAt)
-        // 只允许加速队首
-        assertFalse(EconomyEngine.accelerateTraining(s, 1, now))
-        assertEquals(3, s.trainingQueue.size)
-        // 加速队首：立即入营，后续整体提前剩余时长
+        // fix9：加速整个队列立即完成，全部入营
         val foxBefore = s.beast(BeastType.NINE_TAIL_FOX).count
+        val qiongBefore = s.beast(BeastType.QIONGQI).count
         assertTrue(EconomyEngine.accelerateTraining(s, 0, now))
-        assertEquals(foxBefore + 1, s.beast(BeastType.NINE_TAIL_FOX).count)
-        assertEquals(2, s.trainingQueue.size)
-        assertEquals(now + 28_846, s.trainingQueue[0].finishAt)
-        assertEquals(now + 28_846 + 14_423, s.trainingQueue[1].finishAt)
+        assertEquals(foxBefore + 2, s.beast(BeastType.NINE_TAIL_FOX).count)
+        assertEquals(qiongBefore + 1, s.beast(BeastType.QIONGQI).count)
+        assertEquals(0, s.trainingQueue.size)
     }
 
     @Test

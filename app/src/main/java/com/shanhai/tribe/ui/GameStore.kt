@@ -601,11 +601,11 @@ class GameStore(private val context: Context) {
         }
     }
 
-    /** 加速训练：顺序训练只加速队首（正在训练那只），后续队列整体提前 */
+    /** 加速训练（fix9）：整个队列立即完成，费用按剩余总时长阶梯计价 */
     fun accelerateTrain() {
         if (EconomyEngine.accelerateTraining(state, 0, System.currentTimeMillis())) {
             Audio.manager.play(SoundId.TRAIN)
-            showToast("加速完成，队首训练已结束")
+            showToast("加速完成，整个训练队列已入营")
             saveNow()
         } else {
             showToast("灵玉不足，无法加速")
@@ -641,7 +641,12 @@ class GameStore(private val context: Context) {
             Audio.manager.play(SoundId.UPGRADE)
             showToast("开始升级${GameConfig.beastConfig(type).name}")
         } else {
-            showToast(if (GameConfig.altarLevel(state) < 1) "没有升灵台，先建造升灵台" else "无法升级")
+            val busy = EconomyEngine.altarBusyBeast(state)
+            showToast(when {
+                GameConfig.altarLevel(state) < 1 -> "没有升灵台，先建造升灵台"
+                busy != null -> "升灵台正忙：${GameConfig.beastConfig(busy).name}升级/进化中，一次只能进行一种"
+                else -> "无法升级（已达当前星级/升灵台等级上限或资源不足）"
+            })
         }
     }
 
@@ -653,8 +658,10 @@ class GameStore(private val context: Context) {
             saveNow()
         } else {
             val bs = state.beast(type)
+            val busy = EconomyEngine.altarBusyBeast(state)
             showToast(
-                "进化条件不足：需升灵台 Lv.${GameConfig.evolutionAltarReq(bs.stars)}" +
+                if (busy != null) "升灵台正忙：${GameConfig.beastConfig(busy).name}升级/进化中，一次只能进行一种"
+                else "进化条件不足：需升灵台 Lv.${GameConfig.evolutionAltarReq(bs.stars)}" +
                     "且资源足够（当前升灵台 Lv.${GameConfig.altarLevel(state)}）"
             )
         }

@@ -497,28 +497,35 @@ private fun DrawScope.drawBattleUnit(u: BattleEngine.Unit, battleT: Float, tm: T
     drawUiBarWorld(hpBarImg, u.x, u.y - lift - 92f, 48f, 12f, (u.hp / u.maxHp).coerceIn(0f, 1f))
 }
 
-/** 木石甲士：石青色块 + 「甲/巨」字 + 血条（巨灵为 15A 合体，体型放大） */
+/** 木石甲士/镇岳巨灵：优先画建模素材（unit_jiashi/unit_juling），缺图回退色块+字 */
 private fun DrawScope.drawBattleDefender(d: BattleEngine.Unit, tm: TextMeasurer, context: Context) {
-    val w = if (d.isGiant) 62f else 40f
-    val h = if (d.isGiant) 74f else 50f
-    drawCircle(Color(0x33000000), radius = w * 0.42f, center = Offset(d.x, d.y + 12f))
+    val w = if (d.isGiant) 92f else 58f
+    val img = ArtAssets.unit(context, if (d.isGiant) "juling" else "jiashi")
+    drawCircle(Color(0x33000000), radius = w * 0.36f, center = Offset(d.x, d.y + 12f))
+    if (img != null) {
+        val h = w * img.height / img.width
+        withTransform({
+            translate(d.x, d.y + 14f)
+            scale(w / img.width, h / img.height, Offset.Zero)
+            translate(-img.width / 2f, -img.height.toFloat())
+        }) { drawImage(img) }
+        if (d.hitFlash > 0f) drawCircle(Color(0x55FFFFFF), radius = w * 0.4f, center = Offset(d.x, d.y - h / 2f + 12f))
+        if (d.shield > 0f) drawCircle(C.DEW, radius = w * 0.52f, center = Offset(d.x, d.y - h / 2f + 12f), style = Stroke(2.5f))
+        val hpBarImg = ArtAssets.ui(context, "hp_bar")
+        drawUiBarWorld(hpBarImg, d.x, d.y - h - 2f, 48f, 12f, (d.hp / d.maxHp).coerceIn(0f, 1f))
+        return
+    }
+    val bw = if (d.isGiant) 62f else 40f
+    val bh = if (d.isGiant) 74f else 50f
     drawRoundRect(
         if (d.hitFlash > 0f) Color(0xFFB8C4C9) else Color(0xFF5E737C),
-        topLeft = Offset(d.x - w / 2f, d.y - h + 12f),
-        size = Size(w, h),
+        topLeft = Offset(d.x - bw / 2f, d.y - bh + 12f),
+        size = Size(bw, bh),
         cornerRadius = CornerRadius(8f)
     )
-    drawRoundRect(
-        Color(0xFF2E3B42),
-        topLeft = Offset(d.x - w / 2f, d.y - h + 12f),
-        size = Size(w, h),
-        cornerRadius = CornerRadius(8f),
-        style = Stroke(2.5f)
-    )
-    drawWorldText(tm, if (d.isGiant) "巨" else "甲", d.x, d.y - h / 2f, if (d.isGiant) 24.sp else 17.sp, Color.White, true)
-    if (d.shield > 0f) drawCircle(C.DEW, radius = w * 0.62f, center = Offset(d.x, d.y - h / 2f + 12f), style = Stroke(2.5f))
+    drawWorldText(tm, if (d.isGiant) "巨" else "甲", d.x, d.y - bh / 2f, if (d.isGiant) 24.sp else 17.sp, Color.White, true)
     val hpBarImg = ArtAssets.ui(context, "hp_bar")
-    drawUiBarWorld(hpBarImg, d.x, d.y - h - 6f, 48f, 12f, (d.hp / d.maxHp).coerceIn(0f, 1f))
+    drawUiBarWorld(hpBarImg, d.x, d.y - bh - 6f, 48f, 12f, (d.hp / d.maxHp).coerceIn(0f, 1f))
 }
 
 private fun battleCell(cx: Float, cy: Float): Path = Path().apply {

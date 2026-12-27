@@ -383,10 +383,14 @@ object EconomyEngine {
      * 异兽升级双门控（总案 3.3）：等级 < 星级等级上限（1★4/2★6/3★8/4★9/5★10）
      * 且 < 升灵台最高等级表；无升灵台时上限为 0、不可升级。
      */
+    /** 升灵台当前进行中的任务（升级/进化互斥，一次只能进行一种，无队列不能并发）；无任务返回 null */
+    fun altarBusyBeast(state: PlayerState): BeastType? =
+        state.beasts.firstOrNull { it.upgradeStartAt != 0L }?.type
+
     fun canUpgradeBeast(state: PlayerState, type: BeastType): Boolean {
         val bs = state.beast(type)
         val cap = minOf(GameConfig.starLevelCap(bs.stars), GameConfig.altarMaxBeastLevel(state))
-        return bs.level < cap && bs.upgradeStartAt == 0L &&
+        return bs.level < cap && altarBusyBeast(state) == null &&
             TestMode.canAfford(state, GameConfig.beastUpgradeCost(bs.level))
     }
 
@@ -410,7 +414,7 @@ object EconomyEngine {
         val bs = state.beast(type)
         val cfg = GameConfig.beastConfig(type)
         return bs.stars < cfg.maxStars &&
-            bs.upgradeStartAt == 0L &&
+            altarBusyBeast(state) == null &&
             GameConfig.altarLevel(state) >= GameConfig.evolutionAltarReq(bs.stars) &&
             TestMode.canAfford(state, GameConfig.evolutionCost(bs.stars))
     }
@@ -449,25 +453,45 @@ object EconomyEngine {
     }
 
     /**
-     * 加速训练：顺序训练只允许加速队首（index 必须为 0）；
-     * 加速后队首立即完成，后续条目 finishAt 整体提前剩余时长。
+     * 训练队列整体加速费用（fix9）：按队列剩余总时长阶梯计价（灵玉），
+     * 时长越长每分钟单价越低：0~5 分钟 2 玉/分，5~30 分钟 1 玉/分，
+     * 30~120 分钟 0.5 玉/分，120 分钟以上 0.25 玉/分；不足 1 分钟按 1 分钟，
+     * 总价向上取整、至少 1 玉。例：5 分=10 玉，30 分=35 玉，120 分=80 玉，240 分=110 玉。
+     */
+    fun trainingQueueAccelerateCost(remainingMs: Long): Resources {
+        val minutes = Math.ceil(remainingMs.coerceAtLeast(0L) / 60_000.0).coerceAtLeast(1.0)
+        var cost = 0.0
+        var left = minutes
+        for ((span, rate) in listOf(5.0 to 2.0, 25.0 to 1.0, 90.0 to 0.5, Double.MAX_VALUE to 0.25)) {
+            val take = minOf(left, span)
+            cost += take * rate
+            left -= take
+            if (left <= 0) break
+        }
+        return Resources(jade = Math.ceil(cost).toInt().coerceAtLeast(1))
+    }
+
+    /** 队列剩余总时长(ms)：队尾完成时刻 - now（空队列为 0） */
+    fun trainingQueueRemainingMs(state: PlayerState, now: Long): Long =
+        ((state.trainingQueue.maxOfOrNull { it.finishAt } ?: now) - now).coerceAtLeast(0L)
+
+    /**
+     * 加速训练（fix9）：整个队列立即完成，全部入营；
+     * 费用按剩余总时长阶梯计价（见 [trainingQueueAccelerateCost]）。
+     * index 参数保留兼容旧调用，不再区分队首。
      */
     fun accelerateTraining(state: PlayerState, index: Int, now: Long): Boolean {
-        if (index != 0) return false
-        val t = state.trainingQueue.firstOrNull() ?: return false
-        val remaining = (t.finishAt - now).coerceAtLeast(0L)
-        val cost = accelerateCost(remaining)
+        if (state.trainingQueue.isEmpty()) return false
+        val cost = trainingQueueAccelerateCost(trainingQueueRemainingMs(state, now))
         if (!TestMode.canAfford(state, cost)) return false
         TestMode.spend(state, cost)
-        state.trainingQueue.removeAt(0)
-        state.beast(t.type).count += 1
-        state.trainedTotal += 1
-        bumpTask(state, "train_1", 1)
-        bumpTask(state, "train_2", 1)
-        if (remaining > 0 && state.trainingQueue.isNotEmpty()) {
-            state.trainingQueue = state.trainingQueue
-                .map { it.copy(finishAt = it.finishAt - remaining) }
-                .toMutableList()
+        val done = state.trainingQueue.toList()
+        state.trainingQueue.clear()
+        for (t in done) {
+            state.beast(t.type).count += 1
+            state.trainedTotal += 1
+            bumpTask(state, "train_1", 1)
+            bumpTask(state, "train_2", 1)
         }
         return true
     }

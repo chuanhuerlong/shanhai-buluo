@@ -1,6 +1,11 @@
 package com.shanhai.tribe
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.graphics.Color
+import android.widget.Toast
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -10,6 +15,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -73,12 +82,31 @@ class MainActivity : ComponentActivity() {
                     Modifier.fillMaxSize().padding(24.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
-                    Text("上次启动崩溃日志（截图发给开发者）", fontSize = 18.sp)
-                    Text(lastCrash, fontSize = 12.sp)
-                    Button(onClick = {
-                        runCatching { crashFile.delete() }
-                        showCrash = false
-                    }) { Text("清除并继续") }
+                    Text("上次启动崩溃日志（长按可选中复制，或点复制/分享发给开发者）", fontSize = 18.sp)
+                    Row {
+                        Button(onClick = {
+                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("crash.log", lastCrash))
+                            Toast.makeText(this@MainActivity, "崩溃日志已复制", Toast.LENGTH_SHORT).show()
+                        }) { Text("复制日志") }
+                        Spacer(Modifier.width(12.dp))
+                        Button(onClick = {
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "山海部落崩溃日志")
+                                putExtra(Intent.EXTRA_TEXT, lastCrash)
+                            }
+                            startActivity(Intent.createChooser(intent, "分享崩溃日志"))
+                        }) { Text("分享") }
+                        Spacer(Modifier.width(12.dp))
+                        Button(onClick = {
+                            runCatching { crashFile.delete() }
+                            showCrash = false
+                        }) { Text("清除并继续") }
+                    }
+                    SelectionContainer {
+                        Text(lastCrash, fontSize = 12.sp)
+                    }
                 }
             } else {
                 GameApp(store)
