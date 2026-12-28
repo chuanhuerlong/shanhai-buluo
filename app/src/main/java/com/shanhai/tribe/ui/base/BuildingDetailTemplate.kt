@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -54,17 +54,67 @@ import com.shanhai.tribe.ui.theme.buildingColor
  * 所有建筑详情页（通用/异兽巢/升灵台/兽营及以后新增建筑）必须套此骨架，
  * 不得自创尺寸与布局；功能区按建筑类型填充 [content]。
  *
- * 骨架：居中大圆角面板，约占屏宽 60% × 屏高 70%，外围 HUD 不变；
- * 左上建筑缩略图 + 名称 + Lv，右上关闭 ×；中部功能区；
- * 左下升级费用（施工中为进度/倒计时），右下升级按钮（施工中为加速）。
- * 点面板外空白关闭。
+ * 骨架：居中大圆角面板；左上建筑缩略图 + 名称 + Lv，右上关闭 ×；
+ * 中部功能区；左下升级费用（施工中为进度/倒计时），右下升级按钮
+ * （施工中为加速）。点面板外空白关闭。
+ *
+ * fix10 缩放策略（修 2400×1080 验收裁切：旧版面板固定占屏高 70%，
+ * 内容设计高却远超面板，预览条/按钮行被裁、训练按钮被压扁）：
+ * 调用方按实际内容（队列行数/待选芯片行数/任务条状态等）申报
+ * contentDesignHeight（设计 dp），缩放系数由「面板可用高 ÷ 内容所需
+ * 设计高」与「面板可用宽 ÷ 设计宽」取小反推，面板高 = 所需设计高 ×
+ * 缩放、面板宽 ≤ 屏宽 76% 且 ≤ 设计宽 660×缩放。内容多时整体等比
+ * 缩小、面板长高（最高占屏高 95%），保证全部内容完整显示、不裁切、
+ * 不压扁、不滚动；内容少（兽营/通用）时面板随之变矮，不留大片空白。
+ * 系统大字体（fontScale>1）时再等比缩小，避免文字撑爆预算高度。
  */
 object BuildingDetailTemplate {
-    const val WIDTH_FRACTION = 0.60f
-    const val HEIGHT_FRACTION = 0.70f
-    /** 设计基准屏高/屏宽（dp）：实际屏幕按此等比缩放详情页全部尺寸与字号 */
-    const val DESIGN_HEIGHT_DP = 400f
-    const val DESIGN_WIDTH_DP = 760f
+    /** 面板设计宽（dp）：内宽 = 600 - 左右内边距 60 = 540 */
+    const val DESIGN_WIDTH_DP = 600f
+    /** 高度有富余时面板最多加宽到的设计宽（卡片更宽、芯片少换行） */
+    const val MAX_DESIGN_WIDTH_DP = 660f
+    const val MAX_WIDTH_FRACTION = 0.76f
+    const val MAX_HEIGHT_FRACTION = 0.95f
+    const val MAX_SCALE = 1.12f
+    /** 骨架固定高（设计 dp）：上下内边距 20 + 头部 32 + 间隔 3+3 + 底部 40 */
+    const val CHROME_HEIGHT_DP = 98f
+    /** 施工中底部更高：进度条 12 + 间隔 4 + 行 40 = 56（比常态多 16） */
+    const val CONSTRUCTING_EXTRA_DP = 16f
+    /** 预算安全余量（设计 dp），吸收行高取整误差 */
+    const val SAFETY_DP = 8f
+    /** 通用详情功能区设计高（简介 2 行 + 数值/分支按钮，最多约 146） */
+    const val GENERIC_CONTENT_DP = 150f
+}
+
+/** 详情页布局结果：等比缩放系数 + 面板实际宽高（dp） */
+data class DetailLayout(val scale: Float, val panelWidthDp: Float, val panelHeightDp: Float)
+
+/**
+ * 按内容所需设计高反推缩放与面板尺寸（纯函数，单测覆盖）。
+ * 保证：所需设计高 × scale ≤ 屏高 95%，设计宽 × scale ≤ 屏宽 76%，
+ * 面板高恰好容纳全部内容（不裁切），面板不超出屏幕。
+ */
+fun detailLayout(
+    screenWidthDp: Float,
+    screenHeightDp: Float,
+    contentDesignHeightDp: Float,
+    constructing: Boolean = false,
+    fontScale: Float = 1f
+): DetailLayout {
+    val required = BuildingDetailTemplate.CHROME_HEIGHT_DP +
+        (if (constructing) BuildingDetailTemplate.CONSTRUCTING_EXTRA_DP else 0f) +
+        contentDesignHeightDp + BuildingDetailTemplate.SAFETY_DP
+    val scale = minOf(
+        screenWidthDp * BuildingDetailTemplate.MAX_WIDTH_FRACTION /
+            BuildingDetailTemplate.DESIGN_WIDTH_DP,
+        screenHeightDp * BuildingDetailTemplate.MAX_HEIGHT_FRACTION / required,
+        BuildingDetailTemplate.MAX_SCALE
+    ) / fontScale.coerceAtLeast(1f)
+    val panelWidth = minOf(
+        screenWidthDp * BuildingDetailTemplate.MAX_WIDTH_FRACTION,
+        BuildingDetailTemplate.MAX_DESIGN_WIDTH_DP * scale
+    ).coerceAtLeast(BuildingDetailTemplate.DESIGN_WIDTH_DP * scale)
+    return DetailLayout(scale, panelWidth, required * scale)
 }
 
 /** 详情页等比缩放系数（以屏高为基准，兼顾屏宽；矮屏/宽屏手机完整显示不滚动） */
@@ -81,6 +131,8 @@ fun BuildingDetailScaffold(
     store: GameStore,
     b: BuildingState,
     onClose: () -> Unit,
+    /** 功能区内容设计高（设计 dp），调用方按实际行数申报，见模版说明 */
+    contentDesignHeightDp: Float = BuildingDetailTemplate.GENERIC_CONTENT_DP,
     content: @Composable ColumnScope.() -> Unit
 ) {
     store.frame
@@ -89,50 +141,51 @@ fun BuildingDetailScaffold(
         Modifier.fillMaxSize().background(Color(0x66000000)).clickable { onClose() },
         contentAlignment = Alignment.Center
     ) {
-        // 等比缩放：屏高/屏宽任一不足都缩小；超宽屏面板加宽、矮屏面板加高，保证完整显示
-        val scale = minOf(
-            maxHeight.value / BuildingDetailTemplate.DESIGN_HEIGHT_DP,
-            maxWidth.value / BuildingDetailTemplate.DESIGN_WIDTH_DP
-        ).coerceIn(0.68f, 1.12f)
-        val aspect = maxWidth.value / maxHeight.value
-        val widthFraction = if (aspect > 2.0f) 0.68f else BuildingDetailTemplate.WIDTH_FRACTION
-        val heightFraction = if (maxHeight.value < 380f) 0.84f else BuildingDetailTemplate.HEIGHT_FRACTION
-        CompositionLocalProvider(LocalDetailScale provides scale) {
+        val layout = detailLayout(
+            screenWidthDp = maxWidth.value,
+            screenHeightDp = maxHeight.value,
+            contentDesignHeightDp = contentDesignHeightDp,
+            constructing = b.buildStartAt > 0,
+            fontScale = LocalDensity.current.fontScale
+        )
+        CompositionLocalProvider(LocalDetailScale provides layout.scale) {
         UiPanel(
-            Modifier.fillMaxWidth(widthFraction)
-                .fillMaxHeight(heightFraction)
+            Modifier.width(layout.panelWidthDp.dp)
+                .height(layout.panelHeightDp.dp)
                 .clickable(enabled = false) {},
-            paddingH = ds(30f), paddingV = ds(8f)
+            paddingH = ds(30f), paddingV = ds(10f)
         ) {
-            // 头部：缩略图 + 名称 + Lv / 右上关闭 ×
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            // 头部：缩略图 + 名称 + Lv / 右上关闭 ×（高 32 设计 dp）
+            Row(Modifier.fillMaxWidth().height(ds(32f)), verticalAlignment = Alignment.CenterVertically) {
                 val bmp = ArtAssets.buildingIso(LocalContext.current, cfg.art)
-                Box(Modifier.size(ds(36f)), contentAlignment = Alignment.Center) {
-                    if (bmp != null) Image(bitmap = bmp, contentDescription = null, modifier = Modifier.size(ds(34f)))
+                Box(Modifier.size(ds(32f)), contentAlignment = Alignment.Center) {
+                    if (bmp != null) Image(bitmap = bmp, contentDescription = null, modifier = Modifier.size(ds(30f)))
                     // 新建筑无美术素材：色块+首字兜底，缺图不崩
-                    else Box(Modifier.size(ds(34f)).background(buildingColor(b.type), RoundedCornerShape(ds(8f))),
+                    else Box(Modifier.size(ds(30f)).background(buildingColor(b.type), RoundedCornerShape(ds(8f))),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(cfg.name.take(1), style = uiTextStyle(fs(16f), Color.White, true),
-                            textAlign = TextAlign.Center)
+                        Text(cfg.name.take(1), style = uiTextStyle(fs(15f), Color.White, true),
+                            textAlign = TextAlign.Center, maxLines = 1)
                     }
                 }
                 Text(
                     if (b.level <= 0) "${cfg.name}  施工中" else "${cfg.name}  Lv.${b.level}",
-                    style = uiTextStyle(fs(18f), C.GOLD, true),
+                    style = uiTextStyle(fs(18f), C.GOLD, true).copy(lineHeight = fs(20f)),
+                    maxLines = 1,
                     modifier = Modifier.weight(1f).padding(start = ds(10f))
                 )
                 Box(
-                    Modifier.size(ds(32f)).background(C.PANEL, CircleShape).clickable { onClose() },
+                    Modifier.size(ds(30f)).background(C.PANEL, CircleShape).clickable { onClose() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("✕", style = uiTextStyle(fs(17f), C.TEXT, true), textAlign = TextAlign.Center)
+                    Text("✕", style = uiTextStyle(fs(16f), C.TEXT, true).copy(lineHeight = fs(18f)),
+                        textAlign = TextAlign.Center, maxLines = 1)
                 }
             }
-            Spacer(Modifier.height(ds(4f)))
-            // 中部功能区（按建筑类型填充，占满剩余高度）
+            Spacer(Modifier.height(ds(3f)))
+            // 中部功能区（按建筑类型填充；高度按申报的设计高预算，不裁切）
             Column(Modifier.weight(1f).fillMaxWidth()) { content() }
-            Spacer(Modifier.height(ds(4f)))
+            Spacer(Modifier.height(ds(3f)))
             // 底部：左下升级费用 / 右下升级按钮
             BuildingUpgradeFooter(store, b)
         }
@@ -150,10 +203,10 @@ private fun BuildingUpgradeFooter(store: GameStore, b: BuildingState) {
         val leftMs = (b.buildDurationMs - (now - b.buildStartAt)).coerceAtLeast(0)
         val pct = ((now - b.buildStartAt).toFloat() / b.buildDurationMs).coerceIn(0f, 1f)
         Column {
-            UiBar(pct, UiBarKind.PROGRESS, Modifier.fillMaxWidth(), height = ds(14f))
-            Spacer(Modifier.height(ds(6f)))
+            UiBar(pct, UiBarKind.PROGRESS, Modifier.fillMaxWidth(), height = ds(12f))
+            Spacer(Modifier.height(ds(4f)))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("施工中… 剩余 ${leftMs / 1000}s", color = C.GOLD, fontSize = fs(13f),
+                Text("施工中… 剩余 ${leftMs / 1000}s", color = C.GOLD, fontSize = fs(13f), lineHeight = fs(15f), maxLines = 1,
                     modifier = Modifier.weight(1f))
                 val acc = EconomyEngine.accelerateCost(leftMs)
                 UiButton(
@@ -173,7 +226,7 @@ private fun BuildingUpgradeFooter(store: GameStore, b: BuildingState) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("升级费用${if (discounted) "（灵韵光环 -12%）" else ""} · 耗时 ${cfg.timeSec.getOrNull(b.level) ?: 0}s",
-                    color = C.TEXT_DIM, fontSize = fs(11f))
+                    color = C.TEXT_DIM, fontSize = fs(11f), lineHeight = fs(13f), maxLines = 1)
                 CostRow(cost, affordable, iconSize = ds(14f), textSize = fs(12f))
             }
             UiButton(
@@ -187,7 +240,7 @@ private fun BuildingUpgradeFooter(store: GameStore, b: BuildingState) {
         }
     } else {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("已达最高等级", color = C.GOLD, fontSize = fs(13f), modifier = Modifier.weight(1f))
+            Text("已达最高等级", color = C.GOLD, fontSize = fs(13f), lineHeight = fs(15f), maxLines = 1, modifier = Modifier.weight(1f))
             UiButton("升级", UiBtnStyle.PRIMARY, enabled = false, onClick = {},
                 width = ds(150f), height = ds(40f), exactHeight = true, fontSize = fs(16f))
         }

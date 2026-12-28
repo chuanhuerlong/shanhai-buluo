@@ -114,15 +114,35 @@ fun BeastBuildingPanel(store: GameStore, b: BuildingState, onClose: () -> Unit) 
         return true
     }
 
-    BuildingDetailScaffold(store, b, onClose) {
+    // fix10：按当前状态申报功能区设计高（设计 dp，与下方各控件尺寸一一对应）：
+    // 网格 118（行高 56×2 + 间隔 6）；间隔 5
+    val contentDesignHeight = when (b.type) {
+        BuildingType.BEAST_NEST -> {
+            // 队列行 23 + 排队明细 2 行 28（无排队时 0）
+            val queueH = 23f + if (s.trainingQueue.size > 1) 28f else 0f
+            // 操作行：按钮列 44+5+38=87；左侧待选芯片按每行 3 个保守估行数
+            // （芯片高 21、行距 4）+ 间隔 4 + 汇总/清空行 32；无待选时提示+选中行约 62
+            val leftH = if (pending.isEmpty()) 62f else {
+                val rows = (pending.size + 2) / 3
+                rows * 21f + (rows - 1) * 4f + 4f + 32f
+            }
+            queueH + 5f + 118f + 5f + maxOf(87f, leftH)
+        }
+        // 任务条 30（忙碌 38）+ 网格 118 + 预览条 44 + 操作行 44
+        BuildingType.ALTAR ->
+            (if (EconomyEngine.altarBusyBeast(s) != null) 38f else 30f) +
+                5f + 118f + 5f + 44f + 5f + 44f
+        else -> 118f // 兽营缩略图网格 / 空状态
+    }
+    BuildingDetailScaffold(store, b, onClose, contentDesignHeightDp = contentDesignHeight) {
         when (b.type) {
             BuildingType.BEAST_NEST -> {
                 TrainingQueueRow(store)
-                Spacer(Modifier.height(ds(6f)))
+                Spacer(Modifier.height(ds(5f)))
                 BeastCardGrid(store, BeastType.entries, selected, showCost = false, pending = pending,
                     onSelect = { selected = it },
                     onHoldAdd = { tryAddPending(it) })
-                Spacer(Modifier.height(ds(6f)))
+                Spacer(Modifier.height(ds(5f)))
                 NestActionRow(store, selected, pending,
                     onRemoveOne = { type ->
                         val n = (pending[type] ?: 0) - 1
@@ -136,25 +156,25 @@ fun BeastBuildingPanel(store: GameStore, b: BuildingState, onClose: () -> Unit) 
             }
             BuildingType.ALTAR -> {
                 AltarTaskBar(store, selected)
-                Spacer(Modifier.height(ds(6f)))
+                Spacer(Modifier.height(ds(5f)))
                 BeastCardGrid(store, BeastType.entries, selected, showCost = true,
                     onSelect = { selected = it })
-                Spacer(Modifier.height(ds(6f)))
+                Spacer(Modifier.height(ds(5f)))
                 AltarPreviewStrip(store, selected)
-                Spacer(Modifier.height(ds(6f)))
+                Spacer(Modifier.height(ds(5f)))
                 AltarActionRow(store, selected)
             }
             else -> { // BEAST_CAMP（fix9）：只展示已训练异兽的缩略图和对应数量，不带其他简介
                 val owned = BeastType.entries.filter { s.beast(it).count > 0 }
                 if (owned.isEmpty()) {
                     Box(
-                        Modifier.fillMaxWidth().height(ds(112f))
+                        Modifier.fillMaxWidth().height(ds(118f))
                             .background(C.PANEL, RoundedCornerShape(ds(12f))),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             "兽营空空如也——去异兽巢长按异兽卡批量训练吧",
-                            color = C.TEXT_DIM, fontSize = fs(13f), textAlign = TextAlign.Center
+                            color = C.TEXT_DIM, fontSize = fs(13f), lineHeight = fs(15f), textAlign = TextAlign.Center
                         )
                     }
                 } else {
@@ -170,7 +190,7 @@ fun BeastBuildingPanel(store: GameStore, b: BuildingState, onClose: () -> Unit) 
 private fun CampThumbGrid(store: GameStore, owned: List<BeastType>) {
     store.frame
     val s = store.state
-    Column(Modifier.height(ds(112f)), verticalArrangement = Arrangement.spacedBy(ds(6f))) {
+    Column(Modifier.height(ds(118f)), verticalArrangement = Arrangement.spacedBy(ds(6f))) {
         val rows = owned.chunked(5)
         rows.forEach { rowTypes ->
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(ds(6f))) {
@@ -220,13 +240,13 @@ private fun TrainingQueueRow(store: GameStore) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "训练队列 人口${GameConfig.trainingQueuePopulation(s)}/${GameConfig.trainingQueueCap(s)}：",
-                color = C.TEXT, fontSize = fs(13f), maxLines = 1
+                color = C.TEXT, fontSize = fs(13f), lineHeight = fs(15f), maxLines = 1
             )
             if (queue.isEmpty()) {
                 Text(
                     "空闲 · 兽营人口 ${GameConfig.campBeastTotal(s)}/${GameConfig.campCapacity(s)}" +
                         "（${GameConfig.campBeastCount(s)} 只）",
-                    color = C.TEXT_DIM, fontSize = fs(12f), maxLines = 1
+                    color = C.TEXT_DIM, fontSize = fs(12f), lineHeight = fs(14f), maxLines = 1
                 )
             } else {
                 val head = queue.first()
@@ -237,14 +257,14 @@ private fun TrainingQueueRow(store: GameStore) {
                 ) {
                     Text(
                         "${GameConfig.beastConfig(head.type).name} 训练中 ${fmtSec(leftMs / 1000)}",
-                        color = C.GOLD, fontSize = fs(12f), maxLines = 1
+                        color = C.GOLD, fontSize = fs(12f), lineHeight = fs(14f), maxLines = 1
                     )
                 }
                 val rest = queue.drop(1)
                 if (rest.isNotEmpty()) {
                     Text(
                         "　排队 ${rest.size} 只",
-                        color = C.TEXT_DIM, fontSize = fs(12f), maxLines = 1
+                        color = C.TEXT_DIM, fontSize = fs(12f), lineHeight = fs(14f), maxLines = 1
                     )
                 }
             }
@@ -254,7 +274,7 @@ private fun TrainingQueueRow(store: GameStore) {
             val grouped = rest.groupingBy { it.type }.eachCount()
                 .entries.sortedBy { it.key.ordinal }
                 .joinToString(" · ") { (t, n) -> "${GameConfig.beastConfig(t).name}×$n" }
-            Text("排队中：$grouped", color = C.TEXT_DIM, fontSize = fs(11f), maxLines = 2)
+            Text("排队中：$grouped", color = C.TEXT_DIM, fontSize = fs(11f), lineHeight = fs(13f), maxLines = 2)
         }
     }
 }
@@ -273,7 +293,7 @@ private fun BeastCardGrid(
 ) {
     store.frame
     Column(
-        Modifier.height(ds(112f)),
+        Modifier.height(ds(118f)),
         verticalArrangement = Arrangement.spacedBy(ds(6f))
     ) {
         val rows = types.chunked(5)
@@ -378,18 +398,19 @@ private fun BeastCard(
                 }
             }
             Column(Modifier.padding(start = ds(3f))) {
-                Text(cfg.name, style = uiTextStyle(fs(11f), if (unlocked) C.TEXT else C.TEXT_DIM, true), maxLines = 1)
-                Text("Lv.${bs.level} · ×${bs.count}", color = C.GOLD, fontSize = fs(10f), maxLines = 1)
+                Text(cfg.name, style = uiTextStyle(fs(11f), if (unlocked) C.TEXT else C.TEXT_DIM, true)
+                        .copy(lineHeight = fs(12.5f)), maxLines = 1)
+                Text("Lv.${bs.level} · ×${bs.count}", color = C.GOLD, fontSize = fs(10f), lineHeight = fs(11.5f), maxLines = 1)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StarIcons(bs.stars, size = ds(7f))
-                    Text(" 人口${cfg.housingSpace}", color = C.TEXT_DIM, fontSize = fs(9f), maxLines = 1)
+                    Text(" 人口${cfg.housingSpace}", color = C.TEXT_DIM, fontSize = fs(9f), lineHeight = fs(10.5f), maxLines = 1)
                 }
                 if (showCost) {
                     val cost = GameConfig.beastUpgradeCost(bs.level)
                     Text(if (bs.level >= cfg.maxLevel) "已满级" else "费用 ${costStr(cost)}",
-                        color = C.DEW, fontSize = fs(10f), maxLines = 1)
+                        color = C.DEW, fontSize = fs(10f), lineHeight = fs(11.5f), maxLines = 1)
                 } else if (!unlocked) {
-                    Text("巢Lv.${cfg.unlockNestLevel}解锁", color = C.RED, fontSize = fs(10f), maxLines = 1)
+                    Text("巢Lv.${cfg.unlockNestLevel}解锁", color = C.RED, fontSize = fs(10f), lineHeight = fs(11.5f), maxLines = 1)
                 }
             }
         }
@@ -423,7 +444,7 @@ private fun SelectedBeastLine(store: GameStore, type: BeastType) {
             "人口${cfg.housingSpace} · 生命 ${cfg.hp(bs.level, bs.stars).toInt()} " +
             "攻击 ${cfg.atk(bs.level, bs.stars).toInt()} 护甲 ${cfg.armor.toInt()} · " +
             "【${cfg.skillName}】${cfg.skillDesc}",
-        color = C.TEXT_DIM, fontSize = fs(12f)
+        color = C.TEXT_DIM, fontSize = fs(12f), lineHeight = fs(14f)
     )
 }
 
@@ -447,8 +468,8 @@ private fun NestActionRow(
     Row(verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f)) {
             if (list.isEmpty()) {
-                Text("长按异兽卡不放持续加入待选，再点训练（点选看详情，点芯片移除一只）",
-                    color = C.TEXT_DIM, fontSize = fs(12f), maxLines = 1)
+                Text("长按异兽卡持续加入待选，再点训练（点芯片移除一只）",
+                    color = C.TEXT_DIM, fontSize = fs(12f), lineHeight = fs(14f), maxLines = 1)
                 SelectedBeastLine(store, type)
             } else {
                 FlowRow(
@@ -461,7 +482,7 @@ private fun NestActionRow(
                             .clickable { onRemoveOne(t) }
                             .padding(horizontal = ds(8f), vertical = ds(3f))) {
                             Text("${GameConfig.beastConfig(t).name}×$n ✕",
-                                color = C.GOLD, fontSize = fs(12f), maxLines = 1)
+                                color = C.GOLD, fontSize = fs(12f), lineHeight = fs(14f), maxLines = 1)
                         }
                     }
                 }
@@ -471,12 +492,12 @@ private fun NestActionRow(
                         "待训 ${list.size} 只 · 人口$totalPop · 总费用 露$totalDew · 总时长 ${fmtSec(totalSec.toLong())}" +
                             if (canBatch) "" else "（容量/队列/灵露不足，整批无法入队）",
                         color = if (canBatch) C.TEXT_DIM else C.RED,
-                        fontSize = fs(12f), maxLines = 2,
+                        fontSize = fs(12f), lineHeight = fs(14f), maxLines = 2,
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(ds(6f)))
                     UiButton("清空", UiBtnStyle.SECONDARY, onClick = onClear,
-                        width = ds(64f), height = ds(34f), exactHeight = true, fontSize = fs(13f))
+                        width = ds(64f), height = ds(32f), exactHeight = true, fontSize = fs(13f))
                 }
             }
         }
@@ -487,9 +508,9 @@ private fun NestActionRow(
                 UiBtnStyle.PRIMARY,
                 enabled = canBatch,
                 onClick = onTrainBatch,
-                width = ds(150f), height = ds(46f), exactHeight = true, fontSize = fs(15f)
+                width = ds(150f), height = ds(44f), exactHeight = true, fontSize = fs(15f)
             )
-            Spacer(Modifier.height(ds(6f)))
+            Spacer(Modifier.height(ds(5f)))
             // 加速固定在训练按钮正下方（fix9）：整个队列立即完成，费用按剩余总时长阶梯计价
             if (s.trainingQueue.isNotEmpty()) {
                 val leftMs = EconomyEngine.trainingQueueRemainingMs(s, System.currentTimeMillis())
@@ -526,7 +547,7 @@ private fun AltarTaskBar(store: GameStore, type: BeastType) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "${cfg.name} ${if (bs.evolving) "进化中" else "升级中"}… 剩余 ${fmtSec(leftMs / 1000)}",
-                color = C.GOLD, fontSize = fs(13f), maxLines = 1
+                color = C.GOLD, fontSize = fs(13f), lineHeight = fs(15f), maxLines = 1
             )
             Spacer(Modifier.width(ds(10f)))
             UiBar(pct, UiBarKind.PROGRESS, Modifier.weight(1f), height = ds(14f))
@@ -542,7 +563,7 @@ private fun AltarTaskBar(store: GameStore, type: BeastType) {
             Modifier.fillMaxWidth().background(Color(0xFFF2C94C), RoundedCornerShape(ds(10f)))
                 .padding(horizontal = ds(14f), vertical = ds(7f))
         ) {
-            Text("暂无升级/进化任务", style = uiTextStyle(fs(14f), Color(0xFF5A4310), true),
+            Text("暂无升级/进化任务", style = uiTextStyle(fs(14f), Color(0xFF5A4310), true).copy(lineHeight = fs(16f)), maxLines = 1,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         }
     }
@@ -562,8 +583,8 @@ private fun AltarPreviewStrip(store: GameStore, type: BeastType) {
             .padding(horizontal = ds(10f), vertical = ds(5f))
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(ds(34f)), contentAlignment = Alignment.Center) {
-                if (img != null) Image(bitmap = img, contentDescription = null, modifier = Modifier.size(ds(32f)))
+            Box(Modifier.size(ds(32f)), contentAlignment = Alignment.Center) {
+                if (img != null) Image(bitmap = img, contentDescription = null, modifier = Modifier.size(ds(30f)))
                 else Box(Modifier.size(ds(30f)).background(beastColor(type), RoundedCornerShape(ds(15f))),
                     contentAlignment = Alignment.Center
                 ) { Text(beastChar(type), color = Color.White, fontSize = fs(15f)) }
@@ -578,10 +599,10 @@ private fun AltarPreviewStrip(store: GameStore, type: BeastType) {
                 }
                 Text(
                     "${cfg.name} Lv.${bs.level} ★${bs.stars} · 人口${cfg.housingSpace} · $stats · 护甲 ${cfg.armor.toInt()}",
-                    style = uiTextStyle(fs(13f), C.TEXT, true), maxLines = 1
+                    style = uiTextStyle(fs(12.5f), C.TEXT, true).copy(lineHeight = fs(14.5f)), maxLines = 1
                 )
                 Text("【${cfg.skillName}】${cfg.skillDesc}",
-                    color = C.TEXT_DIM, fontSize = fs(11f), maxLines = 1)
+                    color = C.TEXT_DIM, fontSize = fs(10.5f), lineHeight = fs(12.5f), maxLines = 1)
             }
         }
     }
@@ -604,17 +625,17 @@ private fun AltarActionRow(store: GameStore, type: BeastType) {
             if (busy != null) {
                 Text(
                     "${GameConfig.beastConfig(busy).name}升级/进化中 · 一次只能进行一种",
-                    color = C.GOLD, fontSize = fs(12f), maxLines = 1
+                    color = C.GOLD, fontSize = fs(12f), lineHeight = fs(14f), maxLines = 1
                 )
             }
             Text(
                 "升级 ${costStr(upCost)} · ${fmtSec(GameConfig.beastUpgradeTimeSec(bs.level).toLong())}",
-                color = C.TEXT_DIM, fontSize = fs(12f), maxLines = 1
+                color = C.TEXT_DIM, fontSize = fs(12f), lineHeight = fs(14f), maxLines = 1
             )
             Text(
                 if (bs.stars >= cfg.maxStars) "进化 已满星"
                 else "进化 ${costStr(evoCost)} · ${fmtSec(GameConfig.evolutionTimeSec(bs.stars).toLong())}",
-                color = if (canEvolve) C.DEW else C.TEXT_DIM, fontSize = fs(12f), maxLines = 1
+                color = if (canEvolve) C.DEW else C.TEXT_DIM, fontSize = fs(12f), lineHeight = fs(14f), maxLines = 1
             )
         }
         UiButton(

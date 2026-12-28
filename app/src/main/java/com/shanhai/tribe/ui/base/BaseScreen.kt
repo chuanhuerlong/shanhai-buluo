@@ -1061,46 +1061,46 @@ private fun BuildingInfoPanel(store: GameStore, b: BuildingState, onClose: () ->
     store.frame
     val cfg = GameConfig.buildingConfig(b.type)
     BuildingDetailScaffold(store, b, onClose) {
-        Text(cfg.desc, color = C.TEXT_DIM, fontSize = 13.sp)
-        Spacer(Modifier.height(10.dp))
+        Text(cfg.desc, color = C.TEXT_DIM, fontSize = fs(13f), lineHeight = fs(16f))
+        Spacer(Modifier.height(ds(8f)))
         when {
             GameConfig.isStorageBuilding(b.type) && cfg.produceType != null -> {
                 // 存储建筑（寒玉池/储木坊/藏玉阁）：单座容量 + 全基地该资源总容量
                 Text("单座存储容量：${cfg.storageCapEach.getOrNull(b.level - 1) ?: 0} ${cfg.produceType.label}",
-                    color = C.TEXT, fontSize = 14.sp)
+                    color = C.TEXT, fontSize = fs(14f), lineHeight = fs(17f))
                 Text("全基地${cfg.produceType.label}容量：${GameConfig.storageCap(store.state).get(cfg.produceType)}",
-                    color = C.TEXT_DIM, fontSize = 12.sp)
+                    color = C.TEXT_DIM, fontSize = fs(12f), lineHeight = fs(15f))
                 if (b.level < cfg.maxLevel) {
                     Text("升级后单座容量：${cfg.storageCapEach.getOrNull(b.level) ?: 0} ${cfg.produceType.label}",
-                        color = C.DEW, fontSize = 12.sp)
+                        color = C.DEW, fontSize = fs(12f), lineHeight = fs(15f))
                 }
             }
             GameConfig.isResourceBuilding(b.type) && cfg.produceType != null -> {
                 Text("产出：${cfg.producePerHour.getOrNull(b.level - 1) ?: 0} ${cfg.produceType.label}/时",
-                    color = C.TEXT, fontSize = 14.sp)
+                    color = C.TEXT, fontSize = fs(14f), lineHeight = fs(17f))
                 Text("全基地总产：${EconomyEngine.productionPerHour(store.state).get(cfg.produceType)}/时",
-                    color = C.TEXT_DIM, fontSize = 12.sp)
+                    color = C.TEXT_DIM, fontSize = fs(12f), lineHeight = fs(15f))
                 if (b.level < cfg.maxLevel) {
                     Text("升级后产出：${cfg.producePerHour.getOrNull(b.level) ?: 0} ${cfg.produceType.label}/时",
-                        color = C.DEW, fontSize = 12.sp)
+                        color = C.DEW, fontSize = fs(12f), lineHeight = fs(15f))
                 }
             }
             b.type == BuildingType.TOWN_HALL -> {
                 val cap = GameConfig.storageCap(store.state)
-                Text("仓库容量：玉${cap.jade} 木${cap.wood} 露${cap.dew}", color = C.TEXT, fontSize = 14.sp)
+                Text("仓库容量：玉${cap.jade} 木${cap.wood} 露${cap.dew}", color = C.TEXT, fontSize = fs(14f), lineHeight = fs(17f))
                 Text("大殿等级决定建筑解锁与统御上限（当前统御 ${GameConfig.commandCap(store.state)}，按人口计）",
-                    color = C.TEXT_DIM, fontSize = 12.sp)
+                    color = C.TEXT_DIM, fontSize = fs(12f), lineHeight = fs(15f))
             }
             GameConfig.isTower(b.type) -> {
                 val dmg = cfg.damage.getOrNull(b.level - 1) ?: 0
                 Text(
                     "生命 ${cfg.hp.getOrNull(b.level - 1) ?: 0}" +
                         if (dmg > 0) "　伤害 $dmg　射程 ${cfg.rangeCells} 格" else "　辅助/召唤型防御塔",
-                    color = C.TEXT, fontSize = 14.sp
+                    color = C.TEXT, fontSize = fs(14f), lineHeight = fs(17f)
                 )
                 Text("防御等级合计：${GameConfig.defenseTotalLevel(store.state)}（异兽生命 +${GameConfig.defenseTotalLevel(store.state) * 0.5f}%）",
-                    color = C.TEXT_DIM, fontSize = 12.sp)
-                Spacer(Modifier.height(10.dp))
+                    color = C.TEXT_DIM, fontSize = fs(12f), lineHeight = fs(15f))
+                Spacer(Modifier.height(ds(8f)))
                 if (b.level >= 15) {
                     // 15 级分支选择：A=1 / B=2 专名按钮，当前分支高亮；可随时切换（假设）
                     val names = GameConfig.branchNames(b.type)
@@ -1108,28 +1108,28 @@ private fun BuildingInfoPanel(store: GameStore, b: BuildingState, onClose: () ->
                         1 -> names?.first ?: "A"; 2 -> names?.second ?: "B"; else -> "未选（默认A）"
                     }
                     Text("15 级分支（当前：$curName，可随时切换）",
-                        color = C.GOLD, fontSize = 13.sp)
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        color = C.GOLD, fontSize = fs(13f), lineHeight = fs(16f))
+                    Spacer(Modifier.height(ds(6f)))
+                    Row(horizontalArrangement = Arrangement.spacedBy(ds(10f))) {
                         UiButton(
                             (names?.first ?: "分支A") + if (b.branch == 1) " ✓" else "",
                             if (b.branch == 1) UiBtnStyle.PRIMARY else UiBtnStyle.SECONDARY,
                             onClick = { store.setBranch(b.uid, 1) },
-                            width = 130.dp, height = 44.dp, fontSize = 14.sp
+                            width = ds(130f), height = ds(44f), exactHeight = true, fontSize = fs(14f)
                         )
                         UiButton(
                             (names?.second ?: "分支B") + if (b.branch == 2) " ✓" else "",
                             if (b.branch == 2) UiBtnStyle.PRIMARY else UiBtnStyle.SECONDARY,
                             onClick = { store.setBranch(b.uid, 2) },
-                            width = 130.dp, height = 44.dp, fontSize = 14.sp
+                            width = ds(130f), height = ds(44f), exactHeight = true, fontSize = fs(14f)
                         )
                     }
                 } else {
-                    Text("Lv.15 解锁分支选择（A/B 二选一）", color = C.TEXT_DIM, fontSize = 12.sp)
+                    Text("Lv.15 解锁分支选择（A/B 二选一）", color = C.TEXT_DIM, fontSize = fs(12f), lineHeight = fs(15f))
                 }
             }
             else -> {
-                Text("生命 ${cfg.hp.getOrNull(b.level - 1) ?: 0}", color = C.TEXT, fontSize = 14.sp)
+                Text("生命 ${cfg.hp.getOrNull(b.level - 1) ?: 0}", color = C.TEXT, fontSize = fs(14f), lineHeight = fs(17f))
             }
         }
     }

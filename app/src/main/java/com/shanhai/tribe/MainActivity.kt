@@ -14,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shanhai.tribe.ui.GameApp
@@ -78,11 +80,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             var showCrash by remember { mutableStateOf(lastCrash != null) }
             if (showCrash && lastCrash != null) {
+                // fix10：深色底 + 浅色字（旧版默认深色字压深底难读）
                 Column(
-                    Modifier.fillMaxSize().padding(24.dp)
+                    Modifier.fillMaxSize().background(ComposeColor(0xFF1A140E)).padding(24.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
-                    Text("上次启动崩溃日志（长按可选中复制，或点复制/分享发给开发者）", fontSize = 18.sp)
+                    Text("上次启动崩溃日志（长按可选中复制，或点复制/分享发给开发者）",
+                        fontSize = 18.sp, color = ComposeColor(0xFFFFD98A))
                     Row {
                         Button(onClick = {
                             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -105,7 +109,7 @@ class MainActivity : ComponentActivity() {
                         }) { Text("清除并继续") }
                     }
                     SelectionContainer {
-                        Text(lastCrash, fontSize = 12.sp)
+                        Text(lastCrash, fontSize = 12.sp, color = ComposeColor(0xFFF2E8D5))
                     }
                 }
             } else {
