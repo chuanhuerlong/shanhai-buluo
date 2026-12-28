@@ -194,6 +194,8 @@ class GameStore(private val context: Context) {
     /** 队列非空且不在战役/防守战斗中时，进入最终征兆（15 秒动画后自动开打，不弹确认、无开始按钮） */
     private fun maybeLaunchDefense() {
         if (defense != null || battle != null || screen == Screen.BATTLE || finalOmenInst != null) return
+        // v5.0 重开 12 小时新手保护期内兽潮不发动（排队等待，保护结束后再打）
+        if (System.currentTimeMillis() < state.restartProtectionUntilAt) return
         val inst = DefenseClock.peekQueue(state) ?: return
         beginFinalOmen(inst)
     }
@@ -232,7 +234,8 @@ class GameStore(private val context: Context) {
             d.tick(dtSec * defenseSpeed)
             drainDefenseEvents(d)
             val r = d.result
-            if (r != null && r.won && !defenseSettled) {
+            // 守住或失败但大殿未毁（35% 奖励）都结算；大殿归零走重开
+            if (r != null && (r.won || r.hallAlive) && !defenseSettled) {
                 defenseSettled = true
                 // 守住结算：applyVictory 内清除进行中标记，随即落盘，之后退出不判负。
                 // 大殿倒不在此清标记——重开新局落盘时才清除，结算画面退出仍判负。
@@ -614,7 +617,7 @@ class GameStore(private val context: Context) {
     }
 
     /**
-     * 防御塔 15 级分支选择（v2.0）：首次选择免费；之后每次切换耗灵木
+     * 防御塔分支选择（v5.0 仅 Lv.15 解锁）：首次选择免费；之后每次切换耗灵木
      * [GameConfig.BRANCH_SWITCH_WOOD] 且 12 小时冷却（防星盘减费套利）。
      * 测试版不扣费但仍走冷却提示口径外——测试版直接切换便于验收。
      */

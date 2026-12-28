@@ -30,8 +30,8 @@ object CombatMath {
     const val SLOW_ATK_CAP = 0.40f
     /** 重甲判定：护甲 >= 30 */
     const val HEAVY_ARMOR = 30f
-    /** 麒麟光环护甲加成 */
-    const val QILIN_AURA_ARMOR = 20f
+    /** 麒麟光环：+10 临时护甲（v5.0；不触发重甲判定，重甲只看基础护甲） */
+    const val QILIN_AURA_ARMOR = 10f
     const val QILIN_AURA_CELLS = 3.5f
     /** 白泽光环：3.5 格攻击 +20%，不叠加 */
     const val BAIZE_AURA_CELLS = 3.5f
@@ -92,14 +92,20 @@ object CombatMath {
     const val BURN_DURATION = 4f
 
     /**
-     * 祸斗自爆（v2.0）：600% 攻击力 + 目标 15% 最大生命真实伤害；
-     * 对城墙/防御塔额外 ×2。真实伤害部分在结算层以 isTrue 另行结算时用
-     * [huodaoTrueDamage]，本函数返回总伤害（对建筑无护甲口径直接用总值）。
+     * 祸斗自爆（v5.0 锁定定位）：6×自身攻击 + 目标 8% 当前生命真实伤害
+     * （对 Boss 真伤上限 3% 当前生命、且 Boss 免疫祸斗百分比真伤时为 0，见结算层）；
+     * 对城墙/防御塔总伤害 ×1.5。本函数返回总伤害（建筑无护甲口径直接用总值；
+     * 单位结算时真伤部分以 [huodaoTrueDamage] 另行 isTrue 结算、其余走护甲）。
      */
-    fun huodaoDamage(atk: Float, isTower: Boolean, targetMaxHp: Float = 0f): Float =
-        (6f * atk + 0.15f * targetMaxHp) * if (isTower) 2f else 1f
-    fun huodaoTrueDamage(targetMaxHp: Float, isTowerOrWall: Boolean): Float =
-        0.15f * targetMaxHp * if (isTowerOrWall) 2f else 1f
+    fun huodaoDamage(
+        atk: Float, isTowerOrWall: Boolean,
+        targetCurrentHp: Float = 0f, targetIsBoss: Boolean = false
+    ): Float = (6f * atk + huodaoTrueDamage(targetCurrentHp, targetIsBoss)) *
+        if (isTowerOrWall) 1.5f else 1f
+
+    /** 祸斗百分比真伤：8% 目标当前生命；对 Boss 上限 3%（Boss 免疫时结算层传 0） */
+    fun huodaoTrueDamage(targetCurrentHp: Float, targetIsBoss: Boolean = false): Float =
+        (if (targetIsBoss) 0.03f else 0.08f) * targetCurrentHp.coerceAtLeast(0f)
     const val HUODAO_RADIUS = 1.8f
 
     /** 塔对空判定：canHitAir=false 的塔（玄龟炮/机关俑营/赤瘴鼎）仅对地 */
@@ -175,12 +181,19 @@ object CombatMath {
         else -> 12f
     }
 
-    /** 甲士护甲：25，10 级 45，15A 巨灵 65 */
+    /**
+     * 甲士护甲（v5.0）：Lv.1 35 甲，每级 +1（上限 49）；15A 巨灵 65。
+     * 甲士生命/攻击见 GameConfig 机关俑营 summonHp（380×1.09^(L-1)）与
+     * [yongSoldierAtk]（18×1.09^(L-1)）。
+     */
     fun yongSoldierArmor(level: Int, branch: Int): Float = when {
         level >= 15 && effectiveBranch(level, branch) == 1 -> 65f
-        level >= 10 -> 45f
-        else -> 25f
+        else -> minOf(49f, 35f + (level - 1).coerceAtLeast(0))
     }
+
+    /** 甲士攻击（v5.0）：18 × 1.09^(塔等级-1) */
+    fun yongSoldierAtk(level: Int): Float =
+        (18.0 * Math.pow(1.09, (level - 1).coerceAtLeast(0).toDouble())).toFloat()
 
 }
 
@@ -534,6 +547,8 @@ class BattleEngine(
     private var elapsed = 0f
     private var lastShatterAt = -99f
     private val deployedByType = mutableMapOf<BeastType, Int>()
+    /** 本场部署异兽训练灵露合计（3 星重复通关灵露下限口径） */
+    private var deployedTrainDew = 0
     private val rnd = Random(level.id * 7919L + 13L)
 
     init {
@@ -590,12 +605,15 @@ class BattleEngine(
         if (!canDeploy(type) || !canDeployAt(gx, gy)) return false
         val cfg = GameConfig.beastConfig(type)
         val bs = state.beast(type)
+        // v5.0 异兽双重门控：有效等级=min(保存等级,当前大殿)，有效星级=min(保存星级,大殿表上限)
+        val effLevel = GameConfig.effectiveBeastLevel(state, bs.level)
+        val effStars = GameConfig.effectiveBeastStars(state, bs.stars)
         // 兽血沸腾科技（升灵台5级 HP+5%）以倍率口径叠加防御塔生命加成
-        val hp = cfg.hp(bs.level, bs.stars) * GameConfig.defenseHpBonus(state) *
+        val hp = cfg.hp(effLevel, effStars) * GameConfig.defenseHpBonus(state) *
             GameConfig.altarTechHpBonus(state)
         val u = Unit(
             id = nextId++, type = type, gx = gx.toFloat(), gy = gy.toFloat(),
-            hp = hp, maxHp = hp, atk = cfg.atk(bs.level, bs.stars), interval = cfg.atkInterval,
+            hp = hp, maxHp = hp, atk = cfg.atk(effLevel, effStars), interval = cfg.atkInterval,
             speed = cfg.battleSpeedCells, range = cfg.battleRangeCells, flying = cfg.flying,
             skillCd = if (type == BeastType.XUANWU) 12f else 4f,
             armor = cfg.armor, holy = type == BeastType.QILIN
@@ -610,6 +628,7 @@ class BattleEngine(
         units.add(u)
         bs.count -= 1
         deployedCount += 1
+        deployedTrainDew += cfg.trainDew
         deployedByType[type] = (deployedByType[type] ?: 0) + 1
         events.add(BattleEvent(EventKind.DEPLOY, u.x, u.y))
         return true
@@ -823,14 +842,16 @@ class BattleEngine(
     }
 
     private fun explodeHuodao(u: Unit) {
+        // v5.0：6×攻击 + 8% 目标当前生命真伤，对城墙/塔总伤害 ×1.5
         for (b in buildings) {
             if (!b.dead && b.distanceTo(u.gx, u.gy) <= CombatMath.HUODAO_RADIUS) {
-                damageBuilding(b, CombatMath.huodaoDamage(u.atk, GameConfig.isTower(b.type) || b.type == BuildingType.WALL, b.maxHp), u)
+                damageBuilding(b, CombatMath.huodaoDamage(u.atk, GameConfig.isTower(b.type) || b.type == BuildingType.WALL, b.hp), u)
             }
         }
         for (d in defenders) {
             if (!d.dead && hypot(d.gx - u.gx, d.gy - u.gy) <= CombatMath.HUODAO_RADIUS) {
-                damageUnit(d, CombatMath.huodaoDamage(u.atk, isTower = false, targetMaxHp = d.maxHp), killer = u)
+                damageUnit(d, 6f * u.atk, killer = u)
+                if (!d.dead) damageUnit(d, CombatMath.huodaoTrueDamage(d.hp), isTrue = true, killer = u)
             }
         }
         events.add(BattleEvent(EventKind.HIT_BUILDING, u.x, u.y, CombatMath.huodaoDamage(u.atk, true), u.id))
@@ -863,7 +884,38 @@ class BattleEngine(
             GameConfig.TargetPref.RESOURCE -> alive.filter { GameConfig.isResourceBuilding(it.type) }
             else -> alive
         }
-        return (preferred.ifEmpty { alive }).minByOrNull { it.distanceTo(u.gx, u.gy) }
+        val target = (preferred.ifEmpty { alive }).minByOrNull { it.distanceTo(u.gx, u.gy) }
+        // v5.0 封闭寻路：地面单位完全无路径时，自动攻击阻挡距离最短的城墙
+        if (!u.flying && target != null && target.type != BuildingType.WALL &&
+            !hasGroundPath(u, target)) {
+            val wall = alive.filter { it.type == BuildingType.WALL }
+                .minByOrNull { it.distanceTo(u.gx, u.gy) }
+            if (wall != null) return wall
+        }
+        return target
+    }
+
+    /** 地面可达性检查（BFS，目标射程内任一格可达即有路径） */
+    private fun hasGroundPath(u: Unit, target: Building): Boolean {
+        val n = GameConfig.BATTLE_GRID_N
+        val start = (u.gx.roundToInt().coerceIn(0, n - 1)) to (u.gy.roundToInt().coerceIn(0, n - 1))
+        if (target.distanceTo(start.first.toFloat(), start.second.toFloat()) <= u.range + 0.05f) return true
+        val queue = ArrayDeque<Pair<Int, Int>>()
+        val visited = mutableSetOf(start)
+        queue.addLast(start)
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            for ((dx, dy) in DIRS) {
+                val nx = cur.first + dx; val ny = cur.second + dy
+                if (nx !in 0 until n || ny !in 0 until n) continue
+                val next = nx to ny
+                if (!visited.add(next)) continue
+                if (isGroundBlocked(nx, ny)) continue
+                if (target.distanceTo(nx.toFloat(), ny.toFloat()) <= u.range + 0.05f) return true
+                queue.addLast(next)
+            }
+        }
+        return false
     }
 
     /** 穷奇狂暴：<50% 血攻速移速 +50%；减速上限 clamp 后叠乘 */
@@ -1229,7 +1281,7 @@ class BattleEngine(
             gx = b.centerX + (rnd.nextFloat() - 0.5f) * 2f,
             gy = b.centerY + (b.fh / 2f + 0.8f),
             hp = hp, maxHp = hp,
-            atk = b.damage, interval = if (b.interval > 0f) b.interval else 1.25f,
+            atk = CombatMath.yongSoldierAtk(b.level), interval = if (b.interval > 0f) b.interval else 1.25f, // v5.0 甲士18×1.09^(L-1)
             speed = 1.8f, range = 1.15f, flying = false, skillCd = 0f,
             armor = CombatMath.yongSoldierArmor(b.level, b.branch),
             isDefender = true, summonTowerId = b.id
@@ -1663,13 +1715,45 @@ class BattleEngine(
         if (hallBonus.jade > 0 || hallBonus.wood > 0 || hallBonus.dew > 0) {
             lootEntries.add(LootEntry("大殿征服加成", BuildingType.TOWN_HALL, 1, hallBonus))
         }
+        // v5.0 战役奖励倍率：首通额外 ×1.5；重复通关前 10 次/日 100% 基础奖励、
+        // 第 11 次起 50%（未通关不乘倍率、照常结算已摧毁战利品）。
+        val firstClear = won && (state.levelStars[level.id] ?: 0) <= 0
+        val repeatCountToday = if (won && !firstClear) nextCampaignRepeatCount() else 0
+        val rewardMul = when {
+            !won -> 1f
+            firstClear -> 1.5f
+            repeatCountToday <= 10 -> 1f
+            else -> 0.5f
+        }
+        var reward = (base + hallBonus) * rewardMul
+        if (won && !firstClear && stars >= 3) {
+            // v5.0：3 星重复通关灵露不低于推荐编队练兵成本的 75%
+            // （推荐编队口径自拟：本场部署异兽训练灵露合计）
+            val trainCost = deployedTrainDew
+            val dewFloor = (trainCost * 0.75f).roundToInt()
+            if (reward.dew < dewFloor) reward = reward.copy(dew = dewFloor)
+        }
         result = BattleResult(
             won = won, stars = stars, destroyed = destroyedCount,
-            reward = base + hallBonus, deployed = deployedCount, lost = lostCount,
+            reward = reward, deployed = deployedCount, lost = lostCount,
             timeLeft = timeLeft, lootEntries = lootEntries.toList(), hallBonus = hallBonus
         )
         events.add(BattleEvent(if (won) EventKind.WIN else EventKind.LOSE, 0f, 0f, stars.toFloat()))
         applyResult()
+    }
+
+    /**
+     * 战役重复通关每日计数（v5.0）：真实日历日刷新，返回本次是今日第几次重复通关
+     * （1 起）并写入存档状态；首通不调用、不计数。
+     */
+    private fun nextCampaignRepeatCount(): Int {
+        val today = EconomyEngine.todayStr(System.currentTimeMillis())
+        if (state.campaignDailyDate != today) {
+            state.campaignDailyDate = today
+            state.campaignRepeatToday = 0
+        }
+        state.campaignRepeatToday += 1
+        return state.campaignRepeatToday
     }
 
     private fun applyResult() {

@@ -1368,7 +1368,7 @@ private fun BuildingInfoPanel(store: GameStore, b: BuildingState, onClose: () ->
             b.type == BuildingType.TOWN_HALL -> {
                 val cap = GameConfig.storageCap(store.state)
                 Text("仓库容量：玉${cap.jade} 木${cap.wood} 露${cap.dew}", color = C.TEXT, fontSize = fs(14f), lineHeight = fs(17f))
-                Text("大殿等级决定建筑解锁、统御上限（当前统御 ${GameConfig.commandCap(store.state)}）与匠人数（${GameConfig.workerCap(store.state)} 名）；非大殿建筑等级不超过大殿",
+                Text("大殿等级决定军营人口${GameConfig.campPopCap(GameConfig.townHallLevel(store.state))}/塔总上限${GameConfig.towerTotalCap(GameConfig.townHallLevel(store.state))}/城墙${GameConfig.wallCap(GameConfig.townHallLevel(store.state))}/采集器每种${GameConfig.collectorCap(GameConfig.townHallLevel(store.state))}、统御（当前 ${GameConfig.commandCap(store.state)}）与匠人数（${GameConfig.workerCap(store.state)} 名）；非大殿建筑等级不超过大殿",
                     color = C.TEXT_DIM, fontSize = fs(12f), lineHeight = fs(15f))
             }
             GameConfig.isTower(b.type) -> {
@@ -1387,7 +1387,7 @@ private fun BuildingInfoPanel(store: GameStore, b: BuildingState, onClose: () ->
                     val curName = when (b.branch) {
                         1 -> names?.first ?: "A"; 2 -> names?.second ?: "B"; else -> "未选（默认A）"
                     }
-                    Text("15 级分支（当前：$curName；首次免费，切换耗木10000+12时冷却）",
+                    Text("15 级分支（当前：$curName；首次免费，切换耗木${GameConfig.BRANCH_SWITCH_WOOD}+12时冷却）",
                         color = C.GOLD, fontSize = fs(13f), lineHeight = fs(16f))
                     Spacer(Modifier.height(ds(6f)))
                     Row(horizontalArrangement = Arrangement.spacedBy(ds(10f))) {

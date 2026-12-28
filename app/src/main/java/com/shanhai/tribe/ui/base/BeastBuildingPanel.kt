@@ -463,7 +463,7 @@ private fun NestActionRow(
     val s = store.state
     val list = pending.flatMap { (t, n) -> List(n) { t } }
     val totalDew = list.sumOf { GameConfig.beastConfig(it).trainDew }
-    val totalSec = list.sumOf { GameConfig.beastConfig(it).trainSec }
+    val totalSec = list.sumOf { EconomyEngine.trainSeconds(s, it) } // v5.0 训练时长公式
     val totalPop = list.sumOf { GameConfig.beastConfig(it).housingSpace }
     val canBatch = list.isNotEmpty() && EconomyEngine.canTrainBatch(s, list)
     Row(verticalAlignment = Alignment.Top) {

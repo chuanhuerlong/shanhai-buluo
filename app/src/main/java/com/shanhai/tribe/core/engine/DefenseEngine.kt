@@ -131,6 +131,13 @@ class DefenseEngine(
         var isGiant: Boolean = false
         var tauntedById: Int = -1
         var tauntLeft: Float = 0f
+        /** Boss 冲撞计时（v5.0 每 10 秒冲撞额外最大生命%伤害） */
+        var bossChargeCd: Float = DefenseConfig.BOSS_CHARGE_INTERVAL_SEC
+        /** Boss 受击保护：上次受伤结算时刻与保护期内累计待结算伤害 */
+        var bossLastHurtAt: Float = -99f
+        var bossPendingDamage: Float = 0f
+        /** 妖术师治疗计时 */
+        var shamanHealCd: Float = 2f
 
         val isHeavy: Boolean get() = CombatMath.isHeavy(armor)
         /** 圣兽/Boss：减疗上限 50% 等特殊判定 */
@@ -185,7 +192,9 @@ class DefenseEngine(
         val totalBuildings: Int = 0,
         val destroyedRatio: Float = 0f,
         val guardsDeployed: Int = 0,
-        val guardLossRatio: Float = 0f
+        val guardLossRatio: Float = 0f,
+        /** 大殿是否存活（v5.0：失败但大殿未毁发 35% 奖励、不重开；大殿归零才重开） */
+        val hallAlive: Boolean = true
     )
 
     val buildings = mutableListOf<DBuilding>()
@@ -215,8 +224,8 @@ class DefenseEngine(
             festival, budget, GameConfig.townHallLevel(state), festivalYear, seed
         ).toMutableList()
     val totalEnemies: Int = spawnQueue.size
-    /** 防守统御上限（人口）：8+4×(大殿等级-1)，口径 GameConfig.commandCap(state) */
-    val commandCap: Int = GameConfig.commandCap(state)
+    /** 守卫部署人口上限：统御值（8+4×(大殿-1)）与 GarrisonCap=min(军营人口,15+10×TH) 取更严（v5.0） */
+    val commandCap: Int = DefenseConfig.deployCap(GameConfig.townHallLevel(state))
     private var guardsDeployedTotal = 0
     private val deployedByType = mutableMapOf<BeastType, Int>()
     private var lastShatterAt = -99f
@@ -277,7 +286,10 @@ class DefenseEngine(
         if (!canDeploy(type) || isDeployBlocked(gx, gy)) return false
         val cfg = GameConfig.beastConfig(type)
         val bs = state.beast(type)
-        val hp = cfg.hp(bs.level, bs.stars) * GameConfig.defenseHpBonus(state) *
+        // v5.0 双重门控：有效等级/星级
+        val effLevel = GameConfig.effectiveBeastLevel(state, bs.level)
+        val effStars = GameConfig.effectiveBeastStars(state, bs.stars)
+        val hp = cfg.hp(effLevel, effStars) * GameConfig.defenseHpBonus(state) *
             GameConfig.altarTechHpBonus(state)
         val camp = buildings.firstOrNull { it.type == BuildingType.BEAST_CAMP && !it.dead }
         val spawn = camp?.let { c ->
@@ -291,7 +303,7 @@ class DefenseEngine(
             id = nextId++, isGuard = true, beastType = type, enemyKind = null,
             gx = spawn?.first?.toFloat() ?: gx.toFloat(), gy = spawn?.second?.toFloat() ?: gy.toFloat(),
             hp = hp, maxHp = hp,
-            atk = cfg.atk(bs.level, bs.stars), interval = cfg.atkInterval,
+            atk = cfg.atk(effLevel, effStars), interval = cfg.atkInterval,
             speed = cfg.battleSpeedCells, range = cfg.battleRangeCells,
             flying = cfg.flying, armor = cfg.armor, holy = type == BeastType.QILIN
         )
@@ -352,7 +364,8 @@ class DefenseEngine(
                     id = nextId++, isGuard = false,
                     beastType = spec.kind.artBeast, enemyKind = spec.kind,
                     gx = sx, gy = sy, hp = spec.hp, maxHp = spec.hp,
-                    atk = spec.atk, interval = 1.0f,
+                    atk = spec.atk,
+                    interval = if (spec.boss) 1f / DefenseConfig.BOSS_ATK_PER_SEC else 1.0f,
                     speed = spec.kind.speedCells,
                     range = 1.15f, flying = spec.kind.flying, boss = spec.boss,
                     armor = spec.armor
@@ -429,6 +442,21 @@ class DefenseEngine(
             if (e.dead) continue
             e.cooldown -= dt
             if (e.status.incapacitated) continue
+            // v5.0 妖术师：每 2 秒治疗 4 格内血量百分比最低的友军 min(4%最大生命,80)
+            if (e.enemyKind == EnemyKind.SHAMAN) {
+                e.shamanHealCd -= dt
+                if (e.shamanHealCd <= 0f) {
+                    e.shamanHealCd = 2f
+                    val patient = enemies.filter {
+                        !it.dead && it.id != e.id && it.hp < it.maxHp &&
+                            hypot(it.gx - e.gx, it.gy - e.gy) <= 4f
+                    }.minByOrNull { it.hp / it.maxHp }
+                    if (patient != null) {
+                        healUnit(patient, DefenseConfig.shamanHealAmount(patient.maxHp))
+                        events.add(DefenseEvent(EventKind.HIT, patient.gx, patient.gy))
+                    }
+                }
+            }
             // 拦截：巨灵嘲讽优先；玄武嘲讽半径 3.5 格，其余守卫/甲士贴身 1.6 格
             val blocker = guards.filter { g ->
                 !g.dead && canHit(e, g) &&
@@ -448,10 +476,29 @@ class DefenseEngine(
             if (dist <= e.range) {
                 if (e.cooldown <= 0f) {
                     e.cooldown = e.interval / (1f - CombatMath.clampSlowAtk(e.status.slowAtk))
-                    target.hp -= e.atk * (1f - e.status.atkCut)
+                    // v5.0 Boss 对城墙 ×2.0、对塔 ×1.5、对大殿 ×1.0
+                    val bossMul = if (!e.boss) 1f else when {
+                        target.type == BuildingType.WALL -> 2.0f
+                        GameConfig.isTower(target.type) -> 1.5f
+                        else -> 1.0f
+                    }
+                    target.hp -= e.atk * (1f - e.status.atkCut) * bossMul
                     target.hitFlash = 1f
                     events.add(DefenseEvent(EventKind.HIT, target.centerX, target.centerY))
                     if (target.hp <= 0f) destroyBuilding(target)
+                }
+                // v5.0 Boss 冲撞：每 10 秒对当前目标额外造成最大生命 3%（大殿 2%）
+                if (e.boss && !target.dead) {
+                    e.bossChargeCd -= dt
+                    if (e.bossChargeCd <= 0f) {
+                        e.bossChargeCd = DefenseConfig.BOSS_CHARGE_INTERVAL_SEC
+                        val frac = if (target.type == BuildingType.TOWN_HALL)
+                            DefenseConfig.BOSS_CHARGE_HALL_FRAC else DefenseConfig.BOSS_CHARGE_FRAC
+                        target.hp -= target.maxHp * frac
+                        target.hitFlash = 1f
+                        events.add(DefenseEvent(EventKind.HIT, target.centerX, target.centerY))
+                        if (target.hp <= 0f) destroyBuilding(target)
+                    }
                 }
             } else {
                 moveTowardBuilding(e, target, dt)
@@ -469,7 +516,38 @@ class DefenseEngine(
             EnemyPref.DEFENSE -> alive.filter { GameConfig.isTower(it.type) }
             EnemyPref.NEAREST -> alive
         }
-        return (preferred.ifEmpty { alive }).minByOrNull { it.distanceTo(e.gx, e.gy) }
+        val target = (preferred.ifEmpty { alive }).minByOrNull { it.distanceTo(e.gx, e.gy) }
+        // v5.0 封闭寻路：地面单位完全无路径时，自动攻击阻挡距离最短的城墙
+        if (!e.flying && target != null && target.type != BuildingType.WALL &&
+            !hasGroundPath(e, target)) {
+            val wall = alive.filter { it.type == BuildingType.WALL }
+                .minByOrNull { it.distanceTo(e.gx, e.gy) }
+            if (wall != null) return wall
+        }
+        return target
+    }
+
+    /** 地面可达性检查（BFS，目标射程内任一格可达即有路径） */
+    private fun hasGroundPath(u: Unit, target: DBuilding): Boolean {
+        val n = GameConfig.GRID_N
+        val start = u.gx.roundToInt().coerceIn(0, n - 1) to u.gy.roundToInt().coerceIn(0, n - 1)
+        if (target.distanceTo(start.first.toFloat(), start.second.toFloat()) <= u.range + 0.05f) return true
+        val queue = ArrayDeque<Pair<Int, Int>>()
+        val visited = mutableSetOf(start)
+        queue.addLast(start)
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            for ((dx, dy) in DIRS) {
+                val nx = cur.first + dx; val ny = cur.second + dy
+                if (nx !in 0 until n || ny !in 0 until n) continue
+                val next = nx to ny
+                if (!visited.add(next)) continue
+                if (isGroundBlocked(nx, ny)) continue
+                if (target.distanceTo(nx.toFloat(), ny.toFloat()) <= u.range + 0.05f) return true
+                queue.addLast(next)
+            }
+        }
+        return false
     }
 
     // ---------------- 守卫 AI ----------------
@@ -566,9 +644,13 @@ class DefenseEngine(
     }
 
     private fun explodeHuodaoGuard(g: Unit) {
+        // v5.0：6×攻击 + 8% 当前生命真伤；Boss 免疫祸斗百分比真伤（只吃 6×攻击）
         for (e in enemies) {
             if (!e.dead && hypot(e.gx - g.gx, e.gy - g.gy) <= CombatMath.HUODAO_RADIUS) {
-                damageUnit(e, CombatMath.huodaoDamage(g.atk, isTower = false, targetMaxHp = e.maxHp), killer = g)
+                damageUnit(e, 6f * g.atk, killer = g)
+                if (!e.dead && !e.boss) {
+                    damageUnit(e, CombatMath.huodaoTrueDamage(e.hp), isTrue = true, killer = g)
+                }
             }
         }
         events.add(DefenseEvent(EventKind.HIT, g.gx, g.gy))
@@ -734,7 +816,7 @@ class DefenseEngine(
             id = nextId++, isGuard = true, beastType = BeastType.TAOTIE, enemyKind = null,
             gx = b.centerX + (rnd.nextFloat() - 0.5f) * 2f,
             gy = b.centerY + (b.fh / 2f + 0.8f),
-            hp = hp, maxHp = hp, atk = b.damage,
+            hp = hp, maxHp = hp, atk = CombatMath.yongSoldierAtk(b.level), // v5.0 甲士18×1.09^(L-1)
             interval = if (b.interval > 0f) b.interval else 1.25f,
             speed = 1.8f, range = 1.15f, flying = false,
             armor = CombatMath.yongSoldierArmor(b.level, b.branch),
@@ -1139,9 +1221,20 @@ class DefenseEngine(
         killDrop: Boolean = false
     ): Float {
         if (u.dead || raw <= 0f) return 0f
-        var dmg = if (isTrue) CombatMath.trueDamage(raw, u.status.vulnerable)
+        // v5.0 Boss 受击间隔保护 0.5 秒：保护期内伤害累计、到期一次性结算（不丢伤害）
+        if (u.boss && elapsed - u.bossLastHurtAt < DefenseConfig.BOSS_HURT_GUARD_SEC) {
+            u.bossPendingDamage += raw
+            return 0f
+        }
+        var effectiveRaw = raw
+        if (u.boss) {
+            effectiveRaw += u.bossPendingDamage
+            u.bossPendingDamage = 0f
+            u.bossLastHurtAt = elapsed
+        }
+        var dmg = if (isTrue) CombatMath.trueDamage(effectiveRaw, u.status.vulnerable)
         else CombatMath.damageAfterArmor(
-            raw, u.armor, u.status.armorBreak, u.status.vulnerable,
+            effectiveRaw, u.armor, u.status.armorBreak, u.status.vulnerable,
             ignoreArmorFrac, u.auraArmor
         )
         if (isSplash && u.isGuard && !u.isSummon) dmg *= GameConfig.splashDamageTakenMul(state)
@@ -1251,7 +1344,8 @@ class DefenseEngine(
         if (result != null) return
         if (!hallAlive) { finish(false); return }
         if (spawnQueue.isEmpty() && enemies.isEmpty()) { finish(true); return }
-        if (timeLeft <= 0f) finish(true)
+        // v5.0：超时未清完兽潮判失败（大殿未毁发 35% 奖励、不重开，见 finish/DefenseFlow）
+        if (timeLeft <= 0f) finish(false)
     }
 
     private fun finish(won: Boolean) {
@@ -1261,7 +1355,12 @@ class DefenseEngine(
         val pendingEnemyDeaths = enemies.count { it.dead }
         val totalGuardDeaths = guardDeaths + pendingGuardDeaths
         val destroyed = buildings.filter { it.dead }
-        var reward = if (won) DefenseConfig.waveReward(budget) else Resources.ZERO
+        // v5.0 奖励：守住 100%；失败但大殿未毁 35%；大殿归零 0%
+        var reward = when {
+            won -> DefenseConfig.waveReward(budget)
+            hallAlive -> DefenseConfig.waveFailReward(budget)
+            else -> Resources.ZERO
+        }
         if (won && killDropDew > 0f) {
             // 聚宝司南掉落：单场总掠夺上限 +15%
             val cap = (reward.dew + reward.wood + reward.jade) * 0.15f
@@ -1283,7 +1382,8 @@ class DefenseEngine(
                 else destroyed.size.toFloat() / buildings.size,
             guardsDeployed = guardsDeployedTotal,
             guardLossRatio = if (guardsDeployedTotal == 0) 0f
-                else totalGuardDeaths.toFloat() / guardsDeployedTotal
+                else totalGuardDeaths.toFloat() / guardsDeployedTotal,
+            hallAlive = hallAlive
         )
         events.add(DefenseEvent(if (won) EventKind.WIN else EventKind.LOSE, 20f, 20f))
     }

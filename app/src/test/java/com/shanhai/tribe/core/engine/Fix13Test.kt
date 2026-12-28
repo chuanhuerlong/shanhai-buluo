@@ -141,13 +141,13 @@ class Fix13Test {
     fun upgrade_entry_cost_includes_lingyun_aura_discount() {
         val s = rich()
         s.buildings.first { it.type == BuildingType.TOWN_HALL }.level = 15
-        // 15 级 B 分支灵韵星盘光环内（中心距 ≤4.5 格）的塔升级条目耗材 -12%
+        // v5.0 15 级 B 分支灵韵星盘全局升级灵木 -8%
         val disk = addBuilding(s, BuildingType.LINGYUN_DISK, 15, 20, 20)
         disk.branch = 2
         val tower = addBuilding(s, BuildingType.QINGLUAN_TOWER, 3, 23, 20)
         val e = EconomyEngine.buildPanelEntries(s).first { it.upgradeUid == tower.uid }
         assertEquals(EconomyEngine.upgradeCost(s, tower), e.cost)
-        assertEquals(EconomyEngine.upgradeCost(BuildingType.QINGLUAN_TOWER, 3) * 0.88f, e.cost)
+        assertEquals(EconomyEngine.upgradeCost(BuildingType.QINGLUAN_TOWER, 3).let { it.copy(wood = (it.wood * 0.92f).toInt()) }, e.cost)
     }
 
     @Test

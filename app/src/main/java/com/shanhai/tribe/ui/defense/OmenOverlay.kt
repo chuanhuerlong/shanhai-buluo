@@ -25,8 +25,8 @@ import kotlin.math.sin
  * 1. 开头地震抖屏持续 2 秒（[quakeOffset] 作用于 AppRoot 根容器）；
  * 2. 之后正常基地画面，不叠加任何粒子/色调/贴图；
  * 3. 最后播放该节日过场视频（[DefenseConfig.OMEN_VIDEO_ASSETS] 配置表，
- *    当前仅中元 4 秒），视频结束直接开打、无开始按钮；
- *    无视频的节日等待至 15 秒结束直接开打。
+ *    九节日各 4 秒），视频结束直接开打、无开始按钮；
+ *    普通兽潮（第 26 日）无视频、仅地震，等待至 15 秒结束直接开打。
  * 正式版到点与测试版手动触发走同一时序（GameStore.beginFinalOmen）。
  */
 @Composable

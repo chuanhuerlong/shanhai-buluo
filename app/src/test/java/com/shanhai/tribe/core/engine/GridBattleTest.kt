@@ -197,13 +197,13 @@ class GridBattleTest {
         assertNotNull(r)
         r!!
         assertTrue(r.won)
-        // v2.0 战利品：矿Lv2玉15/h、林Lv1木40/h、泉Lv3露85/h，各×8h
-        val base = Resources(120, 320, 680)
+        // v5.0 战利品：矿Lv2玉3/h、林Lv1木10/h、泉Lv3露17/h，各×8h；首通再×1.5
+        val base = Resources(24, 80, 136)
         val bonus = base * GameConfig.BATTLE_HALL_LOOT_BONUS
-        assertEquals(base + bonus, r.reward)
+        assertEquals((base + bonus) * 1.5f, r.reward)
         assertEquals(bonus, r.hallBonus)
         assertEquals(4, r.lootEntries.size)
-        assertEquals(before + base + bonus, player.resources) // fix12 删仙晶首通奖励
+        assertEquals(before + (base + bonus) * 1.5f, player.resources)
     }
 
     @Test

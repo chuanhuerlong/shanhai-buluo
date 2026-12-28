@@ -109,24 +109,26 @@ class BalanceCombatTest {
 
     @Test
     fun huodao_self_destruct_tower_times_2() {
-        // v2.0：600% 攻击力 + 目标 15% 最大生命，对城墙/防御塔 ×2
-        assertClose(600f, CombatMath.huodaoDamage(100f, isTower = false))
-        assertClose(750f, CombatMath.huodaoDamage(100f, isTower = false, targetMaxHp = 1000f))
-        assertClose(1500f, CombatMath.huodaoDamage(100f, isTower = true, targetMaxHp = 1000f))
+        // v5.0：6×攻击 + 8% 当前生命真伤，对城墙/塔 ×1.5；对 Boss 真伤上限 3%
+        assertClose(600f, CombatMath.huodaoDamage(100f, isTowerOrWall = false))
+        assertClose(680f, CombatMath.huodaoDamage(100f, isTowerOrWall = false, targetCurrentHp = 1000f))
+        assertClose(1020f, CombatMath.huodaoDamage(100f, isTowerOrWall = true, targetCurrentHp = 1000f))
+        assertClose(30f, CombatMath.huodaoTrueDamage(1000f, targetIsBoss = true))
         assertClose(1.8f, CombatMath.HUODAO_RADIUS)
     }
 
     @Test
     fun qilin_aura_armor_plus_20() {
-        assertClose(20f, CombatMath.QILIN_AURA_ARMOR)
+        // v5.0 麒麟 +10 临时护甲
+        assertClose(10f, CombatMath.QILIN_AURA_ARMOR)
         assertClose(3.5f, CombatMath.QILIN_AURA_CELLS)
-        // 护甲 45 的麒麟在光环内有效护甲 65：100×100/165≈60.6
+        // 护甲 45 的麒麟在光环内有效护甲 55：100×100/155≈64.5
         assertClose(
-            100f * 100f / 165f,
+            100f * 100f / 155f,
             CombatMath.damageAfterArmor(100f, armor = 45f, auraArmorBonus = CombatMath.QILIN_AURA_ARMOR)
         )
-        // 光环护甲同样吃破甲：(45+20)×(1-0.5)=32.5
-        assertClose(32.5f, CombatMath.effectiveArmor(45f, 0.5f, CombatMath.QILIN_AURA_ARMOR))
+        // 光环护甲同样吃破甲：(45+10)×(1-0.5)=27.5
+        assertClose(27.5f, CombatMath.effectiveArmor(45f, 0.5f, CombatMath.QILIN_AURA_ARMOR))
     }
 
     // ---------------- 玄龟炮：仅对地 + 核心/外圈 + 重甲加成 ----------------
@@ -196,9 +198,13 @@ class BalanceCombatTest {
         assertClose(9f, CombatMath.yongReviveSec(5, 0))
         assertClose(10f, CombatMath.yongReviveSec(15, 1))
         assertClose(8f, CombatMath.yongReviveSec(15, 2)) // v2.0 复活 8s
-        assertClose(25f, CombatMath.yongSoldierArmor(1, 0))
-        assertClose(45f, CombatMath.yongSoldierArmor(10, 0))
+        // v5.0 甲士 35 甲每级+1 上限49，15A 巨灵 65；攻击 18×1.09^(L-1)
+        assertClose(35f, CombatMath.yongSoldierArmor(1, 0))
+        assertClose(44f, CombatMath.yongSoldierArmor(10, 0))
+        assertClose(49f, CombatMath.yongSoldierArmor(15, 2))
         assertClose(65f, CombatMath.yongSoldierArmor(15, 1))
+        assertClose(18f, CombatMath.yongSoldierAtk(1))
+        assertClose(18f * 3.3417f, CombatMath.yongSoldierAtk(15))
     }
 
     @Test

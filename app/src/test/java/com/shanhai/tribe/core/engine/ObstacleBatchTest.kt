@@ -74,17 +74,17 @@ class ObstacleBatchTest {
         assertEquals(3, s.trainingQueue.size)
         val cfg = GameConfig.beastConfig(BeastType.NINE_TAIL_FOX)
         assertEquals(dewBefore - cfg.trainDew * 3, s.resources.dew)
-        // 顺序训练：完成时刻逐个顺延
-        assertEquals(10_000L + cfg.trainSec * 1000L, s.trainingQueue[0].finishAt)
-        assertEquals(10_000L + cfg.trainSec * 3000L, s.trainingQueue[2].finishAt)
+        // 顺序训练：完成时刻逐个顺延（v5.0 九尾人口1、巢1级 12s/只）
+        assertEquals(10_000L + 12_000L, s.trainingQueue[0].finishAt)
+        assertEquals(10_000L + 36_000L, s.trainingQueue[2].finishAt)
     }
 
     @Test
     fun batch_train_rejected_whole_when_over_capacity() {
         val s = SaveManager.newGame()
         s.resources = Resources(9999, 9999, 9999)
-        // v2.0 预队列上限=兽营容量10：整批 11 只超预队列整批拒绝（营内库存无关）
-        val batch = List(11) { BeastType.NINE_TAIL_FOX }
+        // v5.0 预队列上限=军营人口20：整批 21 只超预队列整批拒绝（营内库存无关）
+        val batch = List(21) { BeastType.NINE_TAIL_FOX }
         assertFalse(EconomyEngine.canTrainBatch(s, batch))
         val dewBefore = s.resources.dew
         assertFalse(EconomyEngine.startTrainBatch(s, batch, 10_000L))

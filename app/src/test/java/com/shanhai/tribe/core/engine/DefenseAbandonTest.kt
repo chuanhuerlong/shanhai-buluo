@@ -28,18 +28,18 @@ class DefenseAbandonTest {
         reward = Resources(10, 0, 0), timeLeft = 100f
     )
 
-    /** 富裕的进行中状态：中元（第 23 天）兽潮已开始，队列里还有中秋未开始 */
+    /** 富裕的进行中状态：中元（第 31 天，v5.0）兽潮已开始，队列里还有中秋未开始 */
     private fun inProgressState(): PlayerState {
         val s = SaveManager.newGame()
         s.resources = Resources(1000, 500, 200)
         s.beast(BeastType.NINE_TAIL_FOX).level = 10
         s.calendarYear = 1
-        s.calendarDay = 23
-        s.clockOnlineMs = day * 22
-        s.clockMaxDayIndex = 22
-        s.lastProductionDayIndex = 22
-        s.pendingDefenseKeys = mutableListOf(128)
-        DefenseFlow.markDefenseStarted(s, 123)
+        s.calendarDay = 31
+        s.clockOnlineMs = day * 30
+        s.clockMaxDayIndex = 30
+        s.lastProductionDayIndex = 30
+        s.pendingDefenseKeys = mutableListOf(135)
+        DefenseFlow.markDefenseStarted(s, 131)
         return s
     }
 
@@ -47,14 +47,14 @@ class DefenseAbandonTest {
     fun marker_written_on_start_and_cleared_on_victory() {
         val s = SaveManager.newGame()
         assertEquals(0, s.defenseInProgressKey)
-        DefenseClock.advance(s, day * 4) // 元宵到点排队
-        assertEquals(listOf(105), s.pendingDefenseKeys)
+        DefenseClock.advance(s, day * 3) // 元宵到点排队
+        assertEquals(listOf(104), s.pendingDefenseKeys)
         // 防守真正开始：出队 + 写标记（GameStore 随即落盘）
-        s.pendingDefenseKeys.remove(105)
-        DefenseFlow.markDefenseStarted(s, 105)
-        assertEquals(105, s.defenseInProgressKey)
+        s.pendingDefenseKeys.remove(104)
+        DefenseFlow.markDefenseStarted(s, 104)
+        assertEquals(104, s.defenseInProgressKey)
         // 守住正常结算：标记清除，之后退出不判负
-        DefenseFlow.applyVictory(s, victoryResult(), festivalKey = 105)
+        DefenseFlow.applyVictory(s, victoryResult(), festivalKey = 104)
         assertEquals(0, s.defenseInProgressKey)
         assertNull(DefenseFlow.checkAbandonedDefense(s, seed = 1L))
     }
@@ -67,13 +67,13 @@ class DefenseAbandonTest {
         val abandoned = DefenseFlow.checkAbandonedDefense(s, seed = 42L)
         assertNotNull(abandoned)
         abandoned!!
-        assertEquals(123, abandoned.festivalKey)
+        assertEquals(131, abandoned.festivalKey)
         val r = abandoned.restartState
         // 保留 20%：资源 / 建筑座数 / 兵种等级，与大殿倒同一流程
         assertEquals(Resources(200, 100, 40), r.resources)
         // newGame 共 5 座建筑（含大殿），候选 4 座 → 保留 round(4*0.2)=1 座待放置
         assertEquals(1, r.pendingBuildings.size)
-        assertEquals(2, r.beast(BeastType.NINE_TAIL_FOX).level)
+        assertEquals(10, r.beast(BeastType.NINE_TAIL_FOX).level) // v5.0 保存等级保留、门控压制
         // 重开状态：标记清除、队列清空（未开始的中秋随重开清空）、日历回正月初一
         assertEquals(0, r.defenseInProgressKey)
         assertTrue(r.pendingDefenseKeys.isEmpty())
@@ -91,11 +91,11 @@ class DefenseAbandonTest {
     @Test
     fun no_marker_normal_startup_queue_untouched() {
         val s = SaveManager.newGame()
-        s.pendingDefenseKeys = mutableListOf(105)
+        s.pendingDefenseKeys = mutableListOf(104)
         // 无标记（正常退出/旧档缺失字段取 0）：不判负，队列中未开始兽潮不受影响
         assertEquals(0, PlayerState().defenseInProgressKey)
         assertNull(DefenseFlow.checkAbandonedDefense(s, seed = 1L))
-        assertEquals(listOf(105), s.pendingDefenseKeys)
+        assertEquals(listOf(104), s.pendingDefenseKeys)
         assertEquals(Resources(1500, 1200, 300), s.resources)
     }
 
@@ -104,17 +104,17 @@ class DefenseAbandonTest {
         // 逻辑层模拟切后台同进程返回：store/防守战在内存中，
         // onPause 落盘、onResume 只做时钟同步（带 activeDefenseKey），不走启动判定
         val s = SaveManager.newGame()
-        DefenseClock.advance(s, day * 4)
-        s.pendingDefenseKeys.remove(105)
-        DefenseFlow.markDefenseStarted(s, 105)
+        DefenseClock.advance(s, day * 3)
+        s.pendingDefenseKeys.remove(104)
+        DefenseFlow.markDefenseStarted(s, 104)
         // 切后台再回来：同步 + 继续累加在线时长
-        DefenseClock.sync(s, activeDefenseKey = 105)
-        DefenseClock.advance(s, 30 * 60_000L, activeDefenseKey = 105)
+        DefenseClock.sync(s, activeDefenseKey = 104)
+        DefenseClock.advance(s, 30 * 60_000L, activeDefenseKey = 104)
         // 不判负、不重复排队，标记保持（防守继续）
-        assertEquals(105, s.defenseInProgressKey)
-        assertFalse(105 in s.pendingDefenseKeys)
+        assertEquals(104, s.defenseInProgressKey)
+        assertFalse(104 in s.pendingDefenseKeys)
         // 打完守住后正常清除
-        DefenseFlow.applyVictory(s, victoryResult(), festivalKey = 105)
+        DefenseFlow.applyVictory(s, victoryResult(), festivalKey = 104)
         assertEquals(0, s.defenseInProgressKey)
     }
 
@@ -126,20 +126,20 @@ class DefenseAbandonTest {
         s.pendingDefenseKeys.clear()
         DefenseClock.sync(s)
         DefenseClock.advance(s, day)
-        assertFalse(123 in s.pendingDefenseKeys)
-        assertEquals(123, s.defenseInProgressKey)
+        assertFalse(131 in s.pendingDefenseKeys)
+        assertEquals(131, s.defenseInProgressKey)
     }
 
     @Test
     fun clear_only_own_marker() {
         val s = SaveManager.newGame()
-        DefenseFlow.markDefenseStarted(s, 128)
-        // 结算上一场（105）不得误清下一场已写入的标记
-        DefenseFlow.clearDefenseInProgress(s, 105)
-        assertEquals(128, s.defenseInProgressKey)
-        DefenseFlow.applyVictory(s, victoryResult(), festivalKey = 105)
-        assertEquals(128, s.defenseInProgressKey)
-        DefenseFlow.clearDefenseInProgress(s, 128)
+        DefenseFlow.markDefenseStarted(s, 135)
+        // 结算上一场（104）不得误清下一场已写入的标记
+        DefenseFlow.clearDefenseInProgress(s, 104)
+        assertEquals(135, s.defenseInProgressKey)
+        DefenseFlow.applyVictory(s, victoryResult(), festivalKey = 104)
+        assertEquals(135, s.defenseInProgressKey)
+        DefenseFlow.clearDefenseInProgress(s, 135)
         assertEquals(0, s.defenseInProgressKey)
     }
 

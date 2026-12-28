@@ -31,15 +31,16 @@ class MovePlaceTest {
         assertEquals(1, GameConfig.buildingMaxCount(BuildingType.TOWN_HALL, 10))
         assertEquals(1, GameConfig.buildingMaxCount(BuildingType.BEAST_NEST, 10))
         assertEquals(1, GameConfig.buildingMaxCount(BuildingType.ALTAR, 10))
-        // fix8 总案：产出建筑各 1（旧式 1+hallLevel/2 已过期），存储建筑各 2
+        // v5.0 采集器上限按大殿表，存储建筑各 2
         assertEquals(1, GameConfig.buildingMaxCount(BuildingType.JADE_MINE, 1))
-        assertEquals(1, GameConfig.buildingMaxCount(BuildingType.JADE_MINE, 4))
-        assertEquals(1, GameConfig.buildingMaxCount(BuildingType.JADE_MINE, 10))
+        assertEquals(2, GameConfig.buildingMaxCount(BuildingType.JADE_MINE, 4))
+        assertEquals(5, GameConfig.buildingMaxCount(BuildingType.JADE_MINE, 10))
         assertEquals(2, GameConfig.buildingMaxCount(BuildingType.JADE_STORAGE, 10))
-        // 防御塔：2 + (hallLevel-1)/2
-        assertEquals(2, GameConfig.buildingMaxCount(BuildingType.QINGLUAN_TOWER, 1))
-        assertEquals(3, GameConfig.buildingMaxCount(BuildingType.QINGLUAN_TOWER, 3))
-        assertEquals(4, GameConfig.buildingMaxCount(BuildingType.QINGLUAN_TOWER, 5))
+        // v5.0 塔单类上限固定（另受塔总上限约束）；城墙按大殿表
+        assertEquals(5, GameConfig.buildingMaxCount(BuildingType.QINGLUAN_TOWER, 1))
+        assertEquals(2, GameConfig.buildingMaxCount(BuildingType.LINGYUN_DISK, 15))
+        assertEquals(20, GameConfig.buildingMaxCount(BuildingType.WALL, 1))
+        assertEquals(300, GameConfig.buildingMaxCount(BuildingType.WALL, 15))
     }
 
     @Test

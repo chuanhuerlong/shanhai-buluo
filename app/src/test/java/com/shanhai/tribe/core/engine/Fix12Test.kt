@@ -25,10 +25,11 @@ class Fix12Test {
     fun build_accelerate_costs_build_material_times_10() {
         val s = rich()
         val now = 1_000_000L
-        val (gx, gy) = EconomyEngine.placeableSpot(s, BuildingType.WALL)
-        assertTrue(EconomyEngine.startBuild(s, BuildingType.WALL, gx, gy, now))
-        val wall = s.buildings.first { it.type == BuildingType.WALL }
-        val expected = EconomyEngine.buildCost(BuildingType.WALL) * 10
+        // v5.0 城墙瞬时建成无加速，改用防御塔验证建造加速
+        val (gx, gy) = EconomyEngine.placeableSpot(s, BuildingType.QINGLUAN_TOWER)
+        assertTrue(EconomyEngine.startBuild(s, BuildingType.QINGLUAN_TOWER, gx, gy, now))
+        val wall = s.buildings.first { it.type == BuildingType.QINGLUAN_TOWER }
+        val expected = EconomyEngine.buildCost(BuildingType.QINGLUAN_TOWER) * 10
         assertEquals(expected, EconomyEngine.buildAccelerateCost(s, wall))
         val before = s.resources
         assertTrue(EconomyEngine.accelerateBuild(s, wall.uid, now))
@@ -56,10 +57,10 @@ class Fix12Test {
         val s = SaveManager.newGame()
         val now = 1_000_000L
         // 资源刚够建造费，加速费（×10）必然不足
-        s.resources = EconomyEngine.buildCost(BuildingType.WALL)
-        val (gx, gy) = EconomyEngine.placeableSpot(s, BuildingType.WALL)
-        assertTrue(EconomyEngine.startBuild(s, BuildingType.WALL, gx, gy, now))
-        val wall = s.buildings.first { it.type == BuildingType.WALL }
+        s.resources = EconomyEngine.buildCost(BuildingType.QINGLUAN_TOWER)
+        val (gx, gy) = EconomyEngine.placeableSpot(s, BuildingType.QINGLUAN_TOWER)
+        assertTrue(EconomyEngine.startBuild(s, BuildingType.QINGLUAN_TOWER, gx, gy, now))
+        val wall = s.buildings.first { it.type == BuildingType.QINGLUAN_TOWER }
         val before = s.resources
         assertFalse(EconomyEngine.accelerateBuild(s, wall.uid, now))
         assertEquals(before, s.resources) // 不扣费
@@ -70,6 +71,7 @@ class Fix12Test {
     fun beast_upgrade_accelerate_costs_material_times_10() {
         val s = rich()
         s.buildings.first { it.type == BuildingType.ALTAR }.level = 5
+        s.buildings.first { it.type == BuildingType.TOWN_HALL }.level = 5 // v5.0 大殿门控
         val now = 1_000_000L
         val base = GameConfig.beastUpgradeCost(s.beast(BeastType.NINE_TAIL_FOX).level)
         assertTrue(EconomyEngine.startBeastUpgrade(s, BeastType.NINE_TAIL_FOX, now))
@@ -84,6 +86,8 @@ class Fix12Test {
     fun beast_evolve_accelerate_costs_material_times_10() {
         val s = rich()
         s.buildings.first { it.type == BuildingType.ALTAR }.level = 5
+        s.buildings.first { it.type == BuildingType.TOWN_HALL }.level = 15
+        s.beast(BeastType.NINE_TAIL_FOX).level = 15 // v5.0 进化需满级
         val now = 1_000_000L
         val base = GameConfig.evolutionCost(s.beast(BeastType.NINE_TAIL_FOX).stars)
         assertTrue(EconomyEngine.evolve(s, BeastType.NINE_TAIL_FOX, now))

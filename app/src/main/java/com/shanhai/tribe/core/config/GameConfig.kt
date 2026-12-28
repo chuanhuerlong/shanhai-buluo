@@ -52,8 +52,8 @@ object GameConfig {
     const val TILE_ART_DY = -(230f / 384f - 0.5f) * TILE_ART_H
     /** 加速花费倍数（fix12 删仙晶）：加速收该次建造/升级/训练/进化耗材的 10 倍 */
     const val ACCEL_COST_MULTIPLIER = 10
-    /** 分支切换（v2.0）：耗灵木 10000 + 12 小时冷却，首次选择免费 */
-    const val BRANCH_SWITCH_WOOD = 10_000
+    /** 分支切换（v5.0）：仅 Lv.15 解锁，切换耗灵木 3000 + 12 小时冷却，首次选择免费 */
+    const val BRANCH_SWITCH_WOOD = 3_000
     const val BRANCH_SWITCH_COOLDOWN_MS = 12L * 3600 * 1000
 
     // ---------------- 基地网格换算 / 摆放 ----------------
@@ -205,11 +205,11 @@ object GameConfig {
 
     val BUILDINGS: Map<BuildingType, BuildingConfig> = mapOf(
         BuildingType.TOWN_HALL to BuildingConfig(
-            name = "部落大殿", desc = "部落核心，决定防守统御与防御塔上限", art = "dadian", maxLevel = 15,
-            hp = intArrayOf(1000, 1130, 1280, 1450, 1700, 1920, 2170, 2440, 2740, 3200, 3600, 4040, 4520, 5060, 5750),
+            name = "部落大殿", desc = "部落核心，决定军营人口/防御塔/城墙/采集器上限、异兽等级星级上限与匠人数", art = "dadian", maxLevel = 15,
+            hp = intArrayOf(1800, 2400, 3200, 4200, 5500, 7000, 8700, 10600, 12800, 15200, 17900, 20800, 23800, 27000, 30500), // v5.0 大殿生命表
             cost = arrayOf(
                 Resources(0, 380, 0),
-                Resources(0, 560, 0),
+                Resources(0, 1400, 0) /* v5.0 大殿1→2固定1400木 */,
                 Resources(0, 820, 0),
                 Resources(0, 1220, 0),
                 Resources(450, 1800, 0),
@@ -223,7 +223,7 @@ object GameConfig {
                 Resources(0, 41420, 0),
                 Resources(0, 61300, 0),
                 Resources(22680, 90720, 0)
-            ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000)
+            ), timeSec = intArrayOf(30, 600, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000)
         ),
         BuildingType.JADE_MINE to BuildingConfig(
             name = "灵石矿", desc = "产出灵玉；升级中照常产出，Lv.11~15 每级 +2% 掠夺保护", art = "lingshikuang", maxLevel = 15,
@@ -245,8 +245,8 @@ object GameConfig {
                 Resources(0, 9810, 0),
                 Resources(3630, 14510, 0)
             ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000),
-            producePerHour = intArrayOf(10, 15, 21, 31, 45, 56, 71, 89, 112, 140, 165, 195, 230, 271, 320), produceType = ResourceType.JADE,
-            bufferCap = intArrayOf(100, 150, 210, 310, 450, 560, 710, 890, 1120, 1400, 1650, 1950, 2300, 2710, 3200)
+            producePerHour = intArrayOf(2, 3, 4, 6, 9, 11, 14, 18, 22, 28, 33, 38, 44, 52, 60) /* v5.0 灵玉采集锚点指数插值 */, produceType = ResourceType.JADE,
+            bufferCap = intArrayOf(20, 30, 40, 60, 90, 110, 140, 180, 220, 280, 330, 380, 440, 520, 600)
         ),
         BuildingType.WOOD_LODGE to BuildingConfig(
             name = "神木林", desc = "产出灵木；升级中照常产出，Lv.11~15 每级 +2% 掠夺保护", art = "shenmulin", maxLevel = 15,
@@ -268,8 +268,8 @@ object GameConfig {
                 Resources(0, 9810, 0),
                 Resources(3630, 14510, 0)
             ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000),
-            producePerHour = intArrayOf(40, 58, 85, 124, 180, 225, 281, 352, 440, 550, 643, 751, 878, 1027, 1200), produceType = ResourceType.WOOD,
-            bufferCap = intArrayOf(400, 580, 850, 1240, 1800, 2250, 2810, 3520, 4400, 5500, 6430, 7510, 8780, 10270, 12000)
+            producePerHour = intArrayOf(10, 15, 21, 31, 45, 56, 70, 88, 110, 138, 161, 188, 220, 257, 300), produceType = ResourceType.WOOD /* v5.0 灵木采集锚点指数插值 */,
+            bufferCap = intArrayOf(100, 150, 210, 310, 450, 560, 700, 880, 1100, 1380, 1610, 1880, 2200, 2570, 3000)
         ),
         BuildingType.DEW_SPRING to BuildingConfig(
             name = "灵泉", desc = "产出灵露；升级中照常产出，Lv.11~15 每级 +2% 掠夺保护", art = "lingquan", maxLevel = 15,
@@ -291,8 +291,8 @@ object GameConfig {
                 Resources(0, 9810, 0),
                 Resources(3630, 14510, 0)
             ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000),
-            producePerHour = intArrayOf(40, 58, 85, 124, 180, 225, 281, 352, 440, 550, 643, 751, 878, 1027, 1200), produceType = ResourceType.DEW,
-            bufferCap = intArrayOf(400, 580, 850, 1240, 1800, 2250, 2810, 3520, 4400, 5500, 6430, 7510, 8780, 10270, 12000)
+            producePerHour = intArrayOf(8, 12, 17, 25, 36, 45, 56, 70, 88, 110, 129, 150, 176, 205, 240), produceType = ResourceType.DEW /* v5.0 灵露采集锚点指数插值 */,
+            bufferCap = intArrayOf(80, 120, 170, 250, 360, 450, 560, 700, 880, 1100, 1290, 1500, 1760, 2050, 2400)
         ),
         BuildingType.DEW_STORAGE to BuildingConfig(
             name = "寒玉池", desc = "存储灵露（共 2 座）", art = "hanyuchi", maxLevel = 15,
@@ -423,7 +423,7 @@ object GameConfig {
             ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000)
         ),
         BuildingType.BEAST_CAMP to BuildingConfig(
-            name = "兽营", desc = "存放练好的异兽（人口容量=等级×10）；进攻调用、防守出场", art = "shouying", maxLevel = 15,
+            name = "兽营", desc = "存放练好的异兽（军营总人口上限由大殿等级决定）；进攻调用、防守出场", art = "shouying", maxLevel = 15,
             hp = intArrayOf(900, 1017, 1152, 1305, 1530, 1728, 1953, 2196, 2466, 2880, 3240, 3636, 4068, 4554, 5175),
             cost = arrayOf(
                 Resources(0, 380, 0),
@@ -445,7 +445,7 @@ object GameConfig {
         ),
         BuildingType.QINGLUAN_TOWER to BuildingConfig(
             name = "青鸾塔", desc = "单体高频速射，对空地", art = "qingluanta", maxLevel = 15,
-            hp = intArrayOf(220, 249, 282, 319, 374, 422, 477, 537, 603, 704, 792, 889, 994, 1113, 1265),
+            hp = intArrayOf(1100, 1199, 1307, 1425, 1553, 1692, 1845, 2011, 2192, 2389, 2604, 2838, 3094, 3372, 3676),
             cost = arrayOf(
                 Resources(0, 150, 0),
                 Resources(0, 220, 0),
@@ -463,12 +463,12 @@ object GameConfig {
                 Resources(0, 24520, 0),
                 Resources(9070, 36290, 0)
             ), timeSec = intArrayOf(60, 240, 720, 1800, 3600, 7200, 12600, 19800, 28800, 43200, 57600, 75600, 93600, 115200, 144000),
-            damage = intArrayOf(36, 41, 47, 53, 60, 68, 77, 87, 99, 112, 127, 144, 164, 186, 211), atkInterval = 0.5556f, rangeCells = 6f,
+            damage = intArrayOf(36, 40, 45, 50, 56, 62, 70, 78, 87, 97, 108, 120, 134, 149, 167), atkInterval = 0.5556f, rangeCells = 6f,
             splashCells = 0f, airGround = AirGround.BOTH, canHitAir = true
         ),
         BuildingType.LEI_DRUM to BuildingConfig(
             name = "雷鼓台", desc = "链电群体溅射，对空地", art = "leigutai", maxLevel = 15,
-            hp = intArrayOf(260, 294, 333, 377, 442, 499, 564, 634, 712, 832, 936, 1050, 1175, 1316, 1495),
+            hp = intArrayOf(1250, 1362, 1485, 1619, 1764, 1923, 2096, 2285, 2491, 2715, 2959, 3226, 3516, 3832, 4177),
             cost = arrayOf(
                 Resources(0, 150, 0),
                 Resources(0, 220, 0),
@@ -486,12 +486,12 @@ object GameConfig {
                 Resources(0, 24520, 0),
                 Resources(9070, 36290, 0)
             ), timeSec = intArrayOf(60, 240, 720, 1800, 3600, 7200, 12600, 19800, 28800, 43200, 57600, 75600, 93600, 115200, 144000),
-            damage = intArrayOf(64, 73, 83, 94, 107, 121, 138, 156, 177, 201, 228, 259, 293, 333, 378), atkInterval = 1.1111f, rangeCells = 5.5f,
+            damage = intArrayOf(64, 72, 80, 90, 101, 112, 126, 140, 157, 175, 196, 219, 245, 273, 306), atkInterval = 1.1111f, rangeCells = 5.5f,
             splashCells = 2.2f, airGround = AirGround.BOTH, canHitAir = true
         ),
         BuildingType.XUANWU_CANNON to BuildingConfig(
             name = "玄龟炮", desc = "远程破甲重炮，仅对地；核心 1 格 135% 伤害，对基础护甲≥30 额外 +40%", art = "xuangui", maxLevel = 15,
-            hp = intArrayOf(320, 362, 410, 464, 544, 614, 694, 781, 877, 1024, 1152, 1293, 1446, 1619, 1840),
+            hp = intArrayOf(1450, 1581, 1723, 1878, 2047, 2231, 2432, 2651, 2889, 3149, 3433, 3742, 4078, 4445, 4846),
             cost = arrayOf(
                 Resources(0, 150, 0),
                 Resources(0, 220, 0),
@@ -509,12 +509,12 @@ object GameConfig {
                 Resources(0, 24520, 0),
                 Resources(9070, 36290, 0)
             ), timeSec = intArrayOf(60, 240, 720, 1800, 3600, 7200, 12600, 19800, 28800, 43200, 57600, 75600, 93600, 115200, 144000),
-            damage = intArrayOf(149, 169, 191, 214, 243, 277, 311, 354, 400, 454, 514, 580, 657, 746, 843), atkInterval = 2.8571f, rangeCells = 6.5f,
+            damage = intArrayOf(149, 166, 185, 207, 231, 258, 289, 322, 360, 402, 450, 502, 561, 627, 700), atkInterval = 2.8571f, rangeCells = 6.5f,
             splashCells = 2f, airGround = AirGround.GROUND, canHitAir = false
         ),
         BuildingType.HANYU_TOWER to BuildingConfig(
             name = "寒玉莲台", desc = "控场减速光环，对空地", art = "hanyuliantai", maxLevel = 15,
-            hp = intArrayOf(250, 282, 320, 362, 425, 480, 542, 610, 685, 800, 900, 1010, 1130, 1265, 1438),
+            hp = intArrayOf(1200, 1308, 1426, 1554, 1694, 1846, 2013, 2194, 2391, 2606, 2841, 3097, 3375, 3679, 4010),
             cost = arrayOf(
                 Resources(0, 0, 150),
                 Resources(0, 0, 220),
@@ -532,12 +532,12 @@ object GameConfig {
                 Resources(0, 0, 24520),
                 Resources(9070, 0, 36290)
             ), timeSec = intArrayOf(60, 240, 720, 1800, 3600, 7200, 12600, 19800, 28800, 43200, 57600, 75600, 93600, 115200, 144000),
-            damage = intArrayOf(30, 34, 38, 44, 50, 56, 64, 72, 80, 92, 104, 118, 132, 150, 170), atkInterval = 2f, rangeCells = 4.5f,
+            damage = intArrayOf(30, 33, 37, 42, 47, 52, 58, 65, 72, 81, 90, 101, 112, 125, 140), atkInterval = 2f, rangeCells = 4.5f,
             splashCells = 2.8f, airGround = AirGround.BOTH, canHitAir = true
         ),
         BuildingType.YONG_CAMP to BuildingConfig(
-            name = "机关俑营", desc = "召唤木石甲士阻挡抗伤，仅对地", art = "jiguanyongying", maxLevel = 15,
-            hp = intArrayOf(400, 452, 512, 580, 680, 768, 868, 976, 1096, 1280, 1440, 1616, 1808, 2024, 2300),
+            name = "机关俑营", desc = "召唤木石甲士阻挡抗伤，仅对地；甲士 Lv.1 380HP/18攻/35甲，随塔等级×1.09成长", art = "jiguanyongying", maxLevel = 15,
+            hp = intArrayOf(1600, 1744, 1901, 2072, 2259, 2462, 2683, 2925, 3188, 3475, 3788, 4129, 4500, 4905, 5347),
             cost = arrayOf(
                 Resources(0, 150, 0),
                 Resources(0, 220, 0),
@@ -555,13 +555,13 @@ object GameConfig {
                 Resources(0, 24520, 0),
                 Resources(9070, 36290, 0)
             ), timeSec = intArrayOf(60, 240, 720, 1800, 3600, 7200, 12600, 19800, 28800, 43200, 57600, 75600, 93600, 115200, 144000),
-            damage = intArrayOf(25, 29, 32, 36, 41, 46, 52, 59, 66, 75, 85, 95, 108, 121, 138), atkInterval = 1.25f, rangeCells = 2.5f,
+            damage = intArrayOf(25, 28, 31, 35, 38, 43, 48, 53, 59, 66, 73, 82, 91, 101, 112), atkInterval = 1.25f, rangeCells = 2.5f,
             splashCells = 0f, airGround = AirGround.GROUND, canHitAir = false,
-            summonHp = intArrayOf(260, 294, 333, 377, 442, 499, 564, 634, 712, 832, 936, 1050, 1175, 1316, 1495)
+            summonHp = intArrayOf(380, 414, 451, 492, 536, 585, 637, 695, 757, 825, 900, 981, 1069, 1165, 1270)
         ),
         BuildingType.CHIZHANG_DING to BuildingConfig(
             name = "赤瘴鼎", desc = "毒瘴破甲禁疗，仅对地；叠层上限 5 层、每层 7% 破甲", art = "chizhangding", maxLevel = 15,
-            hp = intArrayOf(280, 316, 358, 406, 476, 538, 608, 683, 767, 896, 1008, 1131, 1266, 1417, 1610),
+            hp = intArrayOf(1300, 1417, 1545, 1684, 1835, 2000, 2180, 2376, 2590, 2823, 3078, 3355, 3656, 3986, 4344),
             cost = arrayOf(
                 Resources(0, 150, 0),
                 Resources(0, 220, 0),
@@ -579,12 +579,12 @@ object GameConfig {
                 Resources(0, 24520, 0),
                 Resources(9070, 36290, 0)
             ), timeSec = intArrayOf(60, 240, 720, 1800, 3600, 7200, 12600, 19800, 28800, 43200, 57600, 75600, 93600, 115200, 144000),
-            damage = intArrayOf(30, 34, 39, 44, 50, 58, 65, 74, 84, 95, 109, 124, 140, 160, 181), atkInterval = 1.25f, rangeCells = 5.5f,
+            damage = intArrayOf(30, 34, 38, 42, 48, 53, 60, 67, 75, 84, 95, 106, 119, 134, 150), atkInterval = 1.25f, rangeCells = 5.5f,
             splashCells = 2.2f, airGround = AirGround.GROUND, canHitAir = false
         ),
         BuildingType.LINGYUN_DISK to BuildingConfig(
             name = "灵韵星盘", desc = "友塔光环增益（替代制，不叠加）", art = "lingyunxingpan", maxLevel = 15,
-            hp = intArrayOf(240, 271, 307, 348, 408, 461, 521, 586, 658, 768, 864, 970, 1085, 1214, 1380),
+            hp = intArrayOf(1100, 1199, 1307, 1425, 1553, 1692, 1845, 2011, 2192, 2389, 2604, 2838, 3094, 3372, 3676),
             cost = arrayOf(
                 Resources(0, 0, 150),
                 Resources(0, 0, 220),
@@ -606,28 +606,28 @@ object GameConfig {
             splashCells = 0f, airGround = AirGround.BOTH, canHitAir = true
         ),
         BuildingType.WALL to BuildingConfig(
-            name = "城墙", desc = "1×1 引导敌军走向；数量上限 20×大殿等级，祸斗自爆对其额外 ×2", art = "chengqiang", maxLevel = 15,
+            name = "城墙", desc = "1×1 引导敌军走向；上限随大殿等级（20→300），升级0秒不占匠人，造价40×1.52^(L-1)，祸斗自爆对其×1.5", art = "chengqiang", maxLevel = 15,
             hp = intArrayOf(500, 565, 638, 721, 815, 921, 1041, 1176, 1329, 1502, 1697, 1918, 2167, 2449, 2767),
             cost = arrayOf(
-                Resources(0, 50, 0),
-                Resources(0, 70, 0),
-                Resources(0, 110, 0),
-                Resources(0, 160, 0),
-                Resources(60, 240, 0),
-                Resources(0, 360, 0),
-                Resources(0, 530, 0),
-                Resources(0, 780, 0),
-                Resources(0, 1150, 0),
-                Resources(420, 1700, 0),
-                Resources(0, 2520, 0),
-                Resources(0, 3730, 0),
-                Resources(0, 5520, 0),
-                Resources(0, 8170, 0),
-                Resources(3020, 12100, 0)
-            ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000)
+                Resources(0, 40, 0),
+                Resources(0, 60, 0),
+                Resources(0, 90, 0),
+                Resources(0, 140, 0),
+                Resources(0, 210, 0),
+                Resources(0, 320, 0),
+                Resources(0, 490, 0),
+                Resources(0, 750, 0),
+                Resources(0, 1140, 0),
+                Resources(0, 1730, 0),
+                Resources(0, 2630, 0),
+                Resources(0, 4000, 0),
+                Resources(0, 6080, 0),
+                Resources(0, 9250, 0),
+                Resources(0, 14060, 0)
+            ), timeSec = intArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) /* v5.0 城墙0秒瞬时、不占匠人 */
         ),
         BuildingType.WORKER_HUT to BuildingConfig(
-            name = "匠人小屋", desc = "建筑工人住所；匠人初始 2 名，大殿 Lv.5/10/14 各 +1（满编 5 名），同时施工数受匠人数限制", art = "jiangren", maxLevel = 15,
+            name = "匠人小屋", desc = "建筑工人住所；匠人数由大殿等级决定（TH1~4:2 / TH5~9:3 / TH10~13:4 / TH14~15:5），同时施工数受匠人数限制", art = "jiangren", maxLevel = 15,
             hp = intArrayOf(600, 678, 766, 866, 978, 1105, 1249, 1412, 1595, 1802, 2037, 2302, 2601, 2939, 3321),
             cost = arrayOf(
                 Resources(0, 200, 0),
@@ -654,14 +654,48 @@ object GameConfig {
     fun townHallLevel(state: PlayerState): Int =
         state.buildings.firstOrNull { it.type == BuildingType.TOWN_HALL }?.level ?: 1
 
-    /** 匠人（建筑工人）总数（v2.0）：初始 2 名，大殿 Lv.5/10/14 各 +1，满编 5 名 */
-    fun workerCap(state: PlayerState): Int {
-        val hall = townHallLevel(state)
-        return 2 + (if (hall >= 5) 1 else 0) + (if (hall >= 10) 1 else 0) + (if (hall >= 14) 1 else 0)
-    }
+    // ---------------- v5.0 大殿上限表（下标 = 大殿等级-1） ----------------
+    /** 军营总人口上限（兽营容量口径，v5.0 大殿表；兽营等级容量与之冲突时以大殿表为准） */
+    val CAMP_POP_CAP = intArrayOf(20, 32, 45, 58, 75, 92, 110, 128, 148, 168, 190, 215, 240, 265, 290)
+    /** 防御塔总上限（7 类塔合计，v5.0 大殿表） */
+    val TOWER_TOTAL_CAP = intArrayOf(1, 2, 3, 5, 6, 8, 10, 12, 13, 15, 17, 19, 22, 22, 22)
+    /** 城墙上限（v5.0 大殿表） */
+    val WALL_CAP = intArrayOf(20, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220, 240, 260, 280, 300)
+    /** 每种采集器上限（灵石矿/神木林/灵泉各计，v5.0 大殿表） */
+    val COLLECTOR_CAP = intArrayOf(1, 1, 2, 2, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6)
+    /** 异兽最高星级（v5.0 大殿表） */
+    val BEAST_MAX_STARS = intArrayOf(1, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5)
+    /** 工人（匠人）数（v5.0 大殿表：TH1~4:2 / TH5~9:3 / TH10~13:4 / TH14~15:5） */
+    val WORKER_CAP = intArrayOf(2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5)
 
-    /** 正在施工（建造/升级）的建筑数 = 占用匠人数 */
-    fun workersBusy(state: PlayerState): Int = state.buildings.count { it.buildStartAt > 0L }
+    private fun hallTable(table: IntArray, hallLevel: Int): Int =
+        table[(hallLevel - 1).coerceIn(0, table.lastIndex)]
+
+    /** 军营总人口上限（v5.0） */
+    fun campPopCap(hallLevel: Int): Int = hallTable(CAMP_POP_CAP, hallLevel)
+    /** 防御塔总上限（v5.0，7 类塔合计） */
+    fun towerTotalCap(hallLevel: Int): Int = hallTable(TOWER_TOTAL_CAP, hallLevel)
+    /** 城墙上限（v5.0） */
+    fun wallCap(hallLevel: Int): Int = hallTable(WALL_CAP, hallLevel)
+    /** 每种采集器上限（v5.0） */
+    fun collectorCap(hallLevel: Int): Int = hallTable(COLLECTOR_CAP, hallLevel)
+    /** 异兽最高等级（v5.0：= 大殿等级，TH15=15） */
+    fun beastMaxLevel(hallLevel: Int): Int = hallLevel.coerceIn(1, 15)
+    /** 异兽最高星级（v5.0 大殿表） */
+    fun beastMaxStars(hallLevel: Int): Int = hallTable(BEAST_MAX_STARS, hallLevel)
+
+    /** 当前已放置+施工中的防御塔总数（塔总上限判定口径，含施工中） */
+    fun towerCount(state: PlayerState): Int = state.buildings.count { isTower(it.type) }
+
+    /**
+     * 匠人（建筑工人）总数（v5.0 大殿表）：TH1~4 为 2 名｜TH5~9 为 3 名｜
+     * TH10~13 为 4 名｜TH14~15 为 5 名。
+     */
+    fun workerCap(state: PlayerState): Int = hallTable(WORKER_CAP, townHallLevel(state))
+
+    /** 正在施工（建造/升级）的建筑数 = 占用匠人数（城墙 0 秒瞬时不占匠人，不计入） */
+    fun workersBusy(state: PlayerState): Int =
+        state.buildings.count { it.buildStartAt > 0L && it.type != BuildingType.WALL }
 
     fun workerAvailable(state: PlayerState): Boolean = workersBusy(state) < workerCap(state)
 
@@ -673,16 +707,20 @@ object GameConfig {
         if (type == BuildingType.TOWN_HALL) 15 else minOf(15, townHallLevel(state))
 
     /**
-     * 同类建筑数量上限：大殿/异兽巢/升灵台/兽营各 1；产出建筑各 1（总案 2.1）；
-     * 存储建筑各 2（总案 2.1）；防御塔总案未定数量，保留旧式 2+(大殿-1)/2。
+     * 同类建筑数量上限（v5.0 大殿表）：大殿/异兽巢/升灵台/兽营/匠人小屋各 1；
+     * 城墙 = 大殿表城墙上限；采集器每种 = 大殿表采集器上限；存储建筑各 2（v5.0 未给，沿用）；
+     * 防御塔单类上限（TH15 合计 22 的拆分：青鸾5/雷鼓3/玄龟3/寒玉3/机关3/赤瘴3/星盘2），
+     * 另受塔总上限 [towerTotalCap] 约束（新建判定在 EconomyEngine.canBuild/buildPanelEntries 接入）。
      */
     fun buildingMaxCount(type: BuildingType, hallLevel: Int): Int = when (type) {
         BuildingType.TOWN_HALL, BuildingType.BEAST_NEST, BuildingType.ALTAR, BuildingType.BEAST_CAMP,
         BuildingType.WORKER_HUT -> 1
-        BuildingType.WALL -> 20 * hallLevel
-        BuildingType.JADE_MINE, BuildingType.WOOD_LODGE, BuildingType.DEW_SPRING -> 1
+        BuildingType.WALL -> wallCap(hallLevel)
+        BuildingType.JADE_MINE, BuildingType.WOOD_LODGE, BuildingType.DEW_SPRING -> collectorCap(hallLevel)
         BuildingType.DEW_STORAGE, BuildingType.WOOD_STORAGE, BuildingType.JADE_STORAGE -> 2
-        else -> 2 + (hallLevel - 1) / 2
+        BuildingType.QINGLUAN_TOWER -> 5
+        BuildingType.LINGYUN_DISK -> 2
+        else -> 3 // 雷鼓/玄龟/寒玉/机关/赤瘴各 3
     }
 
     /** 无存储建筑时的基础容量（总案 2.2 Lv.1 单座容量口径：露/木 1500、玉 400） */
@@ -781,8 +819,13 @@ object GameConfig {
     fun campLevel(state: PlayerState): Int =
         state.buildings.firstOrNull { it.type == BuildingType.BEAST_CAMP && it.level > 0 }?.level ?: 0
 
-    /** 兽营人口容量：10 × 等级（Lv.1=10 … Lv.15=150 人口），无兽营为 0 */
-    fun campCapacity(state: PlayerState): Int = campLevel(state) * 10
+    /**
+     * 兽营人口容量（v5.0）：军营总人口上限由大殿等级决定（TH1=20 … TH15=290），
+     * 无兽营为 0。注：旧口径兽营等级×10 与大殿表冲突，以大殿表为准，
+     * 兽营等级不再决定容量（仅作建筑等级/血量）。
+     */
+    fun campCapacity(state: PlayerState): Int =
+        if (campLevel(state) <= 0) 0 else campPopCap(townHallLevel(state))
 
     /** 兽营现存异兽人口占用（只数 × 人口权重之和） */
     fun campBeastTotal(state: PlayerState): Int =
@@ -792,7 +835,7 @@ object GameConfig {
     fun campBeastCount(state: PlayerState): Int = state.beasts.sumOf { it.count }
 
     /**
-     * 训练预队列上限（v2.0）：独立于营内人口，预队列上限 = 兽营容量，
+     * 训练预队列上限（v2.0 预队列口径保留）：独立于营内人口，预队列上限 = 军营总人口上限，
      * 满营也可提前造第二波；训练完成时营满则留在队列等待入营。
      */
     fun trainingQueueCap(state: PlayerState): Int = campCapacity(state)
@@ -804,32 +847,37 @@ object GameConfig {
     /** 防守统御值（人口）：8+4×(大殿等级-1)（Lv.1=8 … Lv.15=64） */
     fun commandCap(state: PlayerState): Int = 8 + 4 * (townHallLevel(state) - 1)
 
-    /** 异兽巢训练加速（总案 3.2：+4%/级，Lv.15 +60%），返回加速比例 0..0.60 */
-    fun nestTrainAccel(state: PlayerState): Float {
-        val lv = nestLevel(state)
-        if (lv <= 0) return 0f
-        return if (lv >= 15) 0.60f else (lv - 1) * 0.04f
-    }
+    // v5.0 训练时长改公式 12×人口×max(0.8,1-0.02×(巢等级-1))，见 EconomyEngine.trainSeconds
 
     // ---------------- 升灵台门控 / 科技（总案 3.2/3.3） ----------------
 
-    /** 星级对应的异兽等级上限：1★4 / 2★6 / 3★8 / 4★9 / 5★10 */
-    fun starLevelCap(stars: Int): Int = intArrayOf(4, 6, 8, 9, 10)[(stars - 1).coerceIn(0, 4)]
+    /**
+     * 星级对应的异兽等级上限（v5.0：异兽最高等级 = 大殿等级、最高星级见大殿表，
+     * 星级不再卡等级上限；保留函数兼容旧调用，恒为 15，实际门控见
+     * [beastMaxLevel]/[beastMaxStars] 与 EconomyEngine.canUpgradeBeast/canEvolve）。
+     */
+    fun starLevelCap(stars: Int): Int = 15
 
-    /** 升灵台等级 → 最高星级（下标 = 等级-1） */
-    private val ALTAR_MAX_STARS = intArrayOf(1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 5)
-    /** 升灵台等级 → 异兽最高等级（下标 = 等级-1） */
-    private val ALTAR_MAX_LEVEL = intArrayOf(4, 4, 6, 6, 6, 8, 8, 8, 9, 9, 9, 10, 10, 10, 10)
+    /** 升灵台等级 → 最高星级（v5.0 改由大殿表决定，此表仅作升灵台侧上限，两者取更严） */
+    private val ALTAR_MAX_STARS = intArrayOf(1, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5)
+    /** 升灵台等级 → 异兽最高等级（v5.0 改由大殿等级决定，此表仅作升灵台侧上限，两者取更严） */
+    private val ALTAR_MAX_LEVEL = intArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)
     /** 升灵台研究速度倍率（下标 = 等级-1） */
     private val ALTAR_RESEARCH_SPEED = floatArrayOf(
         1f, 1f, 1.05f, 1.05f, 1.10f, 1.12f, 1.15f, 1.18f, 1.20f, 1.25f, 1.28f, 1.30f, 1.35f, 1.40f, 1.50f
     )
 
-    fun altarMaxStars(state: PlayerState): Int =
-        ALTAR_MAX_STARS.getOrNull(altarLevel(state) - 1) ?: 0
+    /** 异兽可达最高星级：大殿表与升灵台侧上限取更严（无升灵台为 0，不可进化） */
+    fun altarMaxStars(state: PlayerState): Int {
+        val altar = ALTAR_MAX_STARS.getOrNull(altarLevel(state) - 1) ?: return 0
+        return minOf(altar, beastMaxStars(townHallLevel(state)))
+    }
 
-    fun altarMaxBeastLevel(state: PlayerState): Int =
-        ALTAR_MAX_LEVEL.getOrNull(altarLevel(state) - 1) ?: 0
+    /** 异兽可达最高等级：大殿等级与升灵台侧上限取更严（无升灵台为 0，不可升级） */
+    fun altarMaxBeastLevel(state: PlayerState): Int {
+        val altar = ALTAR_MAX_LEVEL.getOrNull(altarLevel(state) - 1) ?: return 0
+        return minOf(altar, beastMaxLevel(townHallLevel(state)))
+    }
 
     /** 升灵台研究速度倍率（无升灵台为 1） */
     fun altarResearchSpeed(state: PlayerState): Float =
@@ -844,8 +892,8 @@ object GameConfig {
     /** 升灵台 Lv.10 科技【灵甲护体】：受溅射伤害 -15% */
     fun splashDamageTakenMul(state: PlayerState): Float = if (altarLevel(state) >= 10) 0.85f else 1f
 
-    /** 圣兽麒麟限带：升灵台 Lv.15【双生灵契】后 2 只，否则 1 只 */
-    fun maxQilin(state: PlayerState): Int = if (altarLevel(state) >= 15) 2 else 1
+    /** 圣兽麒麟限带（v5.0）：大殿 12~14 级 1 只，15 级 2 只（大殿未达 12 级仍按 1 只兜底，解锁本身在异兽巢 15 级） */
+    fun maxQilin(state: PlayerState): Int = if (townHallLevel(state) >= 15) 2 else 1
 
     /** 防御塔总等级（提供全局异兽生命加成，v2.0 雪球封顶 +0.1%/级、硬封顶 +30%） */
     fun defenseTotalLevel(state: PlayerState): Int =
@@ -885,7 +933,7 @@ object GameConfig {
         /** 原始贴图是否朝右；默认朝左，由呈现层按移动方向翻转 */
         val artFacesRight: Boolean = false
     ) {
-        val maxLevel = 10
+        val maxLevel = 15 // v5.0 异兽最高等级随大殿（TH15=15）
         val maxStars = 5
         /** 重甲判定（护甲 ≥ 30，玄龟炮/雷鼓 15B 克制对象） */
         val isHeavy: Boolean get() = armor >= 30f
@@ -897,7 +945,7 @@ object GameConfig {
         val battleSpeedCells: Float
             get() = speedCells
         private fun hpMul(level: Int, stars: Int): Float =
-            (Math.pow(1.12, (level - 1).toDouble()) * Math.pow(1.20, (stars - 1).toDouble())).toFloat()
+            (Math.pow(1.09, (level - 1).toDouble()) * Math.pow(1.14, (stars - 1).toDouble())).toFloat() // v5.0 成长 1.09^等级 × 1.14^星级
     }
 
     val BEASTS: Map<BeastType, BeastConfig> = mapOf(
@@ -937,7 +985,7 @@ object GameConfig {
             housingSpace = 4, armor = 5f, flying = true, ranged = true, targetPref = TargetPref.NEAREST
         ),
         BeastType.HUODAO to BeastConfig(
-            "祸斗", "破城自爆的灾兽", "huodao", "焚城", "接触防御塔/城墙时自爆：600% 攻击力 + 目标 15% 最大生命真实伤害（对城墙/塔额外 ×2）", SkillType.SELF_DESTRUCT, 6f,
+            "祸斗", "破城自爆的灾兽", "huodao", "焚城", "接触防御塔/城墙时自爆：6×攻击 + 目标 8% 当前生命真实伤害（对 Boss 上限 3%，对城墙/塔总伤害 ×1.5）", SkillType.SELF_DESTRUCT, 6f,
             220f, 22f, 1.25f, 3.5f, 1.15f, 240, 60, 10,
             housingSpace = 3, armor = 10f, targetPref = TargetPref.DEFENSE
         ),
@@ -947,13 +995,24 @@ object GameConfig {
             housingSpace = 5, armor = 5f, ranged = true, targetPref = TargetPref.DEFENSE
         ),
         BeastType.QILIN to BeastConfig(
-            "麒麟", "镇守中枢的圣兽（限带 1 只，升灵台 15 级限带 2 只）", "qilin", "瑞御", "光环 3.5 格内友军护甲 +20（不触发敌方重甲判定，重甲只看基础护甲）；每 8 秒践踏 180% 攻击力范围伤害并震慑 0.6 秒", SkillType.HOLY, 0.8f,
+            "麒麟", "镇守中枢的圣兽（大殿12~14级限带 1 只，15 级限带 2 只）", "qilin", "瑞御", "光环 3.5 格内友军 +10 临时护甲（不触发敌方重甲判定，重甲只看基础护甲）；每 8 秒践踏 180% 攻击力范围伤害并震慑 0.6 秒", SkillType.HOLY, 0.8f,
             1100f, 82f, 1.25f, 2.5f, 2f, 720, 180, 15,
             housingSpace = 8, armor = 45f, ranged = true, targetPref = TargetPref.DEFENSE
         )
     )
 
     fun beastConfig(type: BeastType) = BEASTS[type]!!
+
+    /**
+     * 异兽双重门控（v5.0 重开防砸穿）：有效等级 = min(保存等级, 当前大殿等级)、
+     * 有效星级 = min(保存星级, 大殿表最高星级)；保存值不改，升本后自动无损恢复。
+     * 战斗部署（进攻/防守）与战力评估统一走有效值。
+     */
+    fun effectiveBeastLevel(state: PlayerState, savedLevel: Int): Int =
+        minOf(savedLevel, beastMaxLevel(townHallLevel(state))).coerceAtLeast(1)
+
+    fun effectiveBeastStars(state: PlayerState, savedStars: Int): Int =
+        minOf(savedStars, beastMaxStars(townHallLevel(state))).coerceAtLeast(1)
 
     fun isBeastUnlocked(state: PlayerState, type: BeastType): Boolean =
         nestLevel(state) >= beastConfig(type).unlockNestLevel || type in state.retainedUnlocks
@@ -1063,7 +1122,7 @@ object GameConfig {
 
     /**
      * 七塔 15 级分支专名（A to B，fix8 总案）；非塔返回 null。
-     * 分支切换耗木 10000 + 12 小时冷却（v2.0，首次选择免费，见 GameStore.setBranch）。
+     * 分支仅 Lv.15 解锁，切换耗木 3000 + 12 小时冷却（v5.0，首次选择免费，见 GameStore.setBranch）。
      */
     fun branchNames(type: BuildingType): Pair<String, String>? = when (type) {
         BuildingType.QINGLUAN_TOWER -> "疾风凰影" to "碎空青羽"
@@ -1113,24 +1172,40 @@ object GameConfig {
         DailyTaskDef("upgrade_2", "能工巧匠：升级建筑 2 次", 2, Resources(1, 0, 0)),
         DailyTaskDef("train_1", "练兵秣马：训练异兽 1 只", 1, Resources(0, 0, 1)),
         DailyTaskDef("train_2", "兵强马壮：训练异兽 2 只", 2, Resources(0, 1, 0)),
-        DailyTaskDef("collect_jade", "日进斗金：收集灵玉 10", 10, Resources(0, 0, 1)),
+        DailyTaskDef("collect_jade", "日进斗金：收集灵玉 10", 10, Resources(1, 0, 0)), // v5.0 标记改灵玉：保证任意日 4 任务覆盖三资源
         DailyTaskDef("collect_wood", "积木成林：收集灵木 40", 40, Resources(0, 0, 1)),
         DailyTaskDef("collect_dew", "露水之缘：收集灵露 40", 40, Resources(1, 0, 0)),
         DailyTaskDef("destroy_6", "摧城拔寨：摧毁敌方建筑 6 座", 6, Resources(0, 1, 0))
     )
 
     /**
-     * 每日任务奖励（v2.0 动态挂钩大殿等级，不再发加速货币）：
-     * 木 150×大殿等级 / 露 100×大殿等级 / 玉 40×大殿等级。
-     * DailyTaskDef.reward 仅作奖励类型标记（哪项为 1 即发哪项）。
+     * 每日任务奖励（v5.0）：每日全完成固定发灵木 800×TH / 灵露 500×TH / 灵玉 50×TH。
+     * 现有每日抽 4 个任务（todayTaskIds），全完成总量须等于上式，故单任务奖励
+     * 按其标记资源分摊：4 个任务中标记木/露/玉的个数决定每份大小（整除余数给首个同类任务，
+     * 见 [dailyReward] 按任务在当日清单中的顺位补余）。DailyTaskDef.reward 仅作类型标记。
      */
     fun dailyReward(state: PlayerState, def: DailyTaskDef): Resources {
         val hall = townHallLevel(state)
-        return when {
-            def.reward.wood > 0 -> Resources(wood = 150 * hall)
-            def.reward.dew > 0 -> Resources(dew = 100 * hall)
-            else -> Resources(jade = 40 * hall)
+        val ids = state.dailyTaskIds.ifEmpty { listOf(def.id) }
+        fun share(total: Int, marker: (DailyTaskDef) -> Boolean): Int {
+            val same = ids.mapNotNull { id -> DAILY_TASKS.firstOrNull { it.id == id } }.filter(marker)
+            if (same.isEmpty()) return 0
+            val idx = same.indexOfFirst { it.id == def.id }
+            if (idx < 0) return 0
+            val base = total / same.size
+            return if (idx == 0) base + total - base * same.size else base
         }
+        return when {
+            def.reward.wood > 0 -> Resources(wood = share(800 * hall) { it.reward.wood > 0 })
+            def.reward.dew > 0 -> Resources(dew = share(500 * hall) { it.reward.dew > 0 })
+            else -> Resources(jade = share(50 * hall) { it.reward.jade > 0 })
+        }
+    }
+
+    /** 每日任务全完成总奖励（v5.0）：木 800×TH / 露 500×TH / 玉 50×TH */
+    fun dailyRewardTotal(state: PlayerState): Resources {
+        val hall = townHallLevel(state)
+        return Resources(jade = 50 * hall, wood = 800 * hall, dew = 500 * hall)
     }
 
     fun todayTaskIds(epochDay: Long): List<String> {
@@ -1164,7 +1239,7 @@ object GameConfig {
         AchievementDef("jade_10k", "家财万贯", "累计获得灵玉 10000", Resources(0, 800, 0)) { it.earnedTotal.jade >= 10000 },
         AchievementDef("wood_5k", "木秀于林", "累计获得灵木 5000", Resources(800, 0, 0)) { it.earnedTotal.wood >= 5000 },
         AchievementDef("dew_3k", "灵泉涌流", "累计获得灵露 3000", Resources(800, 0, 0)) { it.earnedTotal.dew >= 3000 },
-        AchievementDef("max_beast", "百兽之王", "任意异兽达到 10 级", Resources(0, 0, 400)) { maxBeastLevel(it) >= 10 },
+        AchievementDef("max_beast", "百兽之王", "任意异兽达到 15 级", Resources(0, 0, 400)) { maxBeastLevel(it) >= 15 },
         AchievementDef("first_evolve", "进化之路", "完成首次进化", Resources(400, 0, 0)) { it.evolutionsTotal >= 1 },
         AchievementDef("five_star", "五星瑞兽", "任意异兽达到 5 星", Resources(1500, 0, 0)) { maxBeastStars(it) >= 5 },
         AchievementDef("defense_20", "铜墙铁壁", "防御建筑总等级达到 20", Resources(0, 600, 0)) { defenseTotalLevel(it) >= 20 },

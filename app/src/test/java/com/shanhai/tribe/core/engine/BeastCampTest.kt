@@ -27,17 +27,20 @@ class BeastCampTest {
         for (b in s.buildings) {
             assertTrue(EconomyEngine.canPlaceAt(s, b.type, b.gridX, b.gridY, ignoreUid = b.uid))
         }
-        assertEquals(10, GameConfig.campCapacity(s))
+        assertEquals(20, GameConfig.campCapacity(s)) // v5.0 TH1 军营人口 20
     }
 
     @Test
     fun camp_capacity_scales_with_level() {
         val s = SaveManager.newGame()
         val camp = s.buildings.first { it.type == BuildingType.BEAST_CAMP }
-        camp.level = 3
-        assertEquals(30, GameConfig.campCapacity(s))
+        // v5.0 军营人口由大殿等级决定（兽营等级不决定容量）
         camp.level = 10
-        assertEquals(100, GameConfig.campCapacity(s))
+        assertEquals(20, GameConfig.campCapacity(s))
+        s.buildings.first { it.type == BuildingType.TOWN_HALL }.level = 5
+        assertEquals(75, GameConfig.campCapacity(s))
+        s.buildings.first { it.type == BuildingType.TOWN_HALL }.level = 15
+        assertEquals(290, GameConfig.campCapacity(s))
         s.buildings.remove(camp)
         assertEquals(0, GameConfig.campCapacity(s))
     }
@@ -46,10 +49,10 @@ class BeastCampTest {
     fun training_blocked_when_prequest_full_or_camp_missing() {
         val s = SaveManager.newGame()
         s.resources = Resources(9999, 9999, 9999)
-        // v2.0 预队列：营满仍可训第二波；预队列填满（=兽营容量10）后不可再训
-        s.beast(BeastType.NINE_TAIL_FOX).count = 10
+        // 预队列：营满仍可训第二波；预队列填满（=军营人口20）后不可再训
+        s.beast(BeastType.NINE_TAIL_FOX).count = 20
         assertTrue(EconomyEngine.canTrain(s, BeastType.NINE_TAIL_FOX))
-        repeat(10) { assertTrue(EconomyEngine.startTrain(s, BeastType.NINE_TAIL_FOX, 1000L)) }
+        repeat(20) { assertTrue(EconomyEngine.startTrain(s, BeastType.NINE_TAIL_FOX, 1000L)) }
         assertFalse(EconomyEngine.canTrain(s, BeastType.NINE_TAIL_FOX))
         // 无兽营不可训练
         val s2 = SaveManager.newGame()
@@ -62,6 +65,10 @@ class BeastCampTest {
     fun beast_upgrade_requires_spirit_altar() {
         val s = SaveManager.newGame()
         s.resources = Resources(9999, 9999, 9999)
+        // v5.0 大殿 Lv.1 异兽最高 Lv.1，不可升级；升大殿+升灵台后可升级
+        assertFalse(EconomyEngine.canUpgradeBeast(s, BeastType.NINE_TAIL_FOX))
+        s.buildings.first { it.type == BuildingType.TOWN_HALL }.level = 5
+        s.buildings.first { it.type == BuildingType.ALTAR }.level = 5
         assertTrue(EconomyEngine.canUpgradeBeast(s, BeastType.NINE_TAIL_FOX))
         s.buildings.removeAll { it.type == BuildingType.ALTAR }
         assertFalse(EconomyEngine.canUpgradeBeast(s, BeastType.NINE_TAIL_FOX))

@@ -26,10 +26,11 @@ import java.util.Locale
 object EconomyEngine {
 
     /**
-     * 单次 tick 产出结算的时长封顶：离线间隔已由 [onResume] 剔除，
-     * 这里只兜底前台卡顿/系统时钟跳变，避免一次结算出天量产出。
+     * 采集结算时长封顶（v5.0 反挂机）：离线采集最多累计 12 小时；
+     * 前台 tick 逐段结算不受影响（每段远小于封顶），离线间隔在 [onResume]
+     * 一次结算时按 12 小时封顶，超出部分不产出。
      */
-    private const val TICK_ELAPSED_CAP_MS = 24L * 3600 * 1000
+    private const val TICK_ELAPSED_CAP_MS = 12L * 3600 * 1000
 
     private val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
@@ -233,8 +234,11 @@ object EconomyEngine {
     fun canBuild(state: PlayerState, type: BuildingType, gx: Int, gy: Int): Boolean =
         canPlaceAt(state, type, gx, gy) &&
             state.buildings.count { it.type == type } < GameConfig.buildingMaxCount(type, GameConfig.townHallLevel(state)) &&
-            // v2.0 匠人门控：同时施工数 < 匠人总数（城墙 1×1 亦占一名匠人）
-            GameConfig.workerAvailable(state) &&
+            // v5.0 防御塔总上限（7 类塔合计，含施工中）；采集器上限已含在 buildingMaxCount
+            (!GameConfig.isTower(type) ||
+                GameConfig.towerCount(state) < GameConfig.towerTotalCap(GameConfig.townHallLevel(state))) &&
+            // 匠人门控：同时施工数 < 匠人总数（v5.0 城墙 0 秒瞬时、不占匠人）
+            (type == BuildingType.WALL || GameConfig.workerAvailable(state)) &&
             TestMode.canAfford(state, buildCost(type))
 
     /** 放置模式初始预览位：从岛中心螺旋向外找第一个可放空位，兜底岛中心 */
@@ -258,11 +262,15 @@ object EconomyEngine {
         TestMode.spend(state, buildCost(type))
         val duration = cfg.timeSec[0] * 1000L
         val (fw, fh) = GameConfig.footprint(type)
+        // v5.0 城墙 0 秒瞬时建成、不占匠人
+        val instant = type == BuildingType.WALL || duration <= 0L
         state.buildings.add(BuildingState(
-            uid = state.nextUid++, type = type, level = 0,
+            uid = state.nextUid++, type = type, level = if (instant) 1 else 0,
             gridX = gx, gridY = gy, footprintW = fw, footprintH = fh,
-            buildStartAt = now, buildDurationMs = duration
+            buildStartAt = if (instant) 0L else now,
+            buildDurationMs = if (instant) 0L else duration
         ))
+        if (instant) bumpTask(state, "upgrade_1", 1)
         return true
     }
 
@@ -276,25 +284,19 @@ object EconomyEngine {
     }
 
     /**
-     * 灵韵星盘 15B「聚宝司南」光环内塔升级造价 -12%（fix8 总案）：
-     * 目标为防御塔、且建筑中心距任一座已放置的 15 级 B 分支灵韵星盘
-     * （不含自身）中心 ≤4.5 格时，各资源造价 ×0.88 向下取整；
-     * 否则为原价。多座光环不叠加（只打一次折）。
+     * 灵韵星盘 15B「聚宝司南」全局减费（v5.0）：账号内有任一座 15 级 B 分支
+     * 灵韵星盘时，建筑/防御塔升级灵木造价 -8%（不含大殿、城墙、陷阱、研究、训练；
+     * 同一账号不叠加）。只减灵木部分，其余资源原价。
      */
+    fun lingyunGlobalDiscount(state: PlayerState): Boolean = state.buildings.any {
+        it.type == BuildingType.LINGYUN_DISK && it.level >= 15 && it.branch == 2
+    }
+
     fun upgradeCost(state: PlayerState, b: BuildingState): Resources {
         val base = upgradeCost(b.type, b.level)
-        if (!GameConfig.isTower(b.type) || !b.placed()) return base
-        fun center(x: BuildingState): Pair<Float, Float> {
-            val (fw, fh) = GameConfig.footprintOf(x)
-            return (x.gridX + (fw - 1) / 2f) to (x.gridY + (fh - 1) / 2f)
-        }
-        val (cx, cy) = center(b)
-        val inAura = state.buildings.any { o ->
-            o.uid != b.uid && o.type == BuildingType.LINGYUN_DISK &&
-                o.level >= 15 && o.branch == 2 && o.placed() &&
-                kotlin.math.hypot(center(o).first - cx, center(o).second - cy) <= 4.5f
-        }
-        return if (inAura) base * 0.88f else base
+        if (b.type == BuildingType.TOWN_HALL || b.type == BuildingType.WALL) return base
+        if (!lingyunGlobalDiscount(state)) return base
+        return base.copy(wood = (base.wood * 0.92f).toInt())
     }
 
     /**
@@ -332,7 +334,10 @@ object EconomyEngine {
             val cfg = GameConfig.buildingConfig(type)
             val owned = state.buildings.count { it.type == type }
             val maxCount = GameConfig.buildingMaxCount(type, hallLv)
-            if (owned < maxCount) {
+            // v5.0 塔总上限已满时不再显示塔新建条目（升级条目不受影响）
+            val towerTotalFull = GameConfig.isTower(type) &&
+                GameConfig.towerCount(state) >= GameConfig.towerTotalCap(hallLv)
+            if (owned < maxCount && !towerTotalFull) {
                 val cost = buildCost(type)
                 if (filter == null || cost.get(filter) > 0) {
                     out.add(BuildPanelEntry(type, null, 0, cost, cfg.timeSec[0], owned, maxCount))
@@ -358,10 +363,10 @@ object EconomyEngine {
     fun canUpgrade(state: PlayerState, b: BuildingState): Boolean {
         val cfg = GameConfig.buildingConfig(b.type)
         return b.buildStartAt == 0L && b.level < cfg.maxLevel &&
-            // v2.0 大殿门控：非大殿建筑最高等级 = min(15, 大殿等级)
+            // 大殿门控：非大殿建筑最高等级 = min(15, 大殿等级)
             b.level < GameConfig.maxLevelFor(state, b.type) &&
-            // v2.0 匠人门控：同时施工数 < 匠人总数
-            GameConfig.workerAvailable(state) &&
+            // 匠人门控：同时施工数 < 匠人总数（v5.0 城墙升级 0 秒不占匠人）
+            (b.type == BuildingType.WALL || GameConfig.workerAvailable(state)) &&
             TestMode.canAfford(state, upgradeCost(state, b))
     }
 
@@ -370,9 +375,18 @@ object EconomyEngine {
         if (!canUpgrade(state, b)) return false
         val cfg = GameConfig.buildingConfig(b.type)
         TestMode.spend(state, upgradeCost(state, b))
-        b.buildStartAt = now
-        // 升级耗时 = timeSec[level]（达到下一等级的耗时，fix8 新语义）
-        b.buildDurationMs = cfg.timeSec[b.level.coerceIn(0, cfg.timeSec.lastIndex)] * 1000L
+        // 升级耗时 = timeSec[level]（达到下一等级的耗时）；城墙全等级 0 秒瞬时完成
+        val durationMs = cfg.timeSec[b.level.coerceIn(0, cfg.timeSec.lastIndex)] * 1000L
+        if (durationMs <= 0L) {
+            b.level += 1
+            b.popStartAt = now
+            state.upgradesTotal += 1
+            bumpTask(state, "upgrade_1", 1)
+            bumpTask(state, "upgrade_2", 1)
+        } else {
+            b.buildStartAt = now
+            b.buildDurationMs = durationMs
+        }
         return true
     }
 
@@ -383,9 +397,18 @@ object EconomyEngine {
         state.beast(BeastType.QILIN).count +
             state.trainingQueue.count { it.type == BeastType.QILIN } + adding <= GameConfig.maxQilin(state)
 
-    /** 单只训练实际耗时(ms)：基础耗时 / (1 + 异兽巢训练加速) */
+    /**
+     * 单只训练耗时（v5.0）：12 × 人口 × max(0.80, 1 - 0.02×(异兽巢等级-1)) 秒，
+     * 不随异兽等级/星级涨（TH15 满编 290 人口、巢满级约 46 分钟）。
+     */
+    fun trainSeconds(state: PlayerState, type: BeastType): Double {
+        val pop = GameConfig.beastConfig(type).housingSpace
+        val nestLv = GameConfig.nestLevel(state).coerceAtLeast(1)
+        return 12.0 * pop * maxOf(0.80, 1.0 - 0.02 * (nestLv - 1))
+    }
+
     private fun trainDurationMs(state: PlayerState, type: BeastType): Long =
-        Math.round(GameConfig.beastConfig(type).trainSec * 1000.0 / (1.0 + GameConfig.nestTrainAccel(state)))
+        Math.round(trainSeconds(state, type) * 1000.0)
 
     fun canTrain(state: PlayerState, type: BeastType): Boolean {
         val cfg = GameConfig.beastConfig(type)
@@ -440,8 +463,8 @@ object EconomyEngine {
     }
 
     /**
-     * 异兽升级双门控（总案 3.3）：等级 < 星级等级上限（1★4/2★6/3★8/4★9/5★10）
-     * 且 < 升灵台最高等级表；无升灵台时上限为 0、不可升级。
+     * 异兽升级门控（v5.0）：等级 < min(大殿等级, 升灵台侧上限)；
+     * 无升灵台时上限为 0、不可升级。星级不再卡等级上限。
      */
     /** 升灵台当前进行中的任务（升级/进化互斥，一次只能进行一种，无队列不能并发）；无任务返回 null */
     fun altarBusyBeast(state: PlayerState): BeastType? =
@@ -449,7 +472,7 @@ object EconomyEngine {
 
     fun canUpgradeBeast(state: PlayerState, type: BeastType): Boolean {
         val bs = state.beast(type)
-        val cap = minOf(GameConfig.starLevelCap(bs.stars), GameConfig.altarMaxBeastLevel(state))
+        val cap = GameConfig.altarMaxBeastLevel(state)
         return bs.level < cap && altarBusyBeast(state) == null &&
             TestMode.canAfford(state, GameConfig.beastUpgradeCost(bs.level))
     }
@@ -467,13 +490,14 @@ object EconomyEngine {
     }
 
     /**
-     * 进化门控（总案 3.3）：不再要求满级；升灵台等级 ≥ [3,6,9,12][星级-1]，
-     * 且未满星、当前无升级/进化计时。
+     * 进化门控（v5.0）：星级 < min(大殿表最高星级, 升灵台侧上限)，
+     * 且升灵台等级 ≥ [3,6,9,12][星级-1]、未满星、当前无升级/进化计时。
      */
     fun canEvolve(state: PlayerState, type: BeastType): Boolean {
         val bs = state.beast(type)
         val cfg = GameConfig.beastConfig(type)
         return bs.stars < cfg.maxStars &&
+            bs.stars < GameConfig.altarMaxStars(state) &&
             altarBusyBeast(state) == null &&
             GameConfig.altarLevel(state) >= GameConfig.evolutionAltarReq(bs.stars) &&
             TestMode.canAfford(state, GameConfig.evolutionCost(bs.stars))

@@ -133,14 +133,15 @@ class Fix11Test {
     fun production_anchors() {
         fun prod(type: BuildingType, lv: Int) =
             GameConfig.buildingConfig(type).producePerHour[lv - 1]
-        assertEquals(40, prod(BuildingType.WOOD_LODGE, 1))
-        assertEquals(180, prod(BuildingType.WOOD_LODGE, 5))
-        assertEquals(550, prod(BuildingType.DEW_SPRING, 10))
-        assertEquals(1200, prod(BuildingType.WOOD_LODGE, 15))
-        assertEquals(10, prod(BuildingType.JADE_MINE, 1))
-        assertEquals(45, prod(BuildingType.JADE_MINE, 5))
-        assertEquals(140, prod(BuildingType.JADE_MINE, 10))
-        assertEquals(320, prod(BuildingType.JADE_MINE, 15))
+        // v5.0 采集锚点：木 10/45/138/300，露 8/36/110/240，玉 2/9/28/60
+        assertEquals(10, prod(BuildingType.WOOD_LODGE, 1))
+        assertEquals(45, prod(BuildingType.WOOD_LODGE, 5))
+        assertEquals(110, prod(BuildingType.DEW_SPRING, 10))
+        assertEquals(300, prod(BuildingType.WOOD_LODGE, 15))
+        assertEquals(2, prod(BuildingType.JADE_MINE, 1))
+        assertEquals(9, prod(BuildingType.JADE_MINE, 5))
+        assertEquals(28, prod(BuildingType.JADE_MINE, 10))
+        assertEquals(60, prod(BuildingType.JADE_MINE, 15))
         // 掠夺保护封顶 30%
         val s = rich()
         s.buildings.filter { GameConfig.isResourceBuilding(it.type) }.forEach { it.level = 15 }
@@ -154,13 +155,21 @@ class Fix11Test {
             assertEquals(15, cfg.cost.size)
             assertEquals(15, cfg.timeSec.size)
             var prev = 0
-            for (c in cfg.cost) {
+            for ((i, c) in cfg.cost.withIndex()) {
                 val main = maxOf(c.jade, c.wood, c.dew)
-                assertTrue("$type cost monotonic", main > prev)
+                // v5.0 大殿 1→2 固定 1400 木高于 2→3 曲线值，单调性在该节点例外
+                if (!(type == BuildingType.TOWN_HALL && i == 2)) {
+                    assertTrue("$type cost monotonic", main > prev)
+                }
                 prev = main
             }
             for (i in 1 until cfg.timeSec.size) {
-                assertTrue("$type time monotonic", cfg.timeSec[i] > cfg.timeSec[i - 1])
+                // v5.0 城墙全等级 0 秒瞬时，其余耗时单调递增
+                if (type == BuildingType.WALL) assertEquals(0, cfg.timeSec[i])
+                // v5.0 大殿 1→2 固定 10 分钟高于 2→3 曲线值，例外
+                else if (!(type == BuildingType.TOWN_HALL && i == 2)) {
+                    assertTrue("$type time monotonic", cfg.timeSec[i] > cfg.timeSec[i - 1])
+                }
             }
         }
         // 耗时表锚点
@@ -175,22 +184,23 @@ class Fix11Test {
 
     @Test
     fun active_acquisition_calibration() {
-        // 兽潮奖励系数 木1.60/露0.85/玉0.40（fix12 删首守仙晶）
+        // 兽潮奖励系数（v5.0）木1.80/露0.90/玉0.15，失败未毁 35%
         val r = DefenseConfig.waveReward(1000f)
-        assertEquals(1600, r.wood); assertEquals(850, r.dew); assertEquals(400, r.jade)
+        assertEquals(1800, r.wood); assertEquals(900, r.dew); assertEquals(150, r.jade)
+        val rf = DefenseConfig.waveFailReward(1000f)
+        assertEquals(630, rf.wood); assertEquals(315, rf.dew); assertEquals(52, rf.jade)
         // 战役掠夺 = 小时产出×8，大殿 +40%
         assertEquals(8f, GameConfig.BATTLE_RESOURCE_HOURS, 0.001f)
         assertEquals(0.4f, GameConfig.BATTLE_HALL_LOOT_BONUS, 0.001f)
-        assertEquals(40 * 8, GameConfig.resourceLoot(BuildingType.WOOD_LODGE, 1).wood)
-        // 每日任务挂大殿等级
+        assertEquals(10 * 8, GameConfig.resourceLoot(BuildingType.WOOD_LODGE, 1).wood) // v5.0 木采集 Lv.1=10/时
+        // 每日任务全完成（v5.0）：木800×TH/露500×TH/玉50×TH，TH4 合计 3200/2000/200
         val s = rich()
         s.buildings.first { it.type == BuildingType.TOWN_HALL }.level = 4
-        val woodTask = GameConfig.DAILY_TASKS.first { it.reward.wood > 0 }
-        val dewTask = GameConfig.DAILY_TASKS.first { it.reward.dew > 0 }
-        val jadeTask = GameConfig.DAILY_TASKS.first { it.reward.jade > 0 }
-        assertEquals(600, GameConfig.dailyReward(s, woodTask).wood)
-        assertEquals(400, GameConfig.dailyReward(s, dewTask).dew)
-        assertEquals(160, GameConfig.dailyReward(s, jadeTask).jade)
+        assertEquals(Resources(200, 3200, 2000), GameConfig.dailyRewardTotal(s))
+        s.dailyTaskIds = GameConfig.todayTaskIds(0L).toMutableList()
+        var sum = Resources.ZERO
+        for (id in s.dailyTaskIds) sum += GameConfig.dailyReward(s, GameConfig.dailyTask(id))
+        assertEquals(GameConfig.dailyRewardTotal(s), sum)
     }
 
     @Test
@@ -200,11 +210,12 @@ class Fix11Test {
             return cfg.damage[lv - 1] / cfg.atkInterval
         }
         assertTrue(abs(dps(BuildingType.QINGLUAN_TOWER, 1) - 65f) < 3f)
-        assertTrue(abs(dps(BuildingType.QINGLUAN_TOWER, 15) - 380f) < 5f)
-        assertTrue(abs(dps(BuildingType.LEI_DRUM, 15) - 340f) < 5f)
-        assertTrue(abs(dps(BuildingType.XUANWU_CANNON, 15) - 295f) < 5f)
-        assertTrue(abs(dps(BuildingType.HANYU_TOWER, 15) - 85f) < 3f)
-        assertTrue(abs(dps(BuildingType.CHIZHANG_DING, 15) - 145f) < 4f)
+        // v5.0 Lv.15 DPS 锚点：青鸾300/雷鼓275/玄龟245/寒玉70/赤瘴120
+        assertTrue(abs(dps(BuildingType.QINGLUAN_TOWER, 15) - 300f) < 5f)
+        assertTrue(abs(dps(BuildingType.LEI_DRUM, 15) - 275f) < 5f)
+        assertTrue(abs(dps(BuildingType.XUANWU_CANNON, 15) - 245f) < 5f)
+        assertTrue(abs(dps(BuildingType.HANYU_TOWER, 15) - 70f) < 3f)
+        assertTrue(abs(dps(BuildingType.CHIZHANG_DING, 15) - 120f) < 4f)
         assertEquals(6.0f, GameConfig.buildingConfig(BuildingType.QINGLUAN_TOWER).rangeCells, 0.01f)
         assertEquals(6.5f, GameConfig.buildingConfig(BuildingType.XUANWU_CANNON).rangeCells, 0.01f)
         assertEquals(2.2f, GameConfig.buildingConfig(BuildingType.LEI_DRUM).splashCells, 0.01f)
@@ -219,8 +230,8 @@ class Fix11Test {
         assertEquals(5.5f, zhulong.rangeCells, 0.01f)
         // 玄武盾 25%、祸斗公式、玄龟炮倍率、赤瘴叠层上限
         assertEquals(250f, CombatMath.xuanwuShieldAmount(1000f), 0.1f)
-        assertEquals(6f * 22 + 0.15f * 1000, CombatMath.huodaoDamage(22f, false, 1000f), 0.1f)
-        assertEquals((6f * 22 + 150f) * 2, CombatMath.huodaoDamage(22f, true, 1000f), 0.1f)
+        assertEquals(6f * 22 + 0.08f * 1000, CombatMath.huodaoDamage(22f, false, 1000f), 0.1f)
+        assertEquals((6f * 22 + 80f) * 1.5f, CombatMath.huodaoDamage(22f, true, 1000f), 0.1f)
         assertEquals(1.35f, CombatMath.xuanwuCannonMul(0.5f, 0f), 0.01f)
         assertEquals(1.35f * 1.4f, CombatMath.xuanwuCannonMul(0.5f, 30f), 0.01f)
         assertEquals(0f, CombatMath.xuanwuCannonMul(2.1f, 0f), 0.01f)
@@ -231,21 +242,22 @@ class Fix11Test {
     @Test
     fun wave_budget_scaling_anticollapse() {
         // 基线锚点
-        assertEquals(400f, DefenseConfig.hallBaselinePower(1), 0.1f)
-        assertEquals(3440f, DefenseConfig.hallBaselinePower(5), 0.1f)
-        assertEquals(11515f, DefenseConfig.hallBaselinePower(10), 0.1f)
-        assertEquals(24340f, DefenseConfig.hallBaselinePower(15), 0.1f) // 公式值；文档锚点 25640 与公式冲突，以公式为准
+        // v5.0 P_base=550+620(TH-1)+210(TH-1)²
+        assertEquals(550f, DefenseConfig.hallBaselinePower(1), 0.1f)
+        assertEquals(6390f, DefenseConfig.hallBaselinePower(5), 0.1f)
+        assertEquals(23140f, DefenseConfig.hallBaselinePower(10), 0.1f)
+        assertEquals(50390f, DefenseConfig.hallBaselinePower(15), 0.1f)
         // 单位战力公式
         assertEquals(100f * 1.5f / 10 + 20f * 1.8f, DefenseConfig.unitPower(100f, 20f, 50f), 0.1f)
         // 缩放公式
         assertEquals(1f, DefenseConfig.enemyStatScale(1, 1), 0.001f)
         assertEquals(1f + 0.18f * 9 + 0.15f, DefenseConfig.enemyStatScale(10, 2), 0.001f)
-        // 钳制 80%~125%：弱玩家不被碾压、强玩家不刷分
+        // 钳制 0.95~1.35（v5.0 高压）
         val weak = rich() // 无塔（初始狐狸计入）
         weak.buildings.first { it.type == BuildingType.TOWN_HALL }.level = 5
         val base5 = DefenseConfig.hallBaselinePower(5)
         val effWeak = DefenseConfig.effectiveBasePower(weak)
-        assertTrue(effWeak >= 0.80f * base5 - 0.1f)
+        assertTrue(effWeak >= 0.95f * base5 - 0.1f)
         val strong = rich()
         strong.buildings.first { it.type == BuildingType.TOWN_HALL }.level = 5
         repeat(14) { i ->
@@ -257,15 +269,15 @@ class Fix11Test {
         }
         strong.beasts.forEach { it.count = 50; it.level = 15; it.stars = 5 }
         val effStrong = DefenseConfig.effectiveBasePower(strong)
-        assertTrue(effStrong <= 1.25f * base5 + 0.1f)
+        assertTrue(effStrong <= 1.35f * base5 + 0.1f)
         // 节日压力修正
-        assertEquals(1.22f, DefenseConfig.WINTER_TOWER_INTERVAL_MUL, 0.001f)
+        assertEquals(1.25f, DefenseConfig.WINTER_TOWER_INTERVAL_MUL, 0.001f) // v5.0 冬至间隔×1.25
         val dongzhi = DefenseConfig.FESTIVALS.first { it.id == "dongzhi" }
         val zhongyuan = DefenseConfig.FESTIVALS.first { it.id == "zhongyuan" }
         val chuxi = DefenseConfig.FESTIVALS.first { it.id == "chuxi" }
-        assertEquals(0.82f, dongzhi.pressure, 0.001f)
-        assertEquals(1.10f, zhongyuan.pressure, 0.001f)
-        assertEquals(1.05f, chuxi.pressure, 0.001f)
+        assertEquals(0.95f, dongzhi.pressure, 0.001f)
+        assertEquals(1.25f, zhongyuan.pressure, 0.001f)
+        assertEquals(1.20f, chuxi.pressure, 0.001f)
     }
 
     @Test
@@ -312,7 +324,7 @@ class Fix11Test {
 
     @Test
     fun branch_switch_constants() {
-        assertEquals(10_000, GameConfig.BRANCH_SWITCH_WOOD)
+        assertEquals(3_000, GameConfig.BRANCH_SWITCH_WOOD) // v5.0
         assertEquals(12L * 3600_000L, GameConfig.BRANCH_SWITCH_COOLDOWN_MS)
     }
 }

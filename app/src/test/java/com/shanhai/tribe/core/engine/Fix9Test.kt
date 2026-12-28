@@ -16,6 +16,7 @@ class Fix9Test {
     fun altar_only_one_upgrade_at_a_time() {
         val s = SaveManager.newGame()
         s.buildings.first { it.type == BuildingType.ALTAR }.level = 5
+        s.buildings.first { it.type == BuildingType.TOWN_HALL }.level = 5 // v5.0 大殿门控
         s.resources = s.resources.copy(jade = 100_000, wood = 100_000, dew = 100_000)
         assertNull(EconomyEngine.altarBusyBeast(s))
         assertTrue(EconomyEngine.startBeastUpgrade(s, BeastType.NINE_TAIL_FOX, 1_000L))

@@ -25,15 +25,17 @@ class DefenseTest {
     @Test
     fun calendar_festival_schedule() {
         assertEquals(45, DefenseConfig.YEAR_DAYS)
+        // v5.0 兽潮日 4/8/13/17/22/26/31/35/40/45，九节日映射+普通兽潮
         val expected = mapOf(
-            5 to "元宵", 10 to "清明", 15 to "端午", 19 to "七夕",
-            23 to "中元·鬼门开", 28 to "中秋", 33 to "重阳", 39 to "冬至", 45 to "除夕"
+            4 to "元宵", 8 to "清明", 13 to "端午", 17 to "七夕", 22 to "冬至",
+            26 to "普通兽潮", 31 to "中元·鬼门开", 35 to "中秋", 40 to "重阳", 45 to "除夕"
         )
         for ((day, name) in expected) {
             assertEquals(name, DefenseConfig.festivalOn(day)?.name)
         }
         assertNull(DefenseConfig.festivalOn(1))
-        assertNull(DefenseConfig.festivalOn(22))
+        assertNull(DefenseConfig.festivalOn(5))
+        assertFalse(DefenseConfig.festivalById("putong")!!.hasOmenVideo)
     }
 
     // ---------------- 压力系数与预算钳制 ----------------
@@ -41,15 +43,17 @@ class DefenseTest {
     @Test
     fun pressure_coefficients() {
         val byId = DefenseConfig.FESTIVALS.associateBy { it.id }
-        assertEquals(0.35f, byId["yuanxiao"]!!.pressure, 0.001f)
-        assertEquals(0.50f, byId["qingming"]!!.pressure, 0.001f)
-        assertEquals(0.60f, byId["duanwu"]!!.pressure, 0.001f)
-        assertEquals(0.55f, byId["qixi"]!!.pressure, 0.001f)
-        assertEquals(1.10f, byId["zhongyuan"]!!.pressure, 0.001f)
-        assertEquals(0.75f, byId["zhongqiu"]!!.pressure, 0.001f)
-        assertEquals(0.80f, byId["chongyang"]!!.pressure, 0.001f)
-        assertEquals(0.82f, byId["dongzhi"]!!.pressure, 0.001f)
-        assertEquals(1.05f, byId["chuxi"]!!.pressure, 0.001f)
+        // v5.0 锚点：4日0.85/17日1.00/22日冬至0.95/26日1.10/31日1.25/45日1.20，余为插值
+        assertEquals(0.85f, byId["yuanxiao"]!!.pressure, 0.001f)
+        assertEquals(0.89f, byId["qingming"]!!.pressure, 0.01f)
+        assertEquals(0.95f, byId["duanwu"]!!.pressure, 0.01f)
+        assertEquals(1.00f, byId["qixi"]!!.pressure, 0.001f)
+        assertEquals(0.95f, byId["dongzhi"]!!.pressure, 0.001f)
+        assertEquals(1.10f, byId["putong"]!!.pressure, 0.001f)
+        assertEquals(1.25f, byId["zhongyuan"]!!.pressure, 0.001f)
+        assertEquals(1.24f, byId["zhongqiu"]!!.pressure, 0.01f)
+        assertEquals(1.22f, byId["chongyang"]!!.pressure, 0.01f)
+        assertEquals(1.20f, byId["chuxi"]!!.pressure, 0.001f)
         // 中元全年最大、带鬼王 Boss；除夕年兽 Boss；冬至寒潮
         assertEquals(DefenseConfig.FESTIVALS.maxOf { it.pressure }, byId["zhongyuan"]!!.pressure, 0.001f)
         assertEquals(DefenseConfig.EnemyKind.BOSS_GHOST_KING, byId["zhongyuan"]!!.bossKind)
@@ -63,13 +67,14 @@ class DefenseTest {
 
     @Test
     fun budget_clamp_bounds() {
-        // 躺平：无塔无守卫，实际战力低于基准 80%，按 80% 算（v2.0）
+        // 躺平：无塔无守卫，按 P_base 的 0.95 倍下限算（v5.0）
         val weak = baseState()
         weak.beasts.forEach { it.count = 0 }
         val baseline = DefenseConfig.hallBaselinePower(1)
-        assertTrue(DefenseConfig.playerDefensePower(weak) < baseline * 0.80f)
-        assertEquals(baseline * 0.80f, DefenseConfig.effectiveBasePower(weak), 0.01f)
-        // 超额准备：堆满高等级塔与守卫，按 125% 封顶（v2.0）
+        assertEquals(550f, baseline, 0.01f) // P_base(TH1)
+        assertTrue(DefenseConfig.playerDefensePower(weak) < baseline * 0.95f)
+        assertEquals(baseline * 0.95f, DefenseConfig.effectiveBasePower(weak), 0.01f)
+        // 超额准备：堆满高等级塔与守卫，按 1.35 倍封顶（v5.0）
         val strong = baseState()
         var uid = 100
         for (i in 0 until 6) {
@@ -78,17 +83,17 @@ class DefenseTest {
             )
         }
         strong.beast(BeastType.XUANWU).count = 10
-        assertTrue(DefenseConfig.playerDefensePower(strong) > baseline * 1.25f)
-        assertEquals(baseline * 1.25f, DefenseConfig.effectiveBasePower(strong), 0.01f)
+        assertTrue(DefenseConfig.playerDefensePower(strong) > baseline * 1.35f)
+        assertEquals(baseline * 1.35f, DefenseConfig.effectiveBasePower(strong), 0.01f)
         // 预算 = 有效基准 × 压力系数 × 年份系数
         val festival = DefenseConfig.festivalById("zhongyuan")!!
         assertEquals(
-            DefenseConfig.effectiveBasePower(weak) * 1.10f,
+            DefenseConfig.effectiveBasePower(weak) * 1.25f,
             DefenseConfig.waveBudget(weak, festival), 0.01f
         )
         weak.calendarYear = 2
         assertEquals(
-            DefenseConfig.effectiveBasePower(weak) * 1.10f * 1.25f,
+            DefenseConfig.effectiveBasePower(weak) * 1.25f * 1.25f,
             DefenseConfig.waveBudget(weak, festival), 0.01f
         )
     }
@@ -97,9 +102,12 @@ class DefenseTest {
     fun wave_generation_matches_budget_and_boss() {
         val festival = DefenseConfig.festivalById("zhongyuan")!!
         val specs = DefenseConfig.generateWave(festival, 1000f, hallLevel = 3, year = 1, seed = 42L)
-        val total = specs.sumOf { it.power.toDouble() }.toFloat()
-        assertTrue("总战力 $total 应接近预算 1000", total in 850f..1200f)
-        assertTrue(specs.any { it.boss && it.kind == DefenseConfig.EnemyKind.BOSS_GHOST_KING })
+        // v5.0 Boss 按公式规格（不按预算份额反推），普通敌军战力约等于预算扣 Boss 份额后余量
+        val boss = specs.first { it.boss }
+        assertEquals(DefenseConfig.EnemyKind.BOSS_GHOST_KING, boss.kind)
+        assertEquals(DefenseConfig.bossHp(3, 1, 1.25f), boss.hp, 1f)
+        val normalPower = specs.filter { !it.boss }.sumOf { it.power.toDouble() }.toFloat()
+        assertTrue("普通敌军战力 $normalPower 应接近 750", normalPower in 600f..950f)
         // 确定性：同 seed 同构成
         val again = DefenseConfig.generateWave(festival, 1000f, hallLevel = 3, year = 1, seed = 42L)
         assertEquals(specs.size, again.size)
@@ -163,7 +171,7 @@ class DefenseTest {
         val old = baseState()
         old.resources = Resources(1000, 500, 300)
         old.calendarYear = 2
-        old.calendarDay = 23
+        old.calendarDay = 31
         // 补到 11 座建筑（除大殿外 10 座）
         var uid = 100
         repeat(6) {
@@ -180,7 +188,9 @@ class DefenseTest {
         assertEquals(2, s.pendingBuildings.size) // 10 座非大殿建筑保留 20%
         assertTrue(s.pendingBuildings.none { it.type == BuildingType.TOWN_HALL })
         assertEquals(1, GameConfig.townHallLevel(s))
-        assertEquals(2, s.beast(BeastType.QIONGQI).level) // 10 级折算 20%
+        // v5.0 异兽保存等级保留、靠门控压制（有效等级=min(10,大殿1)=1）
+        assertEquals(10, s.beast(BeastType.QIONGQI).level)
+        assertEquals(1, GameConfig.effectiveBeastLevel(s, s.beast(BeastType.QIONGQI).level))
         assertEquals(0, s.beast(BeastType.QIONGQI).count)
         assertTrue(BeastType.QIONGQI in s.retainedUnlocks) // 解锁保留
         assertEquals(1, s.calendarYear)

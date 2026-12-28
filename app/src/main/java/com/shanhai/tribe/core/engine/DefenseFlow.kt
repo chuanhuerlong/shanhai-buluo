@@ -111,16 +111,32 @@ object DefenseFlow {
         festivalKey: Int = defendedKey(state.calendarYear, state.calendarDay),
         nowMs: Long = System.currentTimeMillis()
     ): Int {
-        require(result.won) { "applyVictory 只处理守住结算" }
+        // v5.0：守住（100% 奖励）与失败但大殿未毁（35% 奖励）都走本结算、不重开；
+        // 只有大殿归零才走 buildRestartState 重开。
+        require(result.won || result.hallAlive) { "大殿归零应走重开流程" }
         val destroyed = result.destroyedUids.toSet()
         state.buildings.removeAll { it.uid in destroyed }
         for ((type, count) in result.survivors) {
             state.beast(type).count += count
         }
+        // 中元/除夕首次击败额外灵玉（30×TH / 60×TH，只发一次，跨年/重开保留记录）
+        var reward = result.reward
+        if (result.won) {
+            val festival = DefenseClock.instanceOfKey(festivalKey)?.festival
+            if (festival != null && festival.id !in state.waveFirstWinFestivals) {
+                val bonusJade = DefenseConfig.waveFirstWinJade(
+                    festival, GameConfig.townHallLevel(state)
+                )
+                if (bonusJade > 0) {
+                    reward += Resources(jade = bonusJade)
+                    state.waveFirstWinFestivals.add(festival.id)
+                }
+            }
+        }
         // 只封顶增量、不没收超容量存量（初始灵玉 1500 > 基础容量 400）
-        state.resources = state.resources.addCapped(result.reward, GameConfig.storageCap(state))
-        state.earnedTotal = state.earnedTotal + result.reward
-        state.defenseWinsTotal += 1
+        state.resources = state.resources.addCapped(reward, GameConfig.storageCap(state))
+        state.earnedTotal = state.earnedTotal + reward
+        if (result.won) state.defenseWinsTotal += 1
         state.defendedKeys.add(festivalKey)
         state.lastDefendedKey = festivalKey
         state.pendingDefenseKeys.remove(festivalKey)
@@ -143,30 +159,39 @@ object DefenseFlow {
      * 兵种等级 20% 折算、解锁保留、库存清零；大殿 1 级；
      * 累计在线时长清零、第 1 年正月初一，兽潮队列与已打记录清空。
      */
-    fun buildRestartState(old: PlayerState, seed: Long): PlayerState {
+    fun buildRestartState(
+        old: PlayerState, seed: Long, nowMs: Long = System.currentTimeMillis()
+    ): PlayerState {
         val s = SaveManager.newGame()
         // 重开即正常结算落点：进行中标记清除（大殿倒/兽潮中退出判负都走这里），
         // 调用方落盘后下次启动不再重复判负
         s.defenseInProgressKey = 0
         s.resources = DefenseConfig.retainedResources(old.resources)
         s.earnedTotal = Resources.ZERO
-        // 建筑：随机保留 20% 座（不含大殿），以待放置形式发放
-        val candidates = old.buildings.filter {
-            it.type != BuildingType.TOWN_HALL && it.level > 0
+        // v5.0：历史最高大殿（只升不降）、12 小时新手保护、首胜记录保留
+        s.historicalMaxHall = maxOf(old.historicalMaxHall, GameConfig.townHallLevel(old))
+        s.restartProtectionUntilAt = nowMs + 12L * 3600 * 1000
+        s.waveFirstWinFestivals = old.waveFirstWinFestivals.toMutableSet()
+        // 建筑（v5.0）：普通/防御建筑与城墙各保留 20%（不含大殿），以待放置形式发放；
+        // 陷阱单机无此系统，不保留（跳过）。
+        val rnd = Random(seed)
+        val nonWall = old.buildings.filter {
+            it.type != BuildingType.TOWN_HALL && it.type != BuildingType.WALL && it.level > 0
         }
-        val keepCount = DefenseConfig.retainedBuildingCount(candidates.size)
-        if (keepCount > 0) {
-            val rnd = Random(seed)
-            s.pendingBuildings = candidates.shuffled(rnd).take(keepCount)
-                .map { PendingBuilding(it.type, it.level) }
-                .toMutableList()
+        val walls = old.buildings.filter { it.type == BuildingType.WALL && it.level > 0 }
+        val kept = nonWall.shuffled(rnd).take(DefenseConfig.retainedBuildingCount(nonWall.size)) +
+            walls.shuffled(rnd).take(DefenseConfig.retainedBuildingCount(walls.size))
+        if (kept.isNotEmpty()) {
+            s.pendingBuildings = kept.map { PendingBuilding(it.type, it.level) }.toMutableList()
         }
-        // 兵种：等级 20% 折算、解锁保留、库存清零
+        // 兵种（v5.0）：保存等级/星级保留不折算，靠双重门控
+        // min(保存值, 当前大殿上限) 压制，升本后自动无损恢复；解锁保留、库存清零。
+        // 注：旧口径等级 20% 折算被 v5.0 门控口径取代。
         for (bs in s.beasts) {
             val oldBs = old.beasts.firstOrNull { it.type == bs.type }
             if (oldBs != null) {
-                bs.level = DefenseConfig.retainedBeastLevel(oldBs.level)
-                bs.stars = 1
+                bs.level = oldBs.level
+                bs.stars = oldBs.stars
                 bs.count = 0
             }
         }

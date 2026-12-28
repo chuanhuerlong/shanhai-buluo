@@ -37,7 +37,7 @@ class Fix8IntegrationTest {
             guardDeaths = 0, survivors = emptyMap(), enemiesKilled = 1,
             reward = Resources(100, 0, 0), timeLeft = 10f
         )
-        DefenseFlow.applyVictory(s, result, festivalKey = 105, nowMs = 0L)
+        DefenseFlow.applyVictory(s, result, festivalKey = 104, nowMs = 0L)
         assertEquals(1500, s.resources.jade)
     }
 
@@ -54,7 +54,7 @@ class Fix8IntegrationTest {
     }
 
     @Test
-    fun lingyun_15b_aura_discounts_tower_upgrade_12_percent() {
+    fun lingyun_15b_global_discounts_wood_8_percent() {
         val s = PlayerState()
         s.resources = Resources(999_999, 999_999, 999_999)
         val disk = BuildingState(1, BuildingType.LINGYUN_DISK, 15, gridX = 10, gridY = 10, branch = 2)
@@ -64,16 +64,14 @@ class Fix8IntegrationTest {
         s.buildings.addAll(listOf(disk, near, far, nonTower))
         s.buildings.add(BuildingState(5, BuildingType.TOWN_HALL, 15, gridX = 40, gridY = 40)) // v2.0 大殿门控
         val base = EconomyEngine.upgradeCost(BuildingType.QINGLUAN_TOWER, 1)
-        assertEquals(base * 0.88f, EconomyEngine.upgradeCost(s, near))
-        assertEquals(base, EconomyEngine.upgradeCost(s, far))
-        // 非塔不打折；灵韵自身不吃自身光环
+        val discounted = base.copy(wood = (base.wood * 0.92f).toInt())
+        // v5.0 全局 -8% 灵木：不看距离、建筑/塔都打折（不含大殿/城墙）
+        assertEquals(discounted, EconomyEngine.upgradeCost(s, near))
+        assertEquals(discounted, EconomyEngine.upgradeCost(s, far))
+        val mineBase = EconomyEngine.upgradeCost(BuildingType.JADE_MINE, 1)
         assertEquals(
-            EconomyEngine.upgradeCost(BuildingType.JADE_MINE, 1),
+            mineBase.copy(wood = (mineBase.wood * 0.92f).toInt()),
             EconomyEngine.upgradeCost(s, nonTower)
-        )
-        assertEquals(
-            EconomyEngine.upgradeCost(BuildingType.LINGYUN_DISK, 15),
-            EconomyEngine.upgradeCost(s, disk)
         )
         // A 分支（周天星斗）无折扣
         disk.branch = 1
@@ -82,7 +80,7 @@ class Fix8IntegrationTest {
         disk.branch = 2
         val before = s.resources
         assertTrue(EconomyEngine.startUpgrade(s, near.uid, 1000L))
-        assertEquals(before - base * 0.88f, s.resources)
+        assertEquals(before - discounted, s.resources)
     }
 
     @Test

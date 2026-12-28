@@ -45,14 +45,14 @@ class TestModeTest {
         assertTrue(EconomyEngine.startTrain(s, BeastType.NINE_TAIL_FOX, now))
         assertTrue(EconomyEngine.accelerateTraining(s, 0, now))
 
-        // 异兽升级 + 加速
+        // 异兽升级 + 加速（v5.0 升灵台等级门控）
+        s.buildings.first { it.type == BuildingType.ALTAR }.level = 5
         assertTrue(EconomyEngine.startBeastUpgrade(s, BeastType.NINE_TAIL_FOX, now))
         assertTrue(EconomyEngine.accelerateBeastUpgrade(s, BeastType.NINE_TAIL_FOX, now))
 
         // 进化（满级 + 升灵台等级足够）
         val bs = s.beast(BeastType.NINE_TAIL_FOX)
         bs.level = GameConfig.beastConfig(BeastType.NINE_TAIL_FOX).maxLevel
-        s.buildings.first { it.type == BuildingType.ALTAR }.level = 5
         assertTrue(EconomyEngine.canEvolve(s, BeastType.NINE_TAIL_FOX))
         assertTrue(EconomyEngine.evolve(s, BeastType.NINE_TAIL_FOX))
 

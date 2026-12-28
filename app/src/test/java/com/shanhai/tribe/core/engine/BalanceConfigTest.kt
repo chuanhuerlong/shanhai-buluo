@@ -53,15 +53,15 @@ class BalanceConfigTest {
     fun resource_and_storage_tables_spot_check() {
         val spring = GameConfig.buildingConfig(BuildingType.DEW_SPRING)
         val mine = GameConfig.buildingConfig(BuildingType.JADE_MINE)
-        // 产出 Lv.1/5/15（露/木同表，玉单表）
-        assertEquals(40, spring.producePerHour[0]); assertEquals(180, spring.producePerHour[4])
-        assertEquals(1200, spring.producePerHour[14])
-        assertEquals(10, mine.producePerHour[0]); assertEquals(45, mine.producePerHour[4])
-        assertEquals(320, mine.producePerHour[14])
-        // 暂存上限 Lv.1/5/15
-        assertEquals(400, spring.bufferCap[0]); assertEquals(1800, spring.bufferCap[4])
-        assertEquals(12000, spring.bufferCap[14])
-        assertEquals(100, mine.bufferCap[0]); assertEquals(3200, mine.bufferCap[14])
+        // 产出 Lv.1/5/15（v5.0 采集锚点：露 8/36/240，玉 2/9/60）
+        assertEquals(8, spring.producePerHour[0]); assertEquals(36, spring.producePerHour[4])
+        assertEquals(240, spring.producePerHour[14])
+        assertEquals(2, mine.producePerHour[0]); assertEquals(9, mine.producePerHour[4])
+        assertEquals(60, mine.producePerHour[14])
+        // 暂存上限 = 10 小时产量
+        assertEquals(80, spring.bufferCap[0]); assertEquals(360, spring.bufferCap[4])
+        assertEquals(2400, spring.bufferCap[14])
+        assertEquals(20, mine.bufferCap[0]); assertEquals(600, mine.bufferCap[14])
         // 存储单座容量 Lv.1/5/15
         val dewStore = GameConfig.buildingConfig(BuildingType.DEW_STORAGE)
         val jadeStore = GameConfig.buildingConfig(BuildingType.JADE_STORAGE)
@@ -88,35 +88,37 @@ class BalanceConfigTest {
         val cap = GameConfig.storageCap(s)
         assertEquals(1500 + 12000 + 1500, cap.dew)
         assertEquals(400, cap.jade) // 建造中 level=0 不计
-        // 数量上限：产出各 1、存储各 2、塔保留旧式
-        assertEquals(1, GameConfig.buildingMaxCount(BuildingType.DEW_SPRING, 15))
+        // 数量上限（v5.0）：采集器每种 TH15=6、存储各 2、青鸾单类 5（塔总上限 22 另计）
+        assertEquals(6, GameConfig.buildingMaxCount(BuildingType.DEW_SPRING, 15))
+        assertEquals(1, GameConfig.buildingMaxCount(BuildingType.DEW_SPRING, 1))
         assertEquals(2, GameConfig.buildingMaxCount(BuildingType.DEW_STORAGE, 1))
-        assertEquals(2 + 7, GameConfig.buildingMaxCount(BuildingType.QINGLUAN_TOWER, 15))
+        assertEquals(5, GameConfig.buildingMaxCount(BuildingType.QINGLUAN_TOWER, 15))
+        assertEquals(22, GameConfig.towerTotalCap(15))
     }
 
     @Test
     fun seven_towers_spot_check() {
         fun cfg(t: BuildingType) = GameConfig.buildingConfig(t)
-        // Lv.1 / Lv.15 HP 与攻击（总案 5.2）
-        assertEquals(220, cfg(BuildingType.QINGLUAN_TOWER).hp[0])
-        assertEquals(1265, cfg(BuildingType.QINGLUAN_TOWER).hp[14])
-        assertEquals(36, cfg(BuildingType.QINGLUAN_TOWER).damage[0])
-        assertEquals(211, cfg(BuildingType.QINGLUAN_TOWER).damage[14])
-        assertEquals(1495, cfg(BuildingType.LEI_DRUM).hp[14])
-        assertEquals(378, cfg(BuildingType.LEI_DRUM).damage[14])
-        assertEquals(1840, cfg(BuildingType.XUANWU_CANNON).hp[14])
-        assertEquals(843, cfg(BuildingType.XUANWU_CANNON).damage[14])
-        assertEquals(1438, cfg(BuildingType.HANYU_TOWER).hp[14])
-        assertEquals(170, cfg(BuildingType.HANYU_TOWER).damage[14])
-        // 机关俑营：本体 HP 400→2300，甲士 HP 260→1495、攻击 24→138
-        assertEquals(400, cfg(BuildingType.YONG_CAMP).hp[0])
-        assertEquals(2300, cfg(BuildingType.YONG_CAMP).hp[14])
-        assertEquals(260, cfg(BuildingType.YONG_CAMP).summonHp[0])
-        assertEquals(1495, cfg(BuildingType.YONG_CAMP).summonHp[14])
-        assertEquals(138, cfg(BuildingType.YONG_CAMP).damage[14])
-        assertEquals(1610, cfg(BuildingType.CHIZHANG_DING).hp[14])
-        assertEquals(181, cfg(BuildingType.CHIZHANG_DING).damage[14])
-        assertEquals(1380, cfg(BuildingType.LINGYUN_DISK).hp[14])
+        // Lv.1 / Lv.15 HP 与攻击（v5.0：生命锚点×1.09 成长，DPS 锚点插值）
+        assertEquals(1100, cfg(BuildingType.QINGLUAN_TOWER).hp[0])
+        assertEquals(3676, cfg(BuildingType.QINGLUAN_TOWER).hp[14])
+        assertEquals(36, cfg(BuildingType.QINGLUAN_TOWER).damage[0]) // DPS65/攻速1.8
+        assertEquals(167, cfg(BuildingType.QINGLUAN_TOWER).damage[14]) // DPS300/1.8
+        assertEquals(4177, cfg(BuildingType.LEI_DRUM).hp[14])
+        assertEquals(306, cfg(BuildingType.LEI_DRUM).damage[14]) // DPS275/0.9
+        assertEquals(4846, cfg(BuildingType.XUANWU_CANNON).hp[14])
+        assertEquals(700, cfg(BuildingType.XUANWU_CANNON).damage[14]) // DPS245/0.35
+        assertEquals(4010, cfg(BuildingType.HANYU_TOWER).hp[14])
+        assertEquals(140, cfg(BuildingType.HANYU_TOWER).damage[14]) // DPS70×2s
+        // 机关俑营：本体 HP 1600→5347，甲士 HP 380→1270（×1.09 成长）
+        assertEquals(1600, cfg(BuildingType.YONG_CAMP).hp[0])
+        assertEquals(5347, cfg(BuildingType.YONG_CAMP).hp[14])
+        assertEquals(380, cfg(BuildingType.YONG_CAMP).summonHp[0])
+        assertEquals(1270, cfg(BuildingType.YONG_CAMP).summonHp[14])
+        assertEquals(112, cfg(BuildingType.YONG_CAMP).damage[14]) // DPS90×1.25
+        assertEquals(4344, cfg(BuildingType.CHIZHANG_DING).hp[14])
+        assertEquals(150, cfg(BuildingType.CHIZHANG_DING).damage[14]) // DPS120×1.25
+        assertEquals(3676, cfg(BuildingType.LINGYUN_DISK).hp[14])
         // 对空规则（总案 5.1）
         assertTrue(cfg(BuildingType.QINGLUAN_TOWER).canHitAir)
         assertTrue(cfg(BuildingType.LEI_DRUM).canHitAir)
@@ -178,18 +180,19 @@ class BalanceConfigTest {
             BuildingType.TOWN_HALL to 15, BuildingType.BEAST_NEST to 15,
             BuildingType.BEAST_CAMP to 15, BuildingType.ALTAR to 15
         )
-        assertEquals(150, GameConfig.campCapacity(s))
-        assertEquals(150, GameConfig.trainingQueueCap(s)) // v2.0 预队列=兽营容量
+        assertEquals(290, GameConfig.campCapacity(s)) // v5.0 军营人口大殿表 TH15
+        assertEquals(290, GameConfig.trainingQueueCap(s)) // 预队列=军营人口上限
         assertEquals(64, GameConfig.commandCap(s))
-        assertEquals(0.60f, GameConfig.nestTrainAccel(s), 0.001f)
+        // v5.0 训练时长：九尾人口1、巢15级 12×1×0.8=9.6s
+        assertEquals(9.6, EconomyEngine.trainSeconds(s, BeastType.NINE_TAIL_FOX), 0.001)
         val s1 = stateWith(
             BuildingType.TOWN_HALL to 1, BuildingType.BEAST_NEST to 1,
             BuildingType.BEAST_CAMP to 1, BuildingType.ALTAR to 1
         )
-        assertEquals(10, GameConfig.campCapacity(s1))
-        assertEquals(10, GameConfig.trainingQueueCap(s1))
+        assertEquals(20, GameConfig.campCapacity(s1)) // TH1 军营人口 20
+        assertEquals(20, GameConfig.trainingQueueCap(s1))
         assertEquals(8, GameConfig.commandCap(s1))
-        assertEquals(0f, GameConfig.nestTrainAccel(s1), 0.001f)
+        assertEquals(12.0, EconomyEngine.trainSeconds(s1, BeastType.NINE_TAIL_FOX), 0.001)
         // 无兽营预队列上限为 0
         assertEquals(0, GameConfig.trainingQueueCap(stateWith(BuildingType.TOWN_HALL to 1)))
         // 人口占用 vs 只数
@@ -210,15 +213,16 @@ class BalanceConfigTest {
         assertEquals(Resources(18000, 36000, 48000), GameConfig.evolutionCost(4))
         assertEquals(14400, GameConfig.evolutionTimeSec(1))
         assertEquals(172800, GameConfig.evolutionTimeSec(4))
-        // 星级等级上限
-        assertEquals(4, GameConfig.starLevelCap(1)); assertEquals(6, GameConfig.starLevelCap(2))
-        assertEquals(8, GameConfig.starLevelCap(3)); assertEquals(9, GameConfig.starLevelCap(4))
-        assertEquals(10, GameConfig.starLevelCap(5))
+        // v5.0 星级不再卡等级上限（最高等级=大殿等级）
+        assertEquals(15, GameConfig.starLevelCap(1)); assertEquals(15, GameConfig.starLevelCap(5))
 
-        val s = stateWith(BuildingType.ALTAR to 1, BuildingType.BEAST_NEST to 1, BuildingType.BEAST_CAMP to 1)
+        val s = stateWith(
+            BuildingType.TOWN_HALL to 5, BuildingType.ALTAR to 1,
+            BuildingType.BEAST_NEST to 1, BuildingType.BEAST_CAMP to 1
+        )
         val fox = s.beast(BeastType.NINE_TAIL_FOX)
         fox.level = 4
-        assertFalse("1★ 上限 Lv.4", EconomyEngine.canUpgradeBeast(s, BeastType.NINE_TAIL_FOX))
+        assertFalse("升灵台 Lv.1 上限 Lv.1", EconomyEngine.canUpgradeBeast(s, BeastType.NINE_TAIL_FOX))
         // 进化不再要求满级，但升灵台需 Lv.3
         assertFalse(EconomyEngine.canEvolve(s, BeastType.NINE_TAIL_FOX))
         s.buildings.first { it.type == BuildingType.ALTAR }.level = 3
@@ -237,6 +241,9 @@ class BalanceConfigTest {
         assertEquals(1f, GameConfig.splashDamageTakenMul(s), 0.001f)
         s.buildings.first { it.type == BuildingType.ALTAR }.level = 15
         assertEquals(0.85f, GameConfig.splashDamageTakenMul(s), 0.001f)
+        // v5.0 麒麟限带看大殿：TH5=1，TH15=2
+        assertEquals(1, GameConfig.maxQilin(s))
+        s.buildings.first { it.type == BuildingType.TOWN_HALL }.level = 15
         assertEquals(2, GameConfig.maxQilin(s))
     }
 
@@ -252,7 +259,7 @@ class BalanceConfigTest {
         for ((towerLv, foxLv, foxStars) in stages) {
             val dps = tower.damage[towerLv - 1] / tower.atkInterval
             val ttk = fox.hp(foxLv, foxStars) / dps
-            assertTrue("塔Lv$towerLv TTK=$ttk 应在 0.7~1.6s", ttk in 0.7f..1.6f) // v2.0 面板
+            assertTrue("塔Lv$towerLv TTK=$ttk 应在 0.7~2.2s", ttk in 0.7f..2.2f) // v5.0 面板（成长1.09/1.14）
         }
     }
 
@@ -262,23 +269,21 @@ class BalanceConfigTest {
             BuildingType.TOWN_HALL to 15, BuildingType.BEAST_NEST to 15,
             BuildingType.BEAST_CAMP to 1, BuildingType.ALTAR to 1
         )
-        // 兽营 Lv.1 容量 10 人口：玄武 6 人口可训 1 只，第 2 只超容量
+        // v5.0 军营人口 TH15=290：预队列上限 290，玄武 6 人口可连续训练
         assertTrue(EconomyEngine.canTrain(s, BeastType.XUANWU))
         assertTrue(EconomyEngine.startTrain(s, BeastType.XUANWU, 0L))
         assertEquals(6, GameConfig.trainingQueuePopulation(s))
-        assertFalse(EconomyEngine.canTrain(s, BeastType.XUANWU))
-        assertTrue(EconomyEngine.canTrain(s, BeastType.TAOTIE)) // 6+4=10 恰满
-        // 麒麟限带 1：营中已有 1 只则不可再训（容量放宽后校验）
-        s.buildings.first { it.type == BuildingType.BEAST_CAMP }.level = 15
+        assertTrue(EconomyEngine.canTrain(s, BeastType.XUANWU))
+        // 麒麟限带：TH15 限带 2，营中已有 2 只则不可再训
         s.trainingQueue.clear()
-        s.beast(BeastType.QILIN).count = 1
+        s.beast(BeastType.QILIN).count = 2
         assertFalse(EconomyEngine.canTrain(s, BeastType.QILIN))
-        s.buildings.first { it.type == BuildingType.ALTAR }.level = 15
-        assertTrue("双生灵契后限带 2", EconomyEngine.canTrain(s, BeastType.QILIN))
-        // 训练耗时含巢加速：巢 Lv.15 +60%，九尾 15s → 9375ms
+        s.beast(BeastType.QILIN).count = 1
+        assertTrue("TH15 限带 2", EconomyEngine.canTrain(s, BeastType.QILIN))
+        // 训练耗时 v5.0 公式：九尾人口1、巢15级 12×0.8=9.6s
         s.beast(BeastType.QILIN).count = 0
         assertTrue(EconomyEngine.startTrain(s, BeastType.NINE_TAIL_FOX, 0L))
-        assertEquals(9375L, s.trainingQueue.last().durationMs)
+        assertEquals(9600L, s.trainingQueue.last().durationMs)
     }
 
     @Test
@@ -291,10 +296,10 @@ class BalanceConfigTest {
         val now = 1_000_000L
         assertTrue(EconomyEngine.startTrainBatch(
             s, listOf(BeastType.NINE_TAIL_FOX, BeastType.QIONGQI, BeastType.NINE_TAIL_FOX), now))
-        // 顺序训练链式顺延（巢 Lv.2 加速 +4%：九尾 14423ms / 穷奇 28846ms）
-        assertEquals(now + 14_423, s.trainingQueue[0].finishAt)
-        assertEquals(now + 14_423 + 28_846, s.trainingQueue[1].finishAt)
-        assertEquals(now + 14_423 + 28_846 + 14_423, s.trainingQueue[2].finishAt)
+        // 顺序训练链式顺延（v5.0：巢 Lv.2 系数 0.98，九尾人口1=11760ms / 穷奇人口2=23520ms）
+        assertEquals(now + 11_760, s.trainingQueue[0].finishAt)
+        assertEquals(now + 11_760 + 23_520, s.trainingQueue[1].finishAt)
+        assertEquals(now + 11_760 + 23_520 + 11_760, s.trainingQueue[2].finishAt)
         // fix9：加速整个队列立即完成，全部入营
         val foxBefore = s.beast(BeastType.NINE_TAIL_FOX).count
         val qiongBefore = s.beast(BeastType.QIONGQI).count
@@ -329,8 +334,8 @@ class BalanceConfigTest {
         val spring = s.buildings.first()
         spring.buildStartAt = 1000L
         spring.buildDurationMs = 3600_000L
-        // 升级中照常按已完成等级（Lv.5=180/时）产出
-        assertEquals(180, EconomyEngine.productionPerHour(s).dew)
+        // 升级中照常按已完成等级（v5.0 Lv.5=36/时）产出
+        assertEquals(36, EconomyEngine.productionPerHour(s).dew)
         spring.level = 0
         assertEquals(0, EconomyEngine.productionPerHour(s).dew)
     }

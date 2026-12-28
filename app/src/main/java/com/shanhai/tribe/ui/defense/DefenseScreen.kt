@@ -185,7 +185,11 @@ fun DefenseScreen(store: GameStore) {
                 UiPanel(Modifier.width(420.dp), paddingH = 24.dp, paddingV = 20.dp) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            if (r.won) "守住了！" else "大殿被摧毁",
+                            when {
+                                r.won -> "守住了！"
+                                r.hallAlive -> "兽潮未清完"
+                                else -> "大殿被摧毁"
+                            },
                             style = uiTextStyle(24.sp, if (r.won) C.GOLD else C.HP, true),
                             textAlign = TextAlign.Center
                         )
@@ -203,12 +207,13 @@ fun DefenseScreen(store: GameStore) {
                                     if (r.won) append("\n（永久摧毁，需花资源重建，等级清零）")
                                 }
                                 if (r.won) append("\n奖励：${resStr(r.reward)}")
-                                if (!r.won) append("\n防守失败，游戏重来：保留上一局 20% 资源、随机 20% 建筑、兵种等级 20%")
+                                if (!r.won && r.hallAlive) append("\n大殿未毁，发放 35% 奖励：${resStr(r.reward)}（被摧毁建筑永久消失）")
+                                if (!r.won && !r.hallAlive) append("\n防守失败，游戏重来：保留上一局 20% 资源与建筑、异兽等级星级保留受大殿门控，12 小时新手保护")
                             },
                             color = C.TEXT, fontSize = 14.sp, textAlign = TextAlign.Center
                         )
                         Spacer(Modifier.height(16.dp))
-                        if (r.won) {
+                        if (r.won || r.hallAlive) {
                             UiButton(
                                 if (store.state.pendingDefenseKeys.isNotEmpty()) "迎战下一场兽潮" else "返回基地",
                                 UiBtnStyle.PRIMARY,

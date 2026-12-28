@@ -86,7 +86,7 @@ data class BuildingState(
     var buildDurationMs: Long = 0L,
     /** 防御塔 15 级分支：0 未选 / 1=A / 2=B（总案 6.2） */
     var branch: Int = 0,
-    /** 上次分支切换真实时间戳（v2.0：切换耗木 10000 + 12 小时冷却；0=从未切换，首次选择免费） */
+    /** 上次分支切换真实时间戳（v2.0：切换耗木 3000 + 12 小时冷却；0=从未切换，首次选择免费） */
     var branchSwitchAt: Long = 0L,
     // ---- 运行期表现字段：不落盘 ----
     /** 受击闪白/抖动 0..1，受击置 1 后由帧循环衰减 */
@@ -223,7 +223,18 @@ data class PlayerState(
     var producerStored: Resources = Resources.ZERO,
     var obstacles: MutableList<ObstacleState> = mutableListOf(),
     /** 下次障碍物生成的真实时间戳（约每 2 天一次，离线到期补生成有上限）；0 表示未初始化 */
-    var obstacleNextSpawnAt: Long = 0L
+    var obstacleNextSpawnAt: Long = 0L,
+    // ---- fix14 v5.0 数值（旧存档缺失时取默认值） ----
+    /** 战役重复通关每日计数日期（yyyy-MM-dd，真实日历日；与 dailyDate 独立） */
+    var campaignDailyDate: String = "",
+    /** 今日战役重复通关次数（前 10 次 100% 基础奖励，第 11 次起 50%；首通不计） */
+    var campaignRepeatToday: Int = 0,
+    /** 已首次击败的兽潮节日 id（中元/除夕首胜额外灵玉只发一次，跨年/重开保留） */
+    var waveFirstWinFestivals: MutableSet<String> = mutableSetOf(),
+    /** 历史最高大殿等级（重开后异兽有效等级/星级门控与匹配保护口径；只升不降） */
+    var historicalMaxHall: Int = 1,
+    /** 重开新手保护到期真实时间戳（重开后 12 小时内兽潮不发动、排队等待）；0 表示无 */
+    var restartProtectionUntilAt: Long = 0L
 ) {
     fun beast(type: BeastType): BeastState =
         beasts.firstOrNull { it.type == type } ?: BeastState(type).also { beasts.add(it) }

@@ -157,6 +157,8 @@ object DefenseClock {
         state.clockMaxDayIndex = curIdx
         state.calendarYear = yearOf(curIdx)
         state.calendarDay = dayOf(curIdx)
+        // v5.0 历史最高大殿只升不降
+        state.historicalMaxHall = maxOf(state.historicalMaxHall, GameConfig.townHallLevel(state))
 
         // ---- 经营产出（v2.0 废双通道）：游戏日不再额外发产出，
         // 自然产出只走 EconomyEngine 实时通道（离线照常、封顶仓库/暂存）。
@@ -219,7 +221,44 @@ object DefenseClock {
      * 今天正逢节日未打则触发时刻即当前累计时刻，sync 会立即排队发动。
      * 返回是否刚完成迁移。
      */
+    /**
+     * v5.0 兽潮日迁移：旧节日日（元宵5/清明10/端午15/七夕19/中元23/中秋28/重阳33/
+     * 冬至39/除夕45）映射到新日（4/8/13/17/31/35/40/22/45），已守住/队列/进行中/
+     * 锁定键同步改写，避免旧键在新日历下失效或重复发动。普通兽潮（26 日）为新增，
+     * 当前日期已越过 26 日的旧档视为已过去（标记已守住不补打）。
+     * 幂等：新键日不在旧日集合中（45 除夕不变），重复调用无副作用。
+     */
+    private val OLD_TO_NEW_DAY = mapOf(
+        5 to 4, 10 to 8, 15 to 13, 19 to 17, 23 to 31, 28 to 35, 33 to 40, 39 to 22
+    )
+
+    private fun migrateFestivalDays(state: PlayerState) {
+        fun remap(key: Int): Int {
+            val newDay = OLD_TO_NEW_DAY[key % 100] ?: return key
+            return (key / 100) * 100 + newDay
+        }
+        state.defendedKeys = state.defendedKeys.map { remap(it) }.toMutableSet()
+        state.pendingDefenseKeys = state.pendingDefenseKeys.map { remap(it) }.distinct().toMutableList()
+        if (state.defenseInProgressKey != 0) {
+            state.defenseInProgressKey = remap(state.defenseInProgressKey)
+        }
+        if (state.lockedWaveKey != 0) state.lockedWaveKey = remap(state.lockedWaveKey)
+        if (state.lastDefendedKey != 0) state.lastDefendedKey = remap(state.lastDefendedKey)
+        if (state.omenPopupDismissedKey != 0) {
+            state.omenPopupDismissedKey = remap(state.omenPopupDismissedKey)
+        }
+        // 普通兽潮新增：已越过 26 日的年份标记已过去，不补打
+        val curIdx = if (state.clockOnlineMs >= 0L) dayIndexAt(state.clockOnlineMs)
+            else dayIndexOf(state.calendarYear, state.calendarDay)
+        for (year in 1..yearOf(curIdx)) {
+            val k = defendedKey(year, 26)
+            if (dayIndexOf(year, 26) < curIdx && k !in state.pendingDefenseKeys &&
+                k != state.defenseInProgressKey) state.defendedKeys.add(k)
+        }
+    }
+
     private fun ensureMigrated(state: PlayerState): Boolean {
+        migrateFestivalDays(state)
         if (state.clockOnlineMs >= 0L) {
             // v2.0 尺度迁移：旧档累计在线按 6 小时/日计，等比换算到 2 小时/日，
             // 保持当前天序号与当天进度比例不变（不跳日、不补排兽潮）。

@@ -12,7 +12,7 @@ import org.junit.Test
 
 /**
  * 双轨时钟（v2.0，EconomyEngine 部分）：建造/研究/训练走真实时间离线运行，
- * 自然产出统一实时通道离线照常结算（单次封顶 24 小时量、受仓库上限封顶）；
+ * 自然产出统一实时通道离线照常结算（v5.0 离线采集封顶 12 小时、受仓库上限封顶）；
  * 只有兽潮农历时钟前台推进（DefenseClockTest）。
  */
 class EconomyPauseTest {
@@ -47,7 +47,7 @@ class EconomyPauseTest {
         val foxLevel = fox.level
 
         // 切后台落盘 -> 离线 10 天 -> 打开游戏：计时全部到期完成，
-        // 产出按单次封顶 24 小时量结算（受仓库上限封顶）
+        // 产出按离线封顶 12 小时量结算（受仓库上限封顶）
         EconomyEngine.onPause(s, t0)
         val reopen = t0 + 10 * dayMs
         EconomyEngine.onResume(s, reopen)
@@ -58,9 +58,9 @@ class EconomyPauseTest {
         assertEquals(foxBefore + 1, fox.count)
         assertEquals(foxLevel + 1, fox.level)
         val cap = GameConfig.storageCap(s)
-        assertEquals(minOf(perHour.jade * 24, cap.jade), s.resources.jade)
-        assertEquals(minOf(perHour.wood * 24, cap.wood), s.resources.wood)
-        assertEquals(minOf(perHour.dew * 24, cap.dew), s.resources.dew)
+        assertEquals(minOf(perHour.jade * 12, cap.jade), s.resources.jade)
+        assertEquals(minOf(perHour.wood * 12, cap.wood), s.resources.wood)
+        assertEquals(minOf(perHour.dew * 12, cap.dew), s.resources.dew)
     }
 
     @Test

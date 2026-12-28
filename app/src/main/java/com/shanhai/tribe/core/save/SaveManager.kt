@@ -158,6 +158,12 @@ object SaveManager {
         // fix8：保护盾 / 产出暂存镜像（枚举一律按 name 存取，新枚举名自动兼容）
         o.put("shieldUntilAt", s.shieldUntilAt)
         o.put("producerStored", putResources(s.producerStored))
+        // fix14 v5.0：战役每日重复计数 / 兽潮首胜 / 历史最高大殿 / 重开保护
+        o.put("campaignDailyDate", s.campaignDailyDate)
+        o.put("campaignRepeatToday", s.campaignRepeatToday)
+        o.put("waveFirstWinFestivals", JSONArray(s.waveFirstWinFestivals.toList()))
+        o.put("historicalMaxHall", s.historicalMaxHall)
+        o.put("restartProtectionUntilAt", s.restartProtectionUntilAt)
         return o
     }
 
@@ -249,7 +255,7 @@ object SaveManager {
                 if (s.beasts.any { it.type == bType }) continue // 重复条目只保留第一条
                 s.beasts.add(BeastState(
                     type = bType,
-                    level = b.optInt("level", 1).coerceIn(1, 10),
+                    level = b.optInt("level", 1).coerceIn(1, 15), // v5.0 异兽最高 15 级
                     stars = b.optInt("stars", 1).coerceIn(1, 5),
                     count = b.optInt("count", 0).coerceAtLeast(0),
                     upgradeStartAt = b.optLong("upgradeStartAt", 0L),
@@ -337,6 +343,12 @@ object SaveManager {
         // fix8：保护盾 / 产出暂存镜像，旧档缺失取默认值（无盾 / 暂存 0）
         s.shieldUntilAt = o.optLong("shieldUntilAt", 0L)
         s.producerStored = getResources(o.optJSONObject("producerStored"))
+        // fix14 v5.0 新字段，旧档缺失取默认值
+        s.campaignDailyDate = o.optString("campaignDailyDate", "")
+        s.campaignRepeatToday = o.optInt("campaignRepeatToday", 0).coerceAtLeast(0)
+        s.waveFirstWinFestivals = getStringList(o.optJSONArray("waveFirstWinFestivals")).toMutableSet()
+        s.historicalMaxHall = o.optInt("historicalMaxHall", 1).coerceIn(1, 15)
+        s.restartProtectionUntilAt = o.optLong("restartProtectionUntilAt", 0L)
         // uid 防撞：nextUid 必须大于所有已有建筑/障碍物 uid
         val maxUid = (s.buildings.map { it.uid } + s.obstacles.map { it.uid }).maxOrNull() ?: 0
         if (s.nextUid <= maxUid) s.nextUid = maxUid + 1
