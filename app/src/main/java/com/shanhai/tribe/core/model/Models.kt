@@ -1,43 +1,42 @@
 package com.shanhai.tribe.core.model
 
-/** 资源类型：灵木(建造) / 灵露(练兵养成) / 灵玉(高阶材料) / 仙晶(硬通货：加速/保护符/装饰，v2.0 拆分) */
+/** 资源类型：灵木(建造) / 灵露(练兵养成) / 灵玉(高阶材料)。fix12 删除仙晶，加速改收对应耗材×10 */
 enum class ResourceType(val label: String) {
-    JADE("灵玉"), WOOD("灵木"), DEW("灵露"), CRYSTAL("仙晶")
+    JADE("灵玉"), WOOD("灵木"), DEW("灵露")
 }
 
 data class Resources(
     val jade: Int = 0,
     val wood: Int = 0,
-    val dew: Int = 0,
-    /** 仙晶：纯硬通货（加速/保护符/装饰），不占仓库容量、不被掠夺（v2.0） */
-    val crystal: Int = 0
+    val dew: Int = 0
 ) {
     operator fun plus(o: Resources) =
-        Resources(jade + o.jade, wood + o.wood, dew + o.dew, crystal + o.crystal)
+        Resources(jade + o.jade, wood + o.wood, dew + o.dew)
     operator fun minus(o: Resources) =
-        Resources(jade - o.jade, wood - o.wood, dew - o.dew, crystal - o.crystal)
+        Resources(jade - o.jade, wood - o.wood, dew - o.dew)
     operator fun times(k: Float) =
-        Resources((jade * k).toInt(), (wood * k).toInt(), (dew * k).toInt(), (crystal * k).toInt())
+        Resources((jade * k).toInt(), (wood * k).toInt(), (dew * k).toInt())
+    /** 整数倍（fix12 加速耗材×10，精确不截断） */
+    operator fun times(k: Int) =
+        Resources(jade * k, wood * k, dew * k)
 
     fun get(t: ResourceType) = when (t) {
         ResourceType.JADE -> jade
         ResourceType.WOOD -> wood
         ResourceType.DEW -> dew
-        ResourceType.CRYSTAL -> crystal
     }
 
     fun with(t: ResourceType, v: Int) = when (t) {
         ResourceType.JADE -> copy(jade = v)
         ResourceType.WOOD -> copy(wood = v)
         ResourceType.DEW -> copy(dew = v)
-        ResourceType.CRYSTAL -> copy(crystal = v)
     }
 
     fun canAfford(c: Resources) =
-        jade >= c.jade && wood >= c.wood && dew >= c.dew && crystal >= c.crystal
+        jade >= c.jade && wood >= c.wood && dew >= c.dew
 
     fun capAt(cap: Resources) =
-        Resources(minOf(jade, cap.jade), minOf(wood, cap.wood), minOf(dew, cap.dew), crystal)
+        Resources(minOf(jade, cap.jade), minOf(wood, cap.wood), minOf(dew, cap.dew))
 
     /**
      * 只封顶增量、不没收超容量存量（fix8）：当前已超容量（如初始灵玉
@@ -50,8 +49,7 @@ data class Resources(
         return Resources(
             one(jade, gain.jade, cap.jade),
             one(wood, gain.wood, cap.wood),
-            one(dew, gain.dew, cap.dew),
-            crystal + gain.crystal
+            one(dew, gain.dew, cap.dew)
         )
     }
 

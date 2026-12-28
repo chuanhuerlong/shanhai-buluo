@@ -263,23 +263,12 @@ object DefenseConfig {
     fun waveBudget(state: PlayerState, festival: Festival, year: Int = state.calendarYear): Float =
         effectiveBasePower(state) * festival.pressure * yearCoefficient(year)
 
-    /**
-     * 守住奖励（v2.0 对齐木4:露2:玉1）：木=预算×1.60 / 露=预算×0.85 / 玉=预算×0.40；
-     * 中元/除夕首次守住额外仙晶 50/100（[firstClear] 由结算层判定）。
-     */
-    fun waveReward(budget: Float, festival: Festival? = null, firstClear: Boolean = false): Resources {
-        val crystal = if (!firstClear) 0 else when (festival?.id) {
-            "zhongyuan" -> 50
-            "chuxi" -> 100
-            else -> 0
-        }
-        return Resources(
-            jade = (budget * 0.40f).roundToInt(),
-            wood = (budget * 1.60f).roundToInt(),
-            dew = (budget * 0.85f).roundToInt(),
-            crystal = crystal
-        )
-    }
+    /** 守住奖励（v2.0 对齐木4:露2:玉1）：木=预算×1.60 / 露=预算×0.85 / 玉=预算×0.40。fix12 删仙晶首守奖励 */
+    fun waveReward(budget: Float): Resources = Resources(
+        jade = (budget * 0.40f).roundToInt(),
+        wood = (budget * 1.60f).roundToInt(),
+        dew = (budget * 0.85f).roundToInt()
+    )
 
     // ---------------- 兽潮生成 ----------------
 
@@ -368,7 +357,7 @@ object DefenseConfig {
 
     /** 资源每种保留 20%（向下取整） */
     fun retainedResources(r: Resources): Resources =
-        Resources(r.jade / 5, r.wood / 5, r.dew / 5, r.crystal / 5)
+        Resources(r.jade / 5, r.wood / 5, r.dew / 5)
 
     /** 建筑随机保留座数：20% 四舍五入，至少 1 座（无建筑时 0） */
     fun retainedBuildingCount(total: Int): Int =

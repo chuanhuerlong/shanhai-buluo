@@ -25,6 +25,7 @@ import com.shanhai.tribe.core.model.BuildingType
 import com.shanhai.tribe.core.model.PlayerState
 import com.shanhai.tribe.core.model.Resources
 import com.shanhai.tribe.core.save.SaveManager
+import com.shanhai.tribe.ui.component.gapStr
 
 enum class Screen { BASE, CAMPAIGN, TASKS, BATTLE, DEFENSE }
 
@@ -540,11 +541,13 @@ class GameStore(private val context: Context) {
     }
 
     fun accelerateBuild(uid: Int) {
+        val b = state.buildings.firstOrNull { it.uid == uid }
         if (EconomyEngine.accelerateBuild(state, uid, System.currentTimeMillis())) {
             Audio.manager.play(SoundId.UPGRADE)
             showToast("加速完成，建造/升级已结束")
-        } else {
-            showToast("仙晶不足，无法加速（仙晶来自成就/首通/兽潮里程碑）")
+        } else if (b != null) {
+            val cost = EconomyEngine.buildAccelerateCost(state, b)
+            showToast("资源不足，无法加速：还差${gapStr(state.resources, cost)}（加速需该次耗材×10）")
         }
     }
 
@@ -598,14 +601,15 @@ class GameStore(private val context: Context) {
         }
     }
 
-    /** 加速训练（fix9）：整个队列立即完成，费用按剩余总时长阶梯计价 */
+    /** 加速训练（fix9 整队完成）：费用=队列全部训练耗材（灵露）合计×10（fix12） */
     fun accelerateTrain() {
         if (EconomyEngine.accelerateTraining(state, 0, System.currentTimeMillis())) {
             Audio.manager.play(SoundId.TRAIN)
             showToast("加速完成，整个训练队列已入营")
             saveNow()
         } else {
-            showToast("仙晶不足，无法加速（仙晶来自成就/首通/兽潮里程碑）")
+            val cost = EconomyEngine.trainingQueueAccelerateCost(state)
+            showToast("灵露不足，无法加速：还差${gapStr(state.resources, cost)}（加速需整队耗材×10）")
         }
     }
 
@@ -657,7 +661,8 @@ class GameStore(private val context: Context) {
             Audio.manager.play(SoundId.UPGRADE)
             showToast("加速完成，升级已结束")
         } else {
-            showToast("仙晶不足，无法加速（仙晶来自成就/首通/兽潮里程碑）")
+            val cost = EconomyEngine.beastAccelerateCost(state, type)
+            showToast("资源不足，无法加速：还差${gapStr(state.resources, cost)}（加速需该次耗材×10）")
         }
     }
 
@@ -719,7 +724,7 @@ class GameStore(private val context: Context) {
 
     fun claimTask(id: String) {
         val r = EconomyEngine.claimTask(state, id)
-        if (r.jade > 0 || r.wood > 0 || r.dew > 0 || r.crystal > 0) {
+        if (r.jade > 0 || r.wood > 0 || r.dew > 0) {
             Audio.manager.play(SoundId.COLLECT)
             showToast("领取奖励：${resStr(r)}")
         }
@@ -730,5 +735,4 @@ fun resStr(r: Resources) = buildString {
     if (r.jade > 0) append("灵玉${r.jade} ")
     if (r.wood > 0) append("灵木${r.wood} ")
     if (r.dew > 0) append("灵露${r.dew} ")
-    if (r.crystal > 0) append("仙晶${r.crystal}")
 }.trim()

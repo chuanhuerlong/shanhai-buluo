@@ -33,7 +33,6 @@ fun resourceColor(t: ResourceType) = when (t) {
     ResourceType.JADE -> C.JADE
     ResourceType.WOOD -> C.WOOD
     ResourceType.DEW -> C.DEW
-    ResourceType.CRYSTAL -> C.GOLD
 }
 
 fun beastColor(t: BeastType) = when (t) {

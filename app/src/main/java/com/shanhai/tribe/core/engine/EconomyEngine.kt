@@ -50,7 +50,6 @@ object EconomyEngine {
                 com.shanhai.tribe.core.model.ResourceType.JADE -> jade += perHour
                 com.shanhai.tribe.core.model.ResourceType.WOOD -> wood += perHour
                 com.shanhai.tribe.core.model.ResourceType.DEW -> dew += perHour
-                com.shanhai.tribe.core.model.ResourceType.CRYSTAL -> {} // 仙晶不自然产出
                 null -> {}
             }
         }
@@ -437,54 +436,42 @@ object EconomyEngine {
         return true
     }
 
-    // ---------------- 加速 ----------------
+    // ---------------- 加速（fix12：删仙晶，收对应耗材×10） ----------------
 
-    /** 加速花费（v2.0 仙晶）：剩余时间每满 1 分钟收 1 仙晶，至少 1 仙晶 */
-    fun accelerateCost(remainingMs: Long): Resources =
-        Resources(crystal = ((remainingMs / 60_000L).toInt().coerceAtLeast(1)) * GameConfig.ACCEL_CRYSTAL_PER_MINUTE)
+    /**
+     * 建筑建造/升级加速费用 = 该次建造/升级耗材 × [GameConfig.ACCEL_COST_MULTIPLIER]。
+     * 建造中（level=0）按建造耗材，升级中按该次升级耗材（灵韵光环折扣口径与扣费一致）。
+     */
+    fun buildAccelerateCost(state: PlayerState, b: BuildingState): Resources =
+        (if (b.level <= 0) buildCost(b.type) else upgradeCost(state, b)) * GameConfig.ACCEL_COST_MULTIPLIER
 
     fun accelerateBuild(state: PlayerState, uid: Int, now: Long): Boolean {
         val b = state.buildings.firstOrNull { it.uid == uid } ?: return false
         if (b.buildStartAt <= 0L) return false
         val remaining = (b.buildDurationMs - (now - b.buildStartAt)).coerceAtLeast(0L)
-        val cost = accelerateCost(remaining)
+        val cost = buildAccelerateCost(state, b)
         if (!TestMode.canAfford(state, cost)) return false
         TestMode.spend(state, cost)
         completeBuilds(state, now + remaining + 1)
         return true
     }
 
-    /**
-     * 训练队列整体加速费用（fix9 阶梯，v2.0 改收仙晶）：按队列剩余总时长阶梯计价（仙晶），
-     * 时长越长每分钟单价越低：0~5 分钟 2 玉/分，5~30 分钟 1 玉/分，
-     * 30~120 分钟 0.5 玉/分，120 分钟以上 0.25 玉/分；不足 1 分钟按 1 分钟，
-     * 总价向上取整、至少 1 仙晶。例：5 分=10，30 分=35，120 分=80，240 分=110。
-     */
-    fun trainingQueueAccelerateCost(remainingMs: Long): Resources {
-        val minutes = Math.ceil(remainingMs.coerceAtLeast(0L) / 60_000.0).coerceAtLeast(1.0)
-        var cost = 0.0
-        var left = minutes
-        for ((span, rate) in listOf(5.0 to 2.0, 25.0 to 1.0, 90.0 to 0.5, Double.MAX_VALUE to 0.25)) {
-            val take = minOf(left, span)
-            cost += take * rate
-            left -= take
-            if (left <= 0) break
-        }
-        return Resources(crystal = Math.ceil(cost).toInt().coerceAtLeast(1))
-    }
+    /** 训练整队加速费用 = 队列全部训练耗材（灵露）合计 × [GameConfig.ACCEL_COST_MULTIPLIER] */
+    fun trainingQueueAccelerateCost(state: PlayerState): Resources =
+        Resources(dew = state.trainingQueue.sumOf { GameConfig.beastConfig(it.type).trainDew } *
+            GameConfig.ACCEL_COST_MULTIPLIER)
 
     /** 队列剩余总时长(ms)：队尾完成时刻 - now（空队列为 0） */
     fun trainingQueueRemainingMs(state: PlayerState, now: Long): Long =
         ((state.trainingQueue.maxOfOrNull { it.finishAt } ?: now) - now).coerceAtLeast(0L)
 
     /**
-     * 加速训练（fix9）：整个队列立即完成，全部入营；
-     * 费用按剩余总时长阶梯计价（见 [trainingQueueAccelerateCost]）。
-     * index 参数保留兼容旧调用，不再区分队首。
+     * 加速训练（fix9 整队完成）：整个队列立即完成，全部入营；
+     * 费用见 [trainingQueueAccelerateCost]。index 参数保留兼容旧调用，不再区分队首。
      */
     fun accelerateTraining(state: PlayerState, index: Int, now: Long): Boolean {
         if (state.trainingQueue.isEmpty()) return false
-        val cost = trainingQueueAccelerateCost(trainingQueueRemainingMs(state, now))
+        val cost = trainingQueueAccelerateCost(state)
         if (!TestMode.canAfford(state, cost)) return false
         TestMode.spend(state, cost)
         // v2.0 预队列：加速完成但营容量装不下的留在队列（已到期，营空位后自动入营）
@@ -504,11 +491,19 @@ object EconomyEngine {
         return true
     }
 
+    /** 异兽升级/进化加速费用 = 该次升级/进化耗材 × [GameConfig.ACCEL_COST_MULTIPLIER] */
+    fun beastAccelerateCost(state: PlayerState, type: BeastType): Resources {
+        val bs = state.beast(type)
+        val base = if (bs.evolving) GameConfig.evolutionCost(bs.stars)
+            else GameConfig.beastUpgradeCost(bs.level)
+        return base * GameConfig.ACCEL_COST_MULTIPLIER
+    }
+
     fun accelerateBeastUpgrade(state: PlayerState, type: BeastType, now: Long): Boolean {
         val bs = state.beasts.firstOrNull { it.type == type } ?: return false
         if (bs.upgradeStartAt <= 0L) return false
         val remaining = (bs.upgradeDurationMs - (now - bs.upgradeStartAt)).coerceAtLeast(0L)
-        val cost = accelerateCost(remaining)
+        val cost = beastAccelerateCost(state, type)
         if (!TestMode.canAfford(state, cost)) return false
         TestMode.spend(state, cost)
         completeBeastUpgrades(state, now + remaining + 1)

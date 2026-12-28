@@ -86,7 +86,7 @@ object SaveManager {
 
     // ---------------- 序列化 ----------------
 
-    private fun toJson(s: PlayerState): JSONObject {
+    fun toJson(s: PlayerState): JSONObject {
         val o = JSONObject()
         o.put("version", SAVE_VERSION)
         o.put("resources", putResources(s.resources))
@@ -161,7 +161,7 @@ object SaveManager {
         return o
     }
 
-    private fun fromJson(o: JSONObject): PlayerState {
+    fun fromJson(o: JSONObject): PlayerState {
         val s = PlayerState()
         migrate(o)
         s.resources = getResources(o.optJSONObject("resources"))
@@ -350,12 +350,13 @@ object SaveManager {
     }
 
     private fun putResources(r: Resources) = JSONObject().apply {
-        put("jade", r.jade); put("wood", r.wood); put("dew", r.dew); put("crystal", r.crystal)
+        put("jade", r.jade); put("wood", r.wood); put("dew", r.dew)
     }
 
     private fun getResources(o: JSONObject?): Resources {
         if (o == null) return Resources.ZERO
-        return Resources(o.optInt("jade", 0), o.optInt("wood", 0), o.optInt("dew", 0), o.optInt("crystal", 0))
+        // fix12 删仙晶：旧档 crystal 字段直接忽略，不崩
+        return Resources(o.optInt("jade", 0), o.optInt("wood", 0), o.optInt("dew", 0))
     }
 
     private fun getIntList(a: JSONArray?): List<Int> {

@@ -44,6 +44,7 @@ import com.shanhai.tribe.ui.component.UiBarKind
 import com.shanhai.tribe.ui.component.UiBtnStyle
 import com.shanhai.tribe.ui.component.UiButton
 import com.shanhai.tribe.ui.component.UiPanel
+import com.shanhai.tribe.ui.component.costStr
 import com.shanhai.tribe.ui.component.gapStr
 import com.shanhai.tribe.ui.component.uiTextStyle
 import com.shanhai.tribe.ui.theme.C
@@ -208,12 +209,14 @@ private fun BuildingUpgradeFooter(store: GameStore, b: BuildingState) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("施工中… 剩余 ${leftMs / 1000}s", color = C.GOLD, fontSize = fs(13f), lineHeight = fs(15f), maxLines = 1,
                     modifier = Modifier.weight(1f))
-                val acc = EconomyEngine.accelerateCost(leftMs)
+                // fix12：加速显示该次建造/升级耗材×10，不足时点击出对应资源提示（不禁用）
+                val acc = EconomyEngine.buildAccelerateCost(store.state, b)
+                val accLabel = "加速 ${costStr(acc)}"
                 UiButton(
-                    "加速 仙晶${acc.crystal}", UiBtnStyle.PRIMARY,
-                    enabled = TestMode.canAfford(store.state, acc),
+                    accLabel, UiBtnStyle.PRIMARY,
                     onClick = { store.accelerateBuild(b.uid) },
-                    width = ds(150f), height = ds(40f), exactHeight = true, fontSize = fs(14f)
+                    width = ds(210f), height = ds(40f), exactHeight = true,
+                    fontSize = fs(if (accLabel.length > 14) 11f else 14f)
                 )
             }
         }

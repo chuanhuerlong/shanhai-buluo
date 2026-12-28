@@ -203,7 +203,7 @@ class GridBattleTest {
         assertEquals(base + bonus, r.reward)
         assertEquals(bonus, r.hallBonus)
         assertEquals(4, r.lootEntries.size)
-        assertEquals(before + base + bonus + Resources(crystal = 10), player.resources) // +战役首通仙晶10
+        assertEquals(before + base + bonus, player.resources) // fix12 删仙晶首通奖励
     }
 
     @Test

@@ -16,7 +16,7 @@ import kotlin.math.abs
 class Fix11Test {
 
     private fun rich() = SaveManager.newGame().also {
-        it.resources = Resources(jade = 10_000_000, wood = 10_000_000, dew = 10_000_000, crystal = 10_000)
+        it.resources = Resources(jade = 10_000_000, wood = 10_000_000, dew = 10_000_000)
     }
 
     @Test
@@ -122,14 +122,9 @@ class Fix11Test {
     }
 
     @Test
-    fun currency_split_crystal_accelerate() {
-        val cost = EconomyEngine.accelerateCost(10L * 60_000L)
-        assertEquals(10, cost.crystal)
-        assertEquals(0, cost.jade)
-        // 仙晶无仓库上限、不可掠夺
-        val capped = Resources(jade = 99999, wood = 99999, dew = 99999, crystal = 777)
-            .addCapped(Resources(crystal = 5), Resources(jade = 100, wood = 100, dew = 100))
-        assertEquals(782, capped.crystal)
+    fun accelerate_multiplier_constant() {
+        // fix12 删仙晶：加速统一收对应耗材×10（细则见 Fix12Test）
+        assertEquals(10, GameConfig.ACCEL_COST_MULTIPLIER)
         assertEquals(Resources.ZERO, GameConfig.resourceLoot(BuildingType.JADE_MINE, 1)
             .copy(jade = 0, wood = 0, dew = 0))
     }
@@ -180,14 +175,9 @@ class Fix11Test {
 
     @Test
     fun active_acquisition_calibration() {
-        // 兽潮奖励系数 木1.60/露0.85/玉0.40 + 首通仙晶
+        // 兽潮奖励系数 木1.60/露0.85/玉0.40（fix12 删首守仙晶）
         val r = DefenseConfig.waveReward(1000f)
         assertEquals(1600, r.wood); assertEquals(850, r.dew); assertEquals(400, r.jade)
-        val zhongyuan = DefenseConfig.FESTIVALS.first { it.id == "zhongyuan" }
-        val chuxi = DefenseConfig.FESTIVALS.first { it.id == "chuxi" }
-        assertEquals(50, DefenseConfig.waveReward(1000f, zhongyuan, firstClear = true).crystal)
-        assertEquals(100, DefenseConfig.waveReward(1000f, chuxi, firstClear = true).crystal)
-        assertEquals(0, DefenseConfig.waveReward(1000f, zhongyuan, firstClear = false).crystal)
         // 战役掠夺 = 小时产出×8，大殿 +40%
         assertEquals(8f, GameConfig.BATTLE_RESOURCE_HOURS, 0.001f)
         assertEquals(0.4f, GameConfig.BATTLE_HALL_LOOT_BONUS, 0.001f)
@@ -299,7 +289,7 @@ class Fix11Test {
     @Test
     fun breakpoint_protection_limit_then_restart() {
         val s = rich()
-        s.resources = Resources(jade = 1000, wood = 500, dew = 200, crystal = 100)
+        s.resources = Resources(jade = 1000, wood = 500, dew = 200)
         // 前 3 次中断：暂停保留、重新排队、不重开
         repeat(3) { i ->
             s.defenseInProgressKey = 123
@@ -311,11 +301,12 @@ class Fix11Test {
             assertEquals(1000, s.resources.jade) // 资源未动
             s.pendingDefenseKeys.remove(123)
         }
-        // 第 4 次：保护用尽，判负重开保留 20%（含仙晶）
+        // 第 4 次：保护用尽，判负重开保留 20%
         s.defenseInProgressKey = 123
         val r = DefenseFlow.checkAbandonedDefense(s, seed = 1L)!!
         assertEquals(200, r.restartState.resources.jade)
-        assertEquals(20, r.restartState.resources.crystal)
+        assertEquals(100, r.restartState.resources.wood)
+        assertEquals(40, r.restartState.resources.dew)
         assertEquals(1, r.restartState.buildings.first { it.type == BuildingType.TOWN_HALL }.level)
     }
 

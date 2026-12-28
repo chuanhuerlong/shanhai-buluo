@@ -287,7 +287,7 @@ class BalanceConfigTest {
             BuildingType.TOWN_HALL to 1, BuildingType.BEAST_NEST to 2,
             BuildingType.BEAST_CAMP to 5, BuildingType.ALTAR to 1
         )
-        s.resources = s.resources.copy(crystal = 9999) // v2.0 加速收仙晶
+        // fix12：加速收整队训练耗材（灵露）×10，stateWith 资源充足
         val now = 1_000_000L
         assertTrue(EconomyEngine.startTrainBatch(
             s, listOf(BeastType.NINE_TAIL_FOX, BeastType.QIONGQI, BeastType.NINE_TAIL_FOX), now))

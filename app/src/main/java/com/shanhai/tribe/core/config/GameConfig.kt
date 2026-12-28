@@ -50,8 +50,8 @@ object GameConfig {
      */
     const val TILE_ART_H = TILE_H / (216f / 384f)
     const val TILE_ART_DY = -(230f / 384f - 0.5f) * TILE_ART_H
-    /** 加速花费：仙晶（v2.0 与灵玉解耦），剩余每满 1 分钟收 1 仙晶，至少 1 */
-    const val ACCEL_CRYSTAL_PER_MINUTE = 1
+    /** 加速花费倍数（fix12 删仙晶）：加速收该次建造/升级/训练/进化耗材的 10 倍 */
+    const val ACCEL_COST_MULTIPLIER = 10
     /** 分支切换（v2.0）：耗灵木 10000 + 12 小时冷却，首次选择免费 */
     const val BRANCH_SWITCH_WOOD = 10_000
     const val BRANCH_SWITCH_COOLDOWN_MS = 12L * 3600 * 1000
@@ -702,7 +702,6 @@ object GameConfig {
                 ResourceType.JADE -> cap.copy(jade = cap.jade + each)
                 ResourceType.WOOD -> cap.copy(wood = cap.wood + each)
                 ResourceType.DEW -> cap.copy(dew = cap.dew + each)
-                ResourceType.CRYSTAL -> cap // 仙晶无仓库上限
                 null -> cap
             }
         }
@@ -720,7 +719,6 @@ object GameConfig {
                 ResourceType.JADE -> cap.copy(jade = cap.jade + each)
                 ResourceType.WOOD -> cap.copy(wood = cap.wood + each)
                 ResourceType.DEW -> cap.copy(dew = cap.dew + each)
-                ResourceType.CRYSTAL -> cap // 仙晶无仓库上限
                 null -> cap
             }
         }
@@ -1088,7 +1086,6 @@ object GameConfig {
             ResourceType.JADE -> Resources(jade = amount)
             ResourceType.WOOD -> Resources(wood = amount)
             ResourceType.DEW -> Resources(dew = amount)
-            ResourceType.CRYSTAL -> Resources.ZERO // 仙晶不可掠夺
             null -> Resources.ZERO
         }
     }
@@ -1157,19 +1154,19 @@ object GameConfig {
     private fun cleared(s: PlayerState) = s.levelStars.count { it.value > 0 }
 
     val ACHIEVEMENTS: List<AchievementDef> = listOf(
-        AchievementDef("first_win", "首战告捷", "赢得第一场战斗", Resources(100, 0, 0, crystal = 20)) { it.winsTotal >= 1 },
+        AchievementDef("first_win", "首战告捷", "赢得第一场战斗", Resources(100, 0, 0)) { it.winsTotal >= 1 },
         AchievementDef("win_10", "百战勇士", "累计胜利 10 场", Resources(500, 0, 0)) { it.winsTotal >= 10 },
         AchievementDef("win_50", "百战不殆", "累计胜利 50 场", Resources(2000, 0, 500)) { it.winsTotal >= 50 },
         AchievementDef("three_star", "三星大师", "任意关卡获得三星", Resources(0, 0, 150)) { it.levelStars.values.any { s -> s >= 3 } },
         AchievementDef("all_three_star", "三星满贯", "全部关卡三星通关", Resources(5000, 0, 0)) { it.levelStars.size == 24 && it.levelStars.values.all { s -> s >= 3 } },
         AchievementDef("clear_10", "破关先锋", "通关 10 个关卡", Resources(600, 0, 0)) { cleared(it) >= 10 },
-        AchievementDef("clear_24", "一统山海", "通关全部 24 个关卡", Resources(3000, 0, 0, crystal = 200)) { cleared(it) >= 24 },
+        AchievementDef("clear_24", "一统山海", "通关全部 24 个关卡", Resources(3000, 0, 0)) { cleared(it) >= 24 },
         AchievementDef("jade_10k", "家财万贯", "累计获得灵玉 10000", Resources(0, 800, 0)) { it.earnedTotal.jade >= 10000 },
         AchievementDef("wood_5k", "木秀于林", "累计获得灵木 5000", Resources(800, 0, 0)) { it.earnedTotal.wood >= 5000 },
         AchievementDef("dew_3k", "灵泉涌流", "累计获得灵露 3000", Resources(800, 0, 0)) { it.earnedTotal.dew >= 3000 },
         AchievementDef("max_beast", "百兽之王", "任意异兽达到 10 级", Resources(0, 0, 400)) { maxBeastLevel(it) >= 10 },
         AchievementDef("first_evolve", "进化之路", "完成首次进化", Resources(400, 0, 0)) { it.evolutionsTotal >= 1 },
-        AchievementDef("five_star", "五星瑞兽", "任意异兽达到 5 星", Resources(1500, 0, 0, crystal = 100)) { maxBeastStars(it) >= 5 },
+        AchievementDef("five_star", "五星瑞兽", "任意异兽达到 5 星", Resources(1500, 0, 0)) { maxBeastStars(it) >= 5 },
         AchievementDef("defense_20", "铜墙铁壁", "防御建筑总等级达到 20", Resources(0, 600, 0)) { defenseTotalLevel(it) >= 20 },
         AchievementDef("upgrade_30", "建设达人", "累计升级建筑 30 次", Resources(1000, 0, 0)) { it.upgradesTotal >= 30 },
         AchievementDef("tasks_20", "勤劳致富", "累计完成每日任务 20 个", Resources(800, 0, 0)) { it.tasksDoneTotal >= 20 }

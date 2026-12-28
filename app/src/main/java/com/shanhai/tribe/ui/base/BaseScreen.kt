@@ -1,6 +1,10 @@
 package com.shanhai.tribe.ui.base
 
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -78,6 +82,7 @@ import com.shanhai.tribe.core.model.ObstacleState
 import com.shanhai.tribe.core.model.ObstacleType
 import com.shanhai.tribe.core.model.BuildingState
 import com.shanhai.tribe.core.model.BuildingType
+import com.shanhai.tribe.core.model.ResourceType
 import com.shanhai.tribe.core.model.Resources
 import com.shanhai.tribe.core.render.Camera
 import com.shanhai.tribe.core.render.Viewport
@@ -123,6 +128,8 @@ fun BaseScreen(store: GameStore) {
     val tm = rememberTextMeasurer()
     val context = LocalContext.current
     var buildPanelOpen by remember { mutableStateOf(false) }
+    /** 建造面板耗材筛选（null=全部；fix12 右侧竖长面板） */
+    var buildFilter by remember { mutableStateOf<ResourceType?>(null) }
     var chiefOpen by remember { mutableStateOf(false) }
     /** 选中/详情状态机：点建筑只选中，点「详情」按钮才打开二级页，点空白一并清除 */
     val selection = remember { BuildingSelection() }
@@ -140,9 +147,10 @@ fun BaseScreen(store: GameStore) {
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
-            // 左上：首领/等级/设置圆钮 + 计时器胶囊（农历日历，不显示兽潮倒计时）
-            Row(Modifier.align(Alignment.TopStart), verticalAlignment = Alignment.CenterVertically) {
+            // 左上：首领/等级/设置圆钮 + 匠人（fix12：圆钮右侧顶部小字，效果同计时器，无胶囊）
+            Row(Modifier.align(Alignment.TopStart), verticalAlignment = Alignment.Top) {
                 ChiefButton(store) { chiefOpen = true }
+                WorkerText(store, Modifier.offset(y = (-9).dp).padding(start = 10.dp))
             }
             // 计时器：贴屏幕顶边小字（无背景胶囊）
             TimerText(store, Modifier.align(Alignment.TopCenter).offset(y = (-9).dp))
@@ -162,9 +170,7 @@ fun BaseScreen(store: GameStore) {
                 ResourceCapsule("lingyu", "灵玉", s.resources.jade, cap.jade, prod.jade)
                 ResourceCapsule("lingmu", "灵木", s.resources.wood, cap.wood, prod.wood)
                 ResourceCapsule("linglu", "灵露", s.resources.dew, cap.dew, prod.dew)
-                // v2.0 仙晶（硬通货，无仓库上限）+ 匠人占用
-                ResourceCapsule("xianjing", "仙晶", s.resources.crystal, 0, 0)
-                ResourceCapsule("jiangren", "匠人", GameConfig.workersBusy(s), GameConfig.workerCap(s), 0)
+                // fix12：右上只剩三资源（删仙晶与匠人胶囊，匠人移左上顶部）
             }
             // 左下：战役大方钮
             BigSquareButton("战役", Modifier.align(Alignment.BottomStart)) { store.goto(Screen.CAMPAIGN) }
@@ -186,7 +192,7 @@ fun BaseScreen(store: GameStore) {
                 }
                 BigSquareButton("建造", Modifier) { buildPanelOpen = true }
             }
-            // 底部中央：放置/移动条、建筑信息、建造菜单（避开四角按钮）
+            // 底部中央：放置/移动条（避开四角按钮）；建造菜单改右侧竖长面板（fix12，见下）
             Box(
                 Modifier.align(Alignment.BottomCenter)
                     .padding(horizontal = 120.dp)
@@ -195,14 +201,24 @@ fun BaseScreen(store: GameStore) {
                 when {
                     store.place != null -> PlaceModeBar(store)
                     store.move != null -> MoveModeBar(store)
-                    buildPanelOpen -> BuildPanel(
-                        store,
-                        onPick = { type -> store.startPlace(type); buildPanelOpen = false },
-                        onPickPending = { index -> store.startPlacePending(index); buildPanelOpen = false },
-                        onClose = { buildPanelOpen = false }
-                    )
                 }
             }
+        }
+        // 建造面板（fix12）：右侧向左弹出竖长面板，约屏宽 22%，顶部「选择建筑」+筛选，列表式条目
+        AnimatedVisibility(
+            visible = buildPanelOpen && store.place == null && store.move == null,
+            enter = slideInHorizontally(tween(220)) { it },
+            exit = slideOutHorizontally(tween(180)) { it },
+            modifier = Modifier.align(Alignment.CenterEnd)
+        ) {
+            BuildSidePanel(
+                store,
+                filter = buildFilter,
+                onFilterChange = { buildFilter = it },
+                onPick = { type -> store.startPlace(type); buildPanelOpen = false },
+                onPickPending = { index -> store.startPlacePending(index); buildPanelOpen = false },
+                onClose = { buildPanelOpen = false }
+            )
         }
         // 异兽建筑二级页（异兽巢训练 / 升灵台升级 / 兽营存放）
         if (beastBuilding != null && store.place == null && store.move == null) {
@@ -259,6 +275,18 @@ private fun TimerText(store: GameStore, modifier: Modifier = Modifier) {
         DefenseConfig.dateLabel(s.calendarYear, s.calendarDay),
         style = uiTextStyle(11.sp, C.GOLD, true),
         modifier = modifier.padding(top = 1.dp)
+    )
+}
+
+/** 匠人占用（fix12：首领圆钮右侧顶部小字，与计时器同款，无胶囊） */
+@Composable
+private fun WorkerText(store: GameStore, modifier: Modifier = Modifier) {
+    store.frame
+    val s = store.state
+    Text(
+        "匠人 ${GameConfig.workersBusy(s)}/${GameConfig.workerCap(s)}",
+        style = uiTextStyle(11.sp, C.GOLD, true),
+        modifier = modifier.padding(top = 1.dp), maxLines = 1
     )
 }
 
@@ -319,7 +347,7 @@ private fun ResourceCapsule(iconId: String, name: String, value: Int, cap: Int, 
             ResIcon(iconId, name, size = 20.dp)
             Spacer(Modifier.width(6.dp))
             Column {
-                Text(if (TestMode.enabled && name != "匠人") "$name ∞" else if (cap > 0) "$name $value/$cap" else "$name $value", style = uiTextStyle(14.sp, C.TEXT, true), maxLines = 1, softWrap = false)
+                Text(if (TestMode.enabled) "$name ∞" else if (cap > 0) "$name $value/$cap" else "$name $value", style = uiTextStyle(14.sp, C.TEXT, true), maxLines = 1, softWrap = false)
                 if (perHour > 0) Text("+$perHour/时", color = C.TEXT_DIM, fontSize = 9.sp, maxLines = 1)
             }
         }
@@ -366,7 +394,7 @@ private fun ChiefPanel(store: GameStore, onClose: () -> Unit) {
             Text("大殿等级 Lv.${GameConfig.townHallLevel(s)}　兽营人口 ${GameConfig.campBeastTotal(s)}/${GameConfig.campCapacity(s)}（${GameConfig.campBeastCount(s)} 只）",
                 color = C.TEXT, fontSize = 14.sp)
             Text("防守胜场 ${s.defenseWinsTotal}　战役胜利 ${s.winsTotal}", color = C.TEXT_DIM, fontSize = 13.sp)
-            Text("匠人 ${GameConfig.workersBusy(s)}/${GameConfig.workerCap(s)} 施工中　仙晶 ${s.resources.crystal}　断点保护已用 ${s.defenseBreakpointsUsed}/3",
+            Text("匠人 ${GameConfig.workersBusy(s)}/${GameConfig.workerCap(s)} 施工中　断点保护已用 ${s.defenseBreakpointsUsed}/3",
                 color = C.TEXT_DIM, fontSize = 13.sp)
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -958,136 +986,215 @@ private fun MoveModeBar(store: GameStore) {
     }
 }
 
-// ---------------- 建造菜单（底部横排建筑卡） ----------------
+// ---------------- 建造面板（fix12：右侧竖长面板 + 耗材筛选） ----------------
 
+/**
+ * 右侧向左弹出的竖长建造面板（约屏宽 22%）：顶部「选择建筑」+筛选按钮，
+ * 列表式条目（缩略图/建筑名称/数量/耗材）；筛选浮窗在面板左侧，
+ * 按建造耗材类型分类（全部/灵玉/灵木/灵露，耗材含该资源即归入该类）。
+ * 建造选择/放置/待放置逻辑与旧底部菜单一致（onPick/onPickPending）。
+ */
 @Composable
-private fun BuildPanel(
+private fun BuildSidePanel(
     store: GameStore,
+    filter: ResourceType?,
+    onFilterChange: (ResourceType?) -> Unit,
     onPick: (BuildingType) -> Unit,
     onPickPending: (Int) -> Unit,
     onClose: () -> Unit
 ) {
-    // 订阅帧计数：资源随产出变化，卡片可负担状态需刷新
+    // 订阅帧计数：资源随产出变化，条目可负担状态需刷新
     store.frame
     val s = store.state
     val hallLv = GameConfig.townHallLevel(s)
-    UiPanel(Modifier.fillMaxWidth(), paddingH = 16.dp, paddingV = 12.dp) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("选择建筑（大殿 Lv.$hallLv）", style = uiTextStyle(16.sp, C.GOLD, true), modifier = Modifier.weight(1f))
-            UiButton("关闭", UiBtnStyle.SECONDARY, onClick = onClose, width = 76.dp, height = 40.dp, fontSize = 13.sp)
+    var filterOpen by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.Top) {
+        if (filterOpen) {
+            BuildFilterPopup(filter) { picked ->
+                onFilterChange(picked)
+                filterOpen = false
+            }
+            Spacer(Modifier.width(8.dp))
         }
-        if (s.pendingBuildings.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            Text("重开保留建筑（免费放置，等级保留）", color = C.GOLD, fontSize = 12.sp)
-            Spacer(Modifier.height(4.dp))
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                s.pendingBuildings.forEachIndexed { index, pb ->
-                    val cfg = GameConfig.buildingConfig(pb.type)
+        Surface(
+            color = C.PANEL,
+            modifier = Modifier.fillMaxHeight().fillMaxWidth(0.24f).widthIn(min = 208.dp, max = 320.dp)
+                .border(1.dp, C.GOLD)
+        ) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 10.dp)) {
+                // 顶部：关闭 + 选择建筑（居中）
+                Box(Modifier.fillMaxWidth()) {
+                    Text(
+                        "✕", style = uiTextStyle(16.sp, C.TEXT, true),
+                        modifier = Modifier.align(Alignment.CenterStart)
+                            .clickable { onClose() }.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                    Text(
+                        "选择建筑", style = uiTextStyle(19.sp, C.GOLD, true),
+                        modifier = Modifier.align(Alignment.Center), maxLines = 1
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                // 大殿等级 + 筛选按钮（绿色，效果图同款）
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("大殿 Lv.$hallLv", color = C.TEXT_DIM, fontSize = 11.sp, maxLines = 1,
+                        modifier = Modifier.weight(1f))
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = C.PANEL_LIGHT,
-                        modifier = Modifier.width(110.dp).clickable { onPickPending(index) }
+                        shape = RoundedCornerShape(6.dp), color = Color(0xFF1E9E4A),
+                        modifier = Modifier.clickable { filterOpen = !filterOpen }
                     ) {
-                        Column(
-                            Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(cfg.name, color = C.TEXT, fontSize = 12.sp, maxLines = 1)
-                            Text("Lv.${pb.level} · 免费", color = C.GOLD, fontSize = 10.sp)
-                        }
+                        Text(
+                            if (filter == null) "筛选 ▾" else "${filter.label}耗材 ▾",
+                            style = uiTextStyle(13.sp, Color.White, true),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            maxLines = 1
+                        )
                     }
                 }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            for (type in BuildingType.entries) {
-                val cfg = GameConfig.buildingConfig(type)
-                val cost = EconomyEngine.buildCost(type)
-                val owned = s.buildings.count { it.type == type }
-                val maxCount = GameConfig.buildingMaxCount(type, hallLv)
-                val capped = owned >= maxCount
-                val affordable = TestMode.canAfford(s, cost)
-                val (fw, fh) = GameConfig.footprint(type)
-                BuildCard(
-                    type = type,
-                    name = cfg.name,
-                    art = cfg.art,
-                    cost = cost,
-                    fpText = "$fw×$fh",
-                    capped = capped,
-                    affordable = affordable,
-                    onClick = { onPick(type) }
-                )
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    // 重开保留建筑（免费放置，等级保留）：始终置顶，不受筛选影响
+                    if (s.pendingBuildings.isNotEmpty()) {
+                        Text("重开保留建筑（免费放置）", color = C.GOLD, fontSize = 11.sp, maxLines = 1)
+                        s.pendingBuildings.forEachIndexed { index, pb ->
+                            val cfg = GameConfig.buildingConfig(pb.type)
+                            BuildListEntry(
+                                type = pb.type, name = cfg.name, art = cfg.art,
+                                countText = "Lv.${pb.level}", cost = Resources.ZERO,
+                                freeText = "免费", dim = false, enabled = true
+                            ) { onPickPending(index) }
+                        }
+                    }
+                    for (type in BuildingType.entries) {
+                        val cost = EconomyEngine.buildCost(type)
+                        // 耗材筛选：建造耗材含该资源才显示
+                        if (filter != null && cost.get(filter) <= 0) continue
+                        val cfg = GameConfig.buildingConfig(type)
+                        val owned = s.buildings.count { it.type == type }
+                        val maxCount = GameConfig.buildingMaxCount(type, hallLv)
+                        val capped = owned >= maxCount
+                        val affordable = TestMode.canAfford(s, cost)
+                        val (fw, fh) = GameConfig.footprint(type)
+                        BuildListEntry(
+                            type = type, name = cfg.name, art = cfg.art,
+                            countText = if (capped) "数量 $owned/$maxCount" else "数量 $owned/$maxCount · $fw×$fh",
+                            cost = cost, freeText = null, capped = capped, affordable = affordable,
+                            dim = capped || !affordable,
+                            enabled = !capped && affordable
+                        ) { onPick(type) }
+                    }
+                }
             }
         }
     }
 }
 
+/** 筛选浮窗（面板左侧）：全部/灵玉耗材/灵木耗材/灵露耗材，选中绿底+✓ */
 @Composable
-private fun BuildCard(
+private fun BuildFilterPopup(current: ResourceType?, onPick: (ResourceType?) -> Unit) {
+    val options: List<Pair<ResourceType?, String>> = listOf(
+        null to "全部",
+        ResourceType.JADE to "灵玉耗材",
+        ResourceType.WOOD to "灵木耗材",
+        ResourceType.DEW to "灵露耗材"
+    )
+    Surface(
+        shape = RoundedCornerShape(10.dp), color = C.PANEL,
+        modifier = Modifier.padding(top = 64.dp).width(150.dp).border(1.dp, C.GOLD, RoundedCornerShape(10.dp))
+    ) {
+        Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            for ((value, label) in options) {
+                val selected = value == current
+                Surface(
+                    shape = RoundedCornerShape(7.dp),
+                    color = if (selected) Color(0xFF1E9E4A) else C.PANEL_LIGHT,
+                    modifier = Modifier.fillMaxWidth().clickable { onPick(value) }
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        when (value) {
+                            ResourceType.JADE -> ResIcon("lingyu", "灵玉", size = 16.dp)
+                            ResourceType.WOOD -> ResIcon("lingmu", "灵木", size = 16.dp)
+                            ResourceType.DEW -> ResIcon("linglu", "灵露", size = 16.dp)
+                            null -> Spacer(Modifier.width(16.dp))
+                        }
+                        Spacer(Modifier.width(7.dp))
+                        Text(label, style = uiTextStyle(14.sp, C.TEXT, true),
+                            modifier = Modifier.weight(1f), maxLines = 1)
+                        if (selected) Text("✓", style = uiTextStyle(14.sp, Color.White, true))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 建造列表条目：左圆缩略图 + 右侧名称/数量/耗材（效果图同款） */
+@Composable
+private fun BuildListEntry(
     type: BuildingType,
     name: String,
     art: String,
+    countText: String,
     cost: Resources,
-    fpText: String,
-    capped: Boolean,
-    affordable: Boolean,
+    freeText: String?,
+    capped: Boolean = false,
+    affordable: Boolean = true,
+    dim: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
     val bmp = ArtAssets.buildingIso(context, art)
-    val enabled = !capped && affordable
-    val dim = !enabled
-    UiCard(
-        Modifier.width(96.dp).clickable(enabled = enabled) { onClick() },
-        paddingH = 10.dp, paddingV = 8.dp
+    Surface(
+        shape = RoundedCornerShape(10.dp), color = C.PANEL_LIGHT,
+        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled) { onClick() }
     ) {
-        Box(Modifier.fillMaxWidth().height(38.dp), contentAlignment = Alignment.Center) {
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp, contentDescription = name, modifier = Modifier.size(36.dp),
-                    colorFilter = if (dim) uiGrayFilter else null,
-                    alpha = if (dim) 0.55f else 1f
-                )
-            } else {
-                // 新建筑无美术素材：色块+首字兜底
-                Box(Modifier.size(36.dp).background(buildingColor(type), RoundedCornerShape(6.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(name.take(1), style = uiTextStyle(16.sp, Color.White, true),
-                        color = if (dim) C.TEXT_DIM else Color.White)
+        Row(
+            Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(48.dp).background(C.BG_DEEP, CircleShape)
+                    .border(1.5.dp, C.GOLD, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp, contentDescription = name, modifier = Modifier.size(42.dp),
+                        colorFilter = if (dim) uiGrayFilter else null,
+                        alpha = if (dim) 0.55f else 1f
+                    )
+                } else {
+                    Box(
+                        Modifier.size(42.dp).background(buildingColor(type), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(name.take(1), style = uiTextStyle(17.sp, Color.White, true))
+                    }
+                }
+            }
+            Spacer(Modifier.width(9.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name, style = uiTextStyle(15.sp, if (dim) C.TEXT_DIM else C.TEXT, true), maxLines = 1)
+                Spacer(Modifier.height(3.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(countText, color = C.TEXT_DIM, fontSize = 10.sp, maxLines = 1)
+                    if (capped) Text(" 已达上限", style = uiTextStyle(10.sp, C.GOLD, true), maxLines = 1)
+                    Spacer(Modifier.weight(1f))
+                    if (freeText != null) {
+                        Text(freeText, style = uiTextStyle(11.sp, C.GOLD, true), maxLines = 1)
+                    } else {
+                        CostRow(cost, affordable = affordable, iconSize = 12.dp, textSize = 11.sp)
+                    }
                 }
             }
         }
-        if (capped) {
-            Text(
-                "已达上限",
-                style = uiTextStyle(10.sp, C.GOLD, true),
-                modifier = Modifier.fillMaxWidth().textBacking(alpha = 0.5f, corner = 3, padH = 3, padV = 1),
-                textAlign = TextAlign.Center
-            )
-        } else {
-            Text(
-                name,
-                color = if (affordable) C.TEXT else C.TEXT_DIM,
-                fontSize = 11.sp, maxLines = 1, textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Text(
-                fpText,
-                color = C.TEXT_DIM, fontSize = 9.sp, textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        Spacer(Modifier.height(2.dp))
-        CostRow(cost, affordable = affordable, iconSize = 11.dp, textSize = 10.sp)
     }
 }
 

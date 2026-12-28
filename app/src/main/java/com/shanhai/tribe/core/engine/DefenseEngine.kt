@@ -1261,10 +1261,7 @@ class DefenseEngine(
         val pendingEnemyDeaths = enemies.count { it.dead }
         val totalGuardDeaths = guardDeaths + pendingGuardDeaths
         val destroyed = buildings.filter { it.dead }
-        var reward = if (won) DefenseConfig.waveReward(
-            budget, festival,
-            firstClear = (festivalYear * 100 + festival.day) !in state.defendedKeys
-        ) else Resources.ZERO
+        var reward = if (won) DefenseConfig.waveReward(budget) else Resources.ZERO
         if (won && killDropDew > 0f) {
             // 聚宝司南掉落：单场总掠夺上限 +15%
             val cap = (reward.dew + reward.wood + reward.jade) * 0.15f

@@ -51,6 +51,7 @@ import com.shanhai.tribe.ui.component.UiBar
 import com.shanhai.tribe.ui.component.UiBarKind
 import com.shanhai.tribe.ui.component.UiBtnStyle
 import com.shanhai.tribe.ui.component.UiButton
+import com.shanhai.tribe.ui.component.costStr
 import com.shanhai.tribe.ui.component.gapStr
 import com.shanhai.tribe.ui.component.uiGrayFilter
 import com.shanhai.tribe.ui.component.uiTextStyle
@@ -511,15 +512,13 @@ private fun NestActionRow(
                 width = ds(150f), height = ds(44f), exactHeight = true, fontSize = fs(15f)
             )
             Spacer(Modifier.height(ds(5f)))
-            // 加速固定在训练按钮正下方（fix9）：整个队列立即完成，费用按剩余总时长阶梯计价
+            // 加速固定在训练按钮正下方（fix9 整队完成）：费用=整队训练耗材（灵露）合计×10（fix12）
             if (s.trainingQueue.isNotEmpty()) {
-                val leftMs = EconomyEngine.trainingQueueRemainingMs(s, System.currentTimeMillis())
-                val acc = EconomyEngine.trainingQueueAccelerateCost(leftMs)
+                val acc = EconomyEngine.trainingQueueAccelerateCost(s)
                 UiButton(
-                    "加速整队 仙晶${acc.crystal}", UiBtnStyle.SECONDARY,
-                    enabled = TestMode.canAfford(s, acc),
+                    "加速整队 ${costStr(acc)}", UiBtnStyle.SECONDARY,
                     onClick = { store.accelerateTrain() },
-                    width = ds(150f), height = ds(40f), exactHeight = true, fontSize = fs(13f)
+                    width = ds(170f), height = ds(40f), exactHeight = true, fontSize = fs(13f)
                 )
             } else {
                 UiButton(
@@ -552,10 +551,13 @@ private fun AltarTaskBar(store: GameStore, type: BeastType) {
             Spacer(Modifier.width(ds(10f)))
             UiBar(pct, UiBarKind.PROGRESS, Modifier.weight(1f), height = ds(14f))
             Spacer(Modifier.width(ds(10f)))
+            // fix12：加速显示该次升级/进化耗材×10
+            val accLabel = "加速 ${costStr(EconomyEngine.beastAccelerateCost(store.state, busyType))}"
             UiButton(
-                "加速 仙晶${EconomyEngine.accelerateCost(leftMs).crystal}", UiBtnStyle.PRIMARY,
+                accLabel, UiBtnStyle.PRIMARY,
                 onClick = { store.accelerateBeast(busyType) },
-                width = ds(140f), height = ds(38f), exactHeight = true, fontSize = fs(13f)
+                width = ds(230f), height = ds(38f), exactHeight = true,
+                fontSize = fs(if (accLabel.length > 16) 11f else 13f)
             )
         }
     } else {

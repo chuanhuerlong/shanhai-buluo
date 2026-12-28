@@ -1683,11 +1683,6 @@ class BattleEngine(
         EconomyEngine.bumpTask(state, "win_1", 1)
         EconomyEngine.bumpTask(state, "win_3", 1)
         val best = state.levelStars[level.id] ?: 0
-        if (best == 0) {
-            // v2.0 仙晶来源：战役首通（文档未给数额，取每关 10 仙晶）
-            state.resources += Resources(crystal = 10)
-            state.earnedTotal += Resources(crystal = 10)
-        }
         if (r.stars > best) state.levelStars[level.id] = r.stars
     }
 
