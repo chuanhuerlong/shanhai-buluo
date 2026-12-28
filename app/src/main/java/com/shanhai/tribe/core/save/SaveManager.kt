@@ -78,6 +78,7 @@ object SaveManager {
         // 初始基地预置少量障碍物（杂草/树木/石块实体占格）
         ObstacleEngine.seedInitial(s, System.currentTimeMillis())
         s.clockOnlineMs = 0L
+        s.clockScaleV2 = true
         s.clockMaxDayIndex = 0L
         s.lastProductionDayIndex = 0L
         return s
@@ -105,7 +106,7 @@ object SaveManager {
             put("gridX", b.gridX); put("gridY", b.gridY)
             put("footprintW", b.footprintW); put("footprintH", b.footprintH)
             put("buildStartAt", b.buildStartAt); put("buildDurationMs", b.buildDurationMs)
-            put("branch", b.branch)
+            put("branch", b.branch); put("branchSwitchAt", b.branchSwitchAt)
         }) } })
         o.put("beasts", JSONArray().also { a -> s.beasts.forEach { b -> a.put(JSONObject().apply {
             put("type", b.type.name); put("level", b.level); put("stars", b.stars); put("count", b.count)
@@ -134,6 +135,10 @@ object SaveManager {
         // 防守进行中标记（v6）：防守开始时写入落盘、正常结算后清除；
         // 启动读档发现未清除即判负重开（兽潮进行时退出）
         o.put("defenseInProgressKey", s.defenseInProgressKey)
+        o.put("defenseBreakpointsUsed", s.defenseBreakpointsUsed)
+        o.put("clockScaleV2", s.clockScaleV2)
+        o.put("omenPopupEnabled", s.omenPopupEnabled)
+        o.put("omenPopupDismissedKey", s.omenPopupDismissedKey)
         // 累计在线时钟（v5：累计前台在线毫秒；v4 锚点字段不再写出）
         o.put("clockOnlineMs", s.clockOnlineMs)
         o.put("clockMaxDayIndex", s.clockMaxDayIndex)
@@ -194,7 +199,8 @@ object SaveManager {
                     buildStartAt = b.optLong("buildStartAt", 0L),
                     buildDurationMs = b.optLong("buildDurationMs", 0L),
                     // fix8：防御塔 15 级分支，旧档缺失默认 0 未选
-                    branch = b.optInt("branch", 0).coerceIn(0, 2)
+                    branch = b.optInt("branch", 0).coerceIn(0, 2),
+                    branchSwitchAt = b.optLong("branchSwitchAt", 0L)
                 ))
             }
         }
@@ -282,6 +288,10 @@ object SaveManager {
         s.pendingDefenseKeys = getIntList(o.optJSONArray("pendingDefenseKeys")).toMutableList()
         // 防守进行中标记（v6 新增）：旧档无此字段取 0 = 未进行，不判负
         s.defenseInProgressKey = o.optInt("defenseInProgressKey", 0)
+        s.defenseBreakpointsUsed = o.optInt("defenseBreakpointsUsed", 0).coerceAtLeast(0)
+        s.clockScaleV2 = o.optBoolean("clockScaleV2", false)
+        s.omenPopupEnabled = o.optBoolean("omenPopupEnabled", true)
+        s.omenPopupDismissedKey = o.optInt("omenPopupDismissedKey", 0)
         // 累计在线时钟（v4 锚点版/v3 及更旧存档无此字段：保持 -1，
         // DefenseClock 首次同步时迁移——保留存档当前日期/年份/已打/队列，
         // 累计在线时长从当前日期天序号起点开始计，锚点字段直接忽略）
@@ -340,12 +350,12 @@ object SaveManager {
     }
 
     private fun putResources(r: Resources) = JSONObject().apply {
-        put("jade", r.jade); put("wood", r.wood); put("dew", r.dew)
+        put("jade", r.jade); put("wood", r.wood); put("dew", r.dew); put("crystal", r.crystal)
     }
 
     private fun getResources(o: JSONObject?): Resources {
         if (o == null) return Resources.ZERO
-        return Resources(o.optInt("jade", 0), o.optInt("wood", 0), o.optInt("dew", 0))
+        return Resources(o.optInt("jade", 0), o.optInt("wood", 0), o.optInt("dew", 0), o.optInt("crystal", 0))
     }
 
     private fun getIntList(a: JSONArray?): List<Int> {

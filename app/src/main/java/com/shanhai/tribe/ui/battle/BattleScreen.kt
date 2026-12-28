@@ -209,9 +209,9 @@ private fun BattleHud(store: GameStore, battle: BattleEngine) {
             )
             Text(
                 if (battle.started)
-                    "灵露 ${battle.dew.toInt()} · 我方 ${battle.units.size} · 敌建 ${battle.buildings.count { !it.dead }}"
+                    "我方 ${battle.units.size} · 敌建 ${battle.buildings.count { !it.dead }}"
                 else
-                    "已部署 ${battle.deployedCount} · 灵露 ${battle.dew.toInt()} · 红区不可部署",
+                    "已部署 ${battle.deployedCount} · 红区不可部署",
                 color = C.TEXT_DIM, fontSize = 9.sp, maxLines = 1,
                 modifier = Modifier.textBacking(alpha = 0.5f, corner = 4, padH = 6, padV = 1)
             )

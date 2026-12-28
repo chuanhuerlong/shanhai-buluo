@@ -11,15 +11,15 @@ import kotlin.random.Random
  * 防守模式数值：农历时间线（一年 45 天）、累计在线时钟、节日兽潮压力系数、
  * 战力评估与预算钳制、统御值、重开 20% 折算。
  *
- * 累计前台在线时长推进、退出/后台暂停：1 游戏日 = 6 小时累计前台在线时长
- * （[DAY_ONLINE_MS]，时间尺度只写这一处常量），一年 45 游戏日 = 270 小时在线；
+ * 累计前台在线时长推进、退出/后台暂停：1 游戏日 = 2 小时累计前台在线时长（v2.0 双轨时钟）
+ * （[DAY_ONLINE_MS]），一年 45 游戏日 = 90 小时在线；建造/研究/训练走真实时间离线运行；
  * 关闭/切后台期间时钟冻结，不推进日期、不错过兽潮，回来从暂停处继续；
  * 节日兽潮在该日开始的累计在线时刻发动；
  * 兽潮到点直接发动（不弹确认），发动前只有征兆、没有倒计时。
  *
  * 兽潮战力预算 = 有效基准战力 × 节日压力系数 × 年份系数。
  * 有效基准以玩家实际防守战力为主，按大殿等级基准上下钳制：
- * 低于基准 75% 按 75% 算（躺平不减压），高于 130% 按 130% 算（超额准备有回报）。
+ * 低于基准 80% 按 80% 算（躺平不减压），高于 125% 按 125% 算（超额准备有回报，v2.0）。
  * 预算在发动前 15 秒征兆开始时锁定。
  */
 object DefenseConfig {
@@ -27,17 +27,21 @@ object DefenseConfig {
     const val YEAR_DAYS = 45
     /** 防守战时长上限（秒），超时且大殿存活判守住 */
     const val DEFENSE_TIME = 300f
-    /** 每个流逝游戏日的经营产出折算小时数 */
-    const val DAY_PRODUCTION_HOURS = 2f
+    /** 防守断点保护次数上限（v2.0：切后台/进程被杀暂停保留，限 3 次） */
+    const val DEFENSE_BREAKPOINT_LIMIT = 3
+    /** v2.0 废除游戏日额外产出（双通道遗留），产出只走 EconomyEngine 实时通道；保留常量=0 兼容旧引用 */
+    const val DAY_PRODUCTION_HOURS = 0f
 
     // ---------------- 累计在线时钟 ----------------
 
     /**
-     * 1 游戏日 = 6 小时累计前台在线时长（退出/后台暂停，只累计前台在线）。
+     * 1 游戏日 = 2 小时累计前台在线时长（v2.0；兽潮时钟前台推进，退出/后台暂停）。
      * 时间尺度只写这一处常量，改尺度改它即可；存档保存的是累计在线毫秒，
      * 调小尺度会使日期按新尺度前跳（产出结算封顶兜底），调大则高水位保日期不回退。
      */
-    const val DAY_ONLINE_MS = 6L * 60 * 60 * 1000
+    const val DAY_ONLINE_MS = 2L * 60 * 60 * 1000
+    /** v2.0 前旧尺度（6 小时/日），旧档迁移等比换算用 */
+    const val OLD_DAY_ONLINE_MS = 6L * 60 * 60 * 1000
     /** 最终征兆总时长：发动前 15 秒开始（地震 2 秒 → 正常画面 → 最后过场视频） */
     const val FINAL_OMEN_MS = 15_000L
     /** 征兆开头地震抖屏持续时长 */
@@ -66,7 +70,7 @@ object DefenseConfig {
     const val PRODUCTION_SETTLE_CAP_DAYS = 3
 
     /** 冬至寒潮：防御塔攻击间隔倍率（攻速降低） */
-    const val WINTER_TOWER_INTERVAL_MUL = 1.4f
+    const val WINTER_TOWER_INTERVAL_MUL = 1.22f
 
     /** 敌方兽潮单位的攻击偏好 */
     enum class EnemyPref { HALL, RESOURCE, DEFENSE, NEAREST }
@@ -148,12 +152,12 @@ object DefenseConfig {
             mapOf(EnemyKind.TANK to 45, EnemyKind.HALL_RAIDER to 30, EnemyKind.SWARM to 25), quakeAmplitudeDp = 6.5f,
         ),
         Festival(
-            "dongzhi", "冬至", 39, 0.90f, "寒潮侵袭，防御塔机括迟滞",
+            "dongzhi", "冬至", 39, 0.82f, "寒潮侵袭，防御塔机括迟滞",
             mapOf(EnemyKind.TANK to 35, EnemyKind.HALL_RAIDER to 30, EnemyKind.TOWER_BREAKER to 20, EnemyKind.SWARM to 15),
             winter = true, quakeAmplitudeDp = 5.5f,
         ),
         Festival(
-            "chuxi", "除夕", 45, 1.00f, "爆竹声中，年兽踏雪而来",
+            "chuxi", "除夕", 45, 1.05f, "爆竹声中，年兽踏雪而来",
             mapOf(EnemyKind.SWARM to 60, EnemyKind.RESOURCE_RAIDER to 40),
             bossKind = EnemyKind.BOSS_NIAN, bossShare = 0.70f,
             quakeAmplitudeDp = 12f,
@@ -183,33 +187,52 @@ object DefenseConfig {
 
     // ---------------- 战力评估 ----------------
 
-    /** 单位战力折算（守卫与敌方共用同一把尺） */
-    fun unitPower(hp: Float, atk: Float): Float = hp / 8f + atk * 1.5f
+    /**
+     * 单位有效战力（v2.0）：P = HP×(1+基础护甲/100)/10 + DPS×1.8。
+     * [dps] 为每秒伤害；敌方单位攻速按 1/s 口径以攻击力代入。
+     * 重甲判定只读基础护甲，麒麟光环 +20 不计入（防反向坑害）。
+     */
+    fun unitPower(hp: Float, dps: Float, armor: Float = 0f): Float =
+        hp * (1f + armor / 100f) / 10f + dps * 1.8f
 
     fun guardPower(state: PlayerState, type: BeastType): Float {
         val cfg = GameConfig.beastConfig(type)
         val bs = state.beast(type)
+        val dps = cfg.atk(bs.level, bs.stars) / cfg.atkInterval
         return unitPower(
             cfg.hp(bs.level, bs.stars) * GameConfig.defenseHpBonus(state),
-            cfg.atk(bs.level, bs.stars)
+            dps, cfg.armor
         )
     }
 
-    /** 玩家实际防守战力：防御塔输出 + 建筑血量折算 + 统御上限内最强的守卫池 */
+    /**
+     * 单座防御塔战力（v2.0）：输出塔 DPS×4.0 + HP/20；
+     * 控场/召唤/光环塔（寒玉/机关俑/星盘）按同等级青鸾塔战力 70%/70%/85% 计，
+     * 解决辅助塔计 0 分。
+     */
+    fun towerPower(type: BuildingType, level: Int): Float {
+        val lv = level.coerceIn(1, 15)
+        fun outputPower(t: BuildingType): Float {
+            val cfg = GameConfig.buildingConfig(t)
+            val dps = cfg.damage.getOrElse(lv - 1) { 0 }.toFloat() / cfg.atkInterval
+            return dps * 4f + cfg.hp[lv - 1] / 20f
+        }
+        return when (type) {
+            BuildingType.HANYU_TOWER, BuildingType.YONG_CAMP ->
+                outputPower(BuildingType.QINGLUAN_TOWER) * 0.70f
+            BuildingType.LINGYUN_DISK ->
+                outputPower(BuildingType.QINGLUAN_TOWER) * 0.85f
+            else -> outputPower(type)
+        }
+    }
+
+    /** 玩家实际防守战力：防御塔战力 + 统御上限内最强的守卫池（v2.0，非塔建筑不计） */
     fun playerDefensePower(state: PlayerState): Float {
         var power = 0f
         for (b in state.buildings) {
             if (!b.placed() || b.level <= 0) continue
-            val cfg = GameConfig.buildingConfig(b.type)
-            val hp = cfg.hp[(b.level - 1).coerceIn(0, cfg.hp.lastIndex)].toFloat()
-            power += if (GameConfig.isTower(b.type)) {
-                val dmg = cfg.damage.getOrElse(b.level - 1) { 0 }.toFloat()
-                (dmg / cfg.atkInterval) * 8f + hp / 25f
-            } else {
-                hp / 50f
-            }
+            if (GameConfig.isTower(b.type)) power += towerPower(b.type, b.level)
         }
-        // 守卫池：按战力从高到低装入统御上限
         val cap = commandCap(GameConfig.townHallLevel(state))
         var used = 0
         val pool = BeastType.entries
@@ -224,28 +247,39 @@ object DefenseConfig {
         return power
     }
 
-    /** 大殿等级对应的基准防守战力（期望发育水平） */
+    /** 大殿基准战力（v2.0）：400 + 380×(TH-1) + 95×(TH-1)²（Lv.1=400 / Lv.5=3440 / Lv.10=11515 / Lv.15=25640） */
     fun hallBaselinePower(hallLevel: Int): Float {
         val k = (hallLevel - 1).coerceAtLeast(0)
-        return 150f + 180f * k + 40f * k * k
+        return 400f + 380f * k + 95f * k * k
     }
 
-    /** 有效基准：实际战力钳制在基准的 75%..130% */
+    /** 有效基准：实际战力钳制在基准的 80%..125%（v2.0） */
     fun effectiveBasePower(state: PlayerState): Float {
         val baseline = hallBaselinePower(GameConfig.townHallLevel(state))
-        return playerDefensePower(state).coerceIn(baseline * 0.75f, baseline * 1.30f)
+        return playerDefensePower(state).coerceIn(baseline * 0.80f, baseline * 1.25f)
     }
 
-    /** 兽潮战力预算 = 有效基准 × 节日压力系数 × 年份系数（年份取节日所在年，排队补打时日历可能已翻年） */
+    /** 兽潮战力预算 = clamp(玩家战力, 0.80基准, 1.25基准) × 压力 × (1+0.25×(年份-1)) */
     fun waveBudget(state: PlayerState, festival: Festival, year: Int = state.calendarYear): Float =
         effectiveBasePower(state) * festival.pressure * yearCoefficient(year)
 
-    /** 守住奖励：按兽潮预算折算 */
-    fun waveReward(budget: Float): Resources = Resources(
-        jade = (budget * 0.9f).roundToInt(),
-        wood = (budget * 0.6f).roundToInt(),
-        dew = (budget * 0.35f).roundToInt()
-    )
+    /**
+     * 守住奖励（v2.0 对齐木4:露2:玉1）：木=预算×1.60 / 露=预算×0.85 / 玉=预算×0.40；
+     * 中元/除夕首次守住额外仙晶 50/100（[firstClear] 由结算层判定）。
+     */
+    fun waveReward(budget: Float, festival: Festival? = null, firstClear: Boolean = false): Resources {
+        val crystal = if (!firstClear) 0 else when (festival?.id) {
+            "zhongyuan" -> 50
+            "chuxi" -> 100
+            else -> 0
+        }
+        return Resources(
+            jade = (budget * 0.40f).roundToInt(),
+            wood = (budget * 1.60f).roundToInt(),
+            dew = (budget * 0.85f).roundToInt(),
+            crystal = crystal
+        )
+    }
 
     // ---------------- 兽潮生成 ----------------
 
@@ -259,12 +293,15 @@ object DefenseConfig {
         /** 基础护甲（取 EnemyKind.armor） */
         val armor: Float = kind.armor
     ) {
-        val power: Float get() = unitPower(hp, atk)
+        val power: Float get() = unitPower(hp, atk, armor)
     }
 
-    /** 敌方数值缩放：随大殿等级与年份成长，避免后期只堆数量 */
+    /**
+     * 敌方单体缩放（v2.0 唯一口径）：Scale = 1 + 0.18×(TH-1) + 0.15×(Year-1)。
+     * 先缩放单体 HP/攻击，再以缩放后单体战力除预算抽编队，杜绝数量与属性双重膨胀。
+     */
     fun enemyStatScale(hallLevel: Int, year: Int): Float =
-        (1f + 0.22f * (hallLevel - 1).coerceAtLeast(0)) * (1f + 0.18f * (year - 1).coerceAtLeast(0))
+        1f + 0.18f * (hallLevel - 1).coerceAtLeast(0) + 0.15f * (year - 1).coerceAtLeast(0)
 
     /**
      * 按预算生成兽潮：Boss 先占份额，其余按构成权重抽取，
@@ -285,11 +322,11 @@ object DefenseConfig {
         val bossKind = festival.bossKind
         if (bossKind != null && festival.bossShare > 0f) {
             val bossBudget = budget * festival.bossShare
-            // Boss 数值按份额反推（战力 = hp/8 + atk*1.5），小预算时等比缩小不超标
-            val atk = minOf(bossKind.baseAtk * scale, bossBudget * 0.35f / 1.5f)
-            val hp = ((bossBudget - atk * 1.5f) * 8f).coerceAtLeast(60f)
+            // Boss 数值按份额反推（v2.0 战力 = hp×(1+甲/100)/10 + atk×1.8），小预算时等比缩小不超标
+            val atk = minOf(bossKind.baseAtk * scale, bossBudget * 0.35f / 1.8f)
+            val hp = ((bossBudget - atk * 1.8f) * 10f / (1f + bossKind.armor / 100f)).coerceAtLeast(60f)
             specs.add(EnemySpec(bossKind, hp, atk, spawnDelay = 20f, boss = true))
-            remaining -= unitPower(hp, atk)
+            remaining -= unitPower(hp, atk, bossKind.armor)
         }
 
         val kinds = festival.composition.keys.toList()
@@ -309,7 +346,7 @@ object DefenseConfig {
             }
             val hp = kind.baseHp * scale
             val atk = kind.baseAtk * scale
-            val power = unitPower(hp, atk)
+            val power = unitPower(hp, atk, kind.armor)
             if (power > remaining * 1.6f && specs.size >= 3) break
             specs.add(EnemySpec(kind, hp, atk, spawnDelay = 0f))
             remaining -= power
@@ -331,7 +368,7 @@ object DefenseConfig {
 
     /** 资源每种保留 20%（向下取整） */
     fun retainedResources(r: Resources): Resources =
-        Resources(r.jade / 5, r.wood / 5, r.dew / 5)
+        Resources(r.jade / 5, r.wood / 5, r.dew / 5, r.crystal / 5)
 
     /** 建筑随机保留座数：20% 四舍五入，至少 1 座（无建筑时 0） */
     fun retainedBuildingCount(total: Int): Int =

@@ -39,7 +39,6 @@ class BattleStateMachineTest {
     private fun runBattle(levelId: Int): BattleOutcome {
         val state = freshState()
         val b = BattleEngine(GameConfig.levelConfig(levelId), state)
-        b.dew = 500f
         val dt = 1f / 60f
         var t = 0f
         val prev = mutableMapOf<Int, BattleEngine.UnitState>()

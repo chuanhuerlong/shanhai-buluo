@@ -43,13 +43,13 @@ class BeastCampTest {
     }
 
     @Test
-    fun training_blocked_when_camp_full_or_missing() {
+    fun training_blocked_when_prequest_full_or_camp_missing() {
         val s = SaveManager.newGame()
         s.resources = Resources(9999, 9999, 9999)
-        // 营中 2 只 + 队列预留：填到容量 10 后不可再训
-        s.beast(BeastType.NINE_TAIL_FOX).count = 9
+        // v2.0 预队列：营满仍可训第二波；预队列填满（=兽营容量10）后不可再训
+        s.beast(BeastType.NINE_TAIL_FOX).count = 10
         assertTrue(EconomyEngine.canTrain(s, BeastType.NINE_TAIL_FOX))
-        assertTrue(EconomyEngine.startTrain(s, BeastType.NINE_TAIL_FOX, 1000L))
+        repeat(10) { assertTrue(EconomyEngine.startTrain(s, BeastType.NINE_TAIL_FOX, 1000L)) }
         assertFalse(EconomyEngine.canTrain(s, BeastType.NINE_TAIL_FOX))
         // 无兽营不可训练
         val s2 = SaveManager.newGame()

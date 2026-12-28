@@ -16,9 +16,10 @@ import java.util.Locale
  * 经济引擎：资源产出、建造/升级、训练、养成、每日任务、成就。
  * 时间戳驱动，纯逻辑，UI 只需周期性调用 [tick]。
  *
- * 退出/后台时间暂停：小时产出只按前台在线时长累计，离线不产出；
- * 建造/升级/训练/异兽升级计时同样暂停。打开游戏/回到前台时先调用
- * [onResume] 把离线间隔从各计时时间戳中剔除，再 [tick]。
+ * 双轨时钟（v2.0）：建造/研究/训练走真实时间离线运行，退出后台正常倒计时；
+ * 自然产出统一实时通道（离线照常产出，受仓库/暂存上限封顶）；
+ * 只有兽潮农历时钟前台推进（DefenseClock）。[onResume] 结算离线产出后 [tick]
+ * 完成离线期间到期的建造/训练/研究。
  * 每日任务仍按真实日历日期刷新（与游戏时钟无关）。
  */
 object EconomyEngine {
@@ -49,6 +50,7 @@ object EconomyEngine {
                 com.shanhai.tribe.core.model.ResourceType.JADE -> jade += perHour
                 com.shanhai.tribe.core.model.ResourceType.WOOD -> wood += perHour
                 com.shanhai.tribe.core.model.ResourceType.DEW -> dew += perHour
+                com.shanhai.tribe.core.model.ResourceType.CRYSTAL -> {} // 仙晶不自然产出
                 null -> {}
             }
         }
@@ -80,24 +82,15 @@ object EconomyEngine {
             state.lastSeenAt = now
             return
         }
-        val gap = now - state.lastSeenAt
-        if (gap > 0) {
-            for (b in state.buildings) {
-                if (b.buildStartAt > 0) b.buildStartAt += gap
-            }
-            state.trainingQueue = state.trainingQueue
-                .map { it.copy(finishAt = it.finishAt + gap) }
-                .toMutableList()
-            for (bs in state.beasts) {
-                if (bs.upgradeStartAt > 0) bs.upgradeStartAt += gap
-            }
-        }
+        // v2.0：离线产出照常结算（封顶见 settleProduction）；建造/训练/研究
+        // 时间戳不后移，tick 会把离线期间到期的全部完成。
+        if (now > state.lastSeenAt) settleProduction(state, now)
         state.lastSeenAt = now
     }
 
     /**
      * 切后台/退出时调用（落盘之前）：把小时产出结算到暂停瞬间，
-     * 使 [onResume] 测得的间隔恰为离线/后台时长，计时后移不重不漏。
+     * 离线产出从暂停瞬间起算不重不漏。
      */
     fun onPause(state: PlayerState, now: Long) {
         if (state.lastSeenAt == 0L) {
@@ -149,7 +142,7 @@ object EconomyEngine {
         )
     }
 
-    /** 主循环推进：前台在线产出、建造/升级/训练完成、每日刷新、成就检查 */
+    /** 主循环推进：实时产出、建造/升级/训练完成（离线到期一并完成）、每日刷新、成就检查 */
     fun tick(state: PlayerState, now: Long) {
         if (state.lastSeenAt == 0L) state.lastSeenAt = now
         if (now - state.lastSeenAt >= 1000) settleProduction(state, now)
@@ -174,9 +167,16 @@ object EconomyEngine {
         }
     }
 
-    /** 顺序训练：只按队列顺序完成已到期的队首（后续条目即使到期也等队首先完成） */
+    /**
+     * 顺序训练：只按队列顺序完成已到期的队首。
+     * v2.0 预队列：营满时到期的队首留在队列等待入营（不超营容量、不丢失），
+     * 营有空位（出征/战死/升级兽营）后下个 tick 自动入营。
+     */
     private fun completeTraining(state: PlayerState, now: Long) {
-        while (state.trainingQueue.isNotEmpty() && state.trainingQueue.first().finishAt <= now) {
+        while (state.trainingQueue.isNotEmpty() && state.trainingQueue.first().finishAt <= now &&
+            GameConfig.campBeastTotal(state) +
+                GameConfig.beastConfig(state.trainingQueue.first().type).housingSpace <=
+                GameConfig.campCapacity(state)) {
             val t = state.trainingQueue.removeAt(0)
             state.beast(t.type).count += 1
             state.trainedTotal += 1
@@ -233,6 +233,8 @@ object EconomyEngine {
     fun canBuild(state: PlayerState, type: BuildingType, gx: Int, gy: Int): Boolean =
         canPlaceAt(state, type, gx, gy) &&
             state.buildings.count { it.type == type } < GameConfig.buildingMaxCount(type, GameConfig.townHallLevel(state)) &&
+            // v2.0 匠人门控：同时施工数 < 匠人总数（城墙 1×1 亦占一名匠人）
+            GameConfig.workerAvailable(state) &&
             TestMode.canAfford(state, buildCost(type))
 
     /** 放置模式初始预览位：从岛中心螺旋向外找第一个可放空位，兜底岛中心 */
@@ -298,6 +300,10 @@ object EconomyEngine {
     fun canUpgrade(state: PlayerState, b: BuildingState): Boolean {
         val cfg = GameConfig.buildingConfig(b.type)
         return b.buildStartAt == 0L && b.level < cfg.maxLevel &&
+            // v2.0 大殿门控：非大殿建筑最高等级 = min(15, 大殿等级)
+            b.level < GameConfig.maxLevelFor(state, b.type) &&
+            // v2.0 匠人门控：同时施工数 < 匠人总数
+            GameConfig.workerAvailable(state) &&
             TestMode.canAfford(state, upgradeCost(state, b))
     }
 
@@ -328,9 +334,7 @@ object EconomyEngine {
         val bs = state.beast(type)
         return GameConfig.isBeastUnlocked(state, type) &&
             bs.upgradeStartAt == 0L &&
-            // 人口校验：营人口 + 队列人口 + 新增人口 ≤ 兽营容量，队列人口 ≤ 队列上限
-            GameConfig.campBeastTotal(state) + GameConfig.trainingQueuePopulation(state) +
-                cfg.housingSpace <= GameConfig.campCapacity(state) &&
+            // v2.0 预队列：只校验预队列人口 ≤ 兽营容量（独立于营内人口，满营可造第二波）
             GameConfig.trainingQueuePopulation(state) + cfg.housingSpace <= GameConfig.trainingQueueCap(state) &&
             (type != BeastType.QILIN || qilinLimitOk(state, 1)) &&
             (TestMode.enabled || state.resources.dew >= cfg.trainDew)
@@ -348,16 +352,14 @@ object EconomyEngine {
     }
 
     /**
-     * 批量训练：整批校验后一次性入队扣费——全部已解锁、兽营人口容量
-     * （营+队列+整批人口）、队列人口上限、麒麟限带、灵露总额任一不满足整批拒绝。
+     * 批量训练：整批校验后一次性入队扣费——全部已解锁、预队列人口上限（=兽营容量，独立于营内人口）、麒麟限带、灵露总额任一不满足整批拒绝。
      * 队列内顺序训练：完成时刻在现有队列尾部之后逐个顺延（耗时含巢训练加速）。
      */
     fun canTrainBatch(state: PlayerState, types: List<BeastType>): Boolean {
         if (types.isEmpty()) return false
         if (types.any { !GameConfig.isBeastUnlocked(state, it) || state.beast(it).upgradeStartAt != 0L }) return false
         val batchPop = types.sumOf { GameConfig.beastConfig(it).housingSpace }
-        if (GameConfig.campBeastTotal(state) + GameConfig.trainingQueuePopulation(state) + batchPop >
-            GameConfig.campCapacity(state)) return false
+        // v2.0 预队列：整批只校验预队列上限（=兽营容量），不与营内人口相加
         if (GameConfig.trainingQueuePopulation(state) + batchPop > GameConfig.trainingQueueCap(state)) return false
         if (!qilinLimitOk(state, types.count { it == BeastType.QILIN })) return false
         val totalDew = types.sumOf { GameConfig.beastConfig(it).trainDew }
@@ -437,9 +439,9 @@ object EconomyEngine {
 
     // ---------------- 加速 ----------------
 
-    /** 加速花费：剩余时间每满 1 分钟收 [GameConfig.ACCEL_JADE_PER_MINUTE] 灵玉，至少 1 灵玉 */
+    /** 加速花费（v2.0 仙晶）：剩余时间每满 1 分钟收 1 仙晶，至少 1 仙晶 */
     fun accelerateCost(remainingMs: Long): Resources =
-        Resources(jade = ((remainingMs / 60_000L).toInt().coerceAtLeast(1)) * GameConfig.ACCEL_JADE_PER_MINUTE)
+        Resources(crystal = ((remainingMs / 60_000L).toInt().coerceAtLeast(1)) * GameConfig.ACCEL_CRYSTAL_PER_MINUTE)
 
     fun accelerateBuild(state: PlayerState, uid: Int, now: Long): Boolean {
         val b = state.buildings.firstOrNull { it.uid == uid } ?: return false
@@ -453,10 +455,10 @@ object EconomyEngine {
     }
 
     /**
-     * 训练队列整体加速费用（fix9）：按队列剩余总时长阶梯计价（灵玉），
+     * 训练队列整体加速费用（fix9 阶梯，v2.0 改收仙晶）：按队列剩余总时长阶梯计价（仙晶），
      * 时长越长每分钟单价越低：0~5 分钟 2 玉/分，5~30 分钟 1 玉/分，
      * 30~120 分钟 0.5 玉/分，120 分钟以上 0.25 玉/分；不足 1 分钟按 1 分钟，
-     * 总价向上取整、至少 1 玉。例：5 分=10 玉，30 分=35 玉，120 分=80 玉，240 分=110 玉。
+     * 总价向上取整、至少 1 仙晶。例：5 分=10，30 分=35，120 分=80，240 分=110。
      */
     fun trainingQueueAccelerateCost(remainingMs: Long): Resources {
         val minutes = Math.ceil(remainingMs.coerceAtLeast(0L) / 60_000.0).coerceAtLeast(1.0)
@@ -468,7 +470,7 @@ object EconomyEngine {
             left -= take
             if (left <= 0) break
         }
-        return Resources(jade = Math.ceil(cost).toInt().coerceAtLeast(1))
+        return Resources(crystal = Math.ceil(cost).toInt().coerceAtLeast(1))
     }
 
     /** 队列剩余总时长(ms)：队尾完成时刻 - now（空队列为 0） */
@@ -485,8 +487,14 @@ object EconomyEngine {
         val cost = trainingQueueAccelerateCost(trainingQueueRemainingMs(state, now))
         if (!TestMode.canAfford(state, cost)) return false
         TestMode.spend(state, cost)
-        val done = state.trainingQueue.toList()
-        state.trainingQueue.clear()
+        // v2.0 预队列：加速完成但营容量装不下的留在队列（已到期，营空位后自动入营）
+        val done = mutableListOf<TrainingItem>()
+        while (state.trainingQueue.isNotEmpty() &&
+            GameConfig.campBeastTotal(state) + done.sumOf { GameConfig.beastConfig(it.type).housingSpace } +
+                GameConfig.beastConfig(state.trainingQueue.first().type).housingSpace <=
+                GameConfig.campCapacity(state)) {
+            done.add(state.trainingQueue.removeAt(0))
+        }
         for (t in done) {
             state.beast(t.type).count += 1
             state.trainedTotal += 1
@@ -523,7 +531,7 @@ object EconomyEngine {
         if (!canClaimTask(state, id)) return Resources.ZERO
         state.dailyClaimed.add(id)
         state.tasksDoneTotal += 1
-        val reward = GameConfig.dailyTask(id).reward
+        val reward = GameConfig.dailyReward(state, GameConfig.dailyTask(id))
         state.resources = state.resources + reward
         state.earnedTotal = state.earnedTotal + reward
         return reward

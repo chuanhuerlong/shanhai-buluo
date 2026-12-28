@@ -49,8 +49,8 @@ class DefenseClockTest {
     // ---------------- 时钟推导 ----------------
 
     @Test
-    fun day_online_ms_is_six_hours() {
-        assertEquals(6L * 60 * 60 * 1000, DefenseConfig.DAY_ONLINE_MS)
+    fun day_online_ms_is_two_hours() {
+        assertEquals(2L * 60 * 60 * 1000, DefenseConfig.DAY_ONLINE_MS) // v2.0
         // 征兆只保留发动前 15 秒（T-15/T-5 分钟环境征兆已删除）
         assertEquals(15_000L, DefenseConfig.FINAL_OMEN_MS)
     }

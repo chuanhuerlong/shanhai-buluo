@@ -103,7 +103,7 @@ private fun DailyTasks(store: GameStore) {
                         Text("$progress/${def.target}", color = C.TEXT_DIM, fontSize = 11.sp)
                         Spacer(Modifier.width(10.dp))
                         Text("奖励：", color = C.TEXT_DIM, fontSize = 11.sp)
-                        CostRow(def.reward, true, iconSize = 12.dp, textSize = 11.sp)
+                        CostRow(GameConfig.dailyReward(s, def), true, iconSize = 12.dp, textSize = 11.sp)
                     }
                 }
                 UiButton(

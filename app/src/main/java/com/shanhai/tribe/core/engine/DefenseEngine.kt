@@ -393,7 +393,7 @@ class DefenseEngine(
             if (st.burnLeft > 0f && st.burnDps > 0f) damageUnit(u, st.burnDps * dt)
             if (!u.dead && st.poisonLeft > 0f && st.poisonDps > 0f) {
                 damageUnit(u, st.poisonDps * dt, ignoreArmorFrac = st.poisonIgnoreArmor)
-                if (!u.dead && st.poisonStacks >= 8) {
+                if (!u.dead && st.poisonStacks >= 5) {
                     var trueDps = 0.012f * u.maxHp
                     if (u.holyOrBoss) trueDps = minOf(trueDps, 1.5f * st.poisonSrcAtk)
                     damageUnit(u, trueDps * dt, isTrue = true)
@@ -532,7 +532,7 @@ class DefenseEngine(
                         !it.dead && hypot(it.gx - g.gx, it.gy - g.gy) <= CombatMath.BAIZE_AURA_CELLS
                     }.minByOrNull { it.hp / it.maxHp }
                     if (patient != null && patient.hp < patient.maxHp) {
-                        healUnit(patient, 0.10f * patient.maxHp)
+                        healUnit(patient, 0.12f * patient.maxHp)
                         events.add(DefenseEvent(EventKind.HIT, patient.gx, patient.gy))
                     }
                 }
@@ -568,7 +568,7 @@ class DefenseEngine(
     private fun explodeHuodaoGuard(g: Unit) {
         for (e in enemies) {
             if (!e.dead && hypot(e.gx - g.gx, e.gy - g.gy) <= CombatMath.HUODAO_RADIUS) {
-                damageUnit(e, CombatMath.huodaoDamage(g.atk, isTower = false), killer = g)
+                damageUnit(e, CombatMath.huodaoDamage(g.atk, isTower = false, targetMaxHp = e.maxHp), killer = g)
             }
         }
         events.add(DefenseEvent(EventKind.HIT, g.gx, g.gy))
@@ -658,7 +658,7 @@ class DefenseEngine(
         if (attacker.isSummon) return
         val cfg = GameConfig.beastConfig(attacker.beastType)
         when (cfg.skill) {
-            SkillType.LIFESTEAL -> healUnit(attacker, dmg * 0.30f)
+            SkillType.LIFESTEAL -> healUnit(attacker, dmg * 0.25f)
             SkillType.BURN -> if (wasAlive) {
                 target.status.applyBurn(CombatMath.burnDps(attacker.atk))
             }
@@ -750,7 +750,7 @@ class DefenseEngine(
         if (b.level >= 15 && b.effBranch == 1) {
             for (e in enemies) {
                 if (!e.dead && hypot(e.gx - b.centerX, e.gy - b.centerY) <= 3.0f) {
-                    e.status.applySlow(0.60f, 0.20f, 0.3f)
+                    e.status.applySlow(0.35f, 0.20f, 0.3f)
                     e.status.applyVulnerable(0.20f, 0.3f)
                 }
             }
@@ -760,14 +760,14 @@ class DefenseEngine(
         val aura = lingyunAuraFor(b)
         b.cooldown = b.interval / (1f + (aura?.atkSpeedBonus ?: 0f))
         b.shotCount += 1
-        val slowMove = if (b.level >= 5) 0.40f else 0.30f
+        val slowMove = if (b.level >= 5) 0.35f else 0.25f
         val slowAtk = if (b.level >= 5) 0.20f else 0f
         val freezeRoll = b.level >= 10 && b.shotCount % 3 == 0
         for (e in enemies) {
             if (e.dead || hypot(e.gx - b.centerX, e.gy - b.centerY) > 3.0f) continue
             if (!CombatMath.towerCanHit(b.canHitAir, e.flying)) continue
             e.status.applySlow(slowMove, slowAtk, 2.5f)
-            if (freezeRoll && rnd.nextFloat() < 0.45f) {
+            if (freezeRoll && rnd.nextFloat() < 0.20f) {
                 e.status.applyFreeze(if (e.holyOrBoss) 0.5f else 1.0f)
             }
             damageUnit(e, b.damage * (1f + (aura?.damageBonus ?: 0f)),
@@ -816,8 +816,8 @@ class DefenseEngine(
             b.centerX, b.centerY, killDrop = aura?.killDrop == true
         )
         projectiles.add(Projectile(nextId++, b.centerX, b.centerY, target.id, dmg, b.splashCells, payload))
-        if (b.type == BuildingType.QINGLUAN_TOWER && b.level >= 5 && rnd.nextFloat() < 0.25f) {
-            projectiles.add(Projectile(nextId++, b.centerX, b.centerY, target.id, dmg * 0.6f, 0f, payload))
+        if (b.type == BuildingType.QINGLUAN_TOWER && b.level >= 5 && rnd.nextFloat() < 0.20f) {
+            projectiles.add(Projectile(nextId++, b.centerX, b.centerY, target.id, dmg * 0.5f, 0f, payload))
         }
     }
 
@@ -883,14 +883,14 @@ class DefenseEngine(
                     }.sortedBy { hypot(it.gx - pl.fromGx, it.gy - pl.fromGy) }.take(2)
                     for (u in pierced) {
                         val distCells = hypot(u.gx - pl.fromGx, u.gy - pl.fromGy)
-                        val bonus = 1f + minOf(0.36f, 0.06f * distCells)
+                        val bonus = 1f + 0.04f * distCells
                         damageUnit(u, p.damage * bonus, killDrop = pl.killDrop)
                         events.add(DefenseEvent(EventKind.HIT, u.gx, u.gy))
                     }
                 }
             }
             BuildingType.LEI_DRUM -> {
-                val radius = 1.8f * if (pl.heavyShot) 1.3f else 1f
+                val radius = 2.2f * if (pl.heavyShot) 1.3f else 1f
                 val branchB = pl.towerLevel >= 15 &&
                     CombatMath.effectiveBranch(pl.towerLevel, pl.towerBranch) == 2
                 val hit = enemies.filter { !it.dead && hypot(it.gx - target.gx, it.gy - target.gy) <= radius }
@@ -927,7 +927,7 @@ class DefenseEngine(
                 val branch = CombatMath.effectiveBranch(pl.towerLevel, pl.towerBranch)
                 val ignore = if (pl.towerLevel >= 10) 0.25f else 0f
                 val hit = enemies.filter {
-                    !it.dead && !it.flying && hypot(it.gx - target.gx, it.gy - target.gy) <= 2.2f
+                    !it.dead && !it.flying && hypot(it.gx - target.gx, it.gy - target.gy) <= 2.0f
                 }
                 for (u in hit) {
                     val dist = hypot(u.gx - target.gx, u.gy - target.gy)
@@ -1261,7 +1261,10 @@ class DefenseEngine(
         val pendingEnemyDeaths = enemies.count { it.dead }
         val totalGuardDeaths = guardDeaths + pendingGuardDeaths
         val destroyed = buildings.filter { it.dead }
-        var reward = if (won) DefenseConfig.waveReward(budget) else Resources.ZERO
+        var reward = if (won) DefenseConfig.waveReward(
+            budget, festival,
+            firstClear = (festivalYear * 100 + festival.day) !in state.defendedKeys
+        ) else Resources.ZERO
         if (won && killDropDew > 0f) {
             // 聚宝司南掉落：单场总掠夺上限 +15%
             val cap = (reward.dew + reward.wood + reward.jade) * 0.15f

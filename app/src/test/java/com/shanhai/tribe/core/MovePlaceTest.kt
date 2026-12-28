@@ -128,7 +128,7 @@ class MovePlaceTest {
 
     @Test
     fun upgradeCompletesToNextLevel() {
-        val s = stateWith(b(1, BuildingType.JADE_MINE, 0, 0))
+        val s = stateWith(b(1, BuildingType.JADE_MINE, 0, 0), b(2, BuildingType.TOWN_HALL, 10, 10).apply { level = 15 }) // v2.0 大殿门控
         s.resources = Resources(5000, 5000, 0)
         val now = 1_000_000L
         assertTrue(EconomyEngine.startUpgrade(s, 1, now))

@@ -82,8 +82,8 @@ object CombatMath {
 
     fun isHeavy(armor: Float): Boolean = armor >= HEAVY_ARMOR
 
-    /** 玄武龟甲盾量：20% 最大生命；刷新取高不叠加 */
-    fun xuanwuShieldAmount(maxHp: Float): Float = 0.20f * maxHp
+    /** 玄武龟甲盾量：25% 最大生命（v2.0）；刷新取高不叠加 */
+    fun xuanwuShieldAmount(maxHp: Float): Float = 0.25f * maxHp
     fun refreshedShield(current: Float, maxHp: Float): Float =
         maxOf(current, xuanwuShieldAmount(maxHp))
 
@@ -91,9 +91,15 @@ object CombatMath {
     fun burnDps(atk: Float): Float = 0.22f * atk
     const val BURN_DURATION = 4f
 
-    /** 祸斗自爆：650% 攻击力，1.8 格；对防御塔 ×3 */
-    fun huodaoDamage(atk: Float, isTower: Boolean): Float =
-        6.5f * atk * if (isTower) 3f else 1f
+    /**
+     * 祸斗自爆（v2.0）：600% 攻击力 + 目标 15% 最大生命真实伤害；
+     * 对城墙/防御塔额外 ×2。真实伤害部分在结算层以 isTrue 另行结算时用
+     * [huodaoTrueDamage]，本函数返回总伤害（对建筑无护甲口径直接用总值）。
+     */
+    fun huodaoDamage(atk: Float, isTower: Boolean, targetMaxHp: Float = 0f): Float =
+        (6f * atk + 0.15f * targetMaxHp) * if (isTower) 2f else 1f
+    fun huodaoTrueDamage(targetMaxHp: Float, isTowerOrWall: Boolean): Float =
+        0.15f * targetMaxHp * if (isTowerOrWall) 2f else 1f
     const val HUODAO_RADIUS = 1.8f
 
     /** 塔对空判定：canHitAir=false 的塔（玄龟炮/机关俑营/赤瘴鼎）仅对地 */
@@ -101,16 +107,16 @@ object CombatMath {
         !targetFlying || canHitAir
 
     /**
-     * 玄龟炮溅射倍率：核心 1.0 格 150%、外圈 1.0~2.2 格 100%、圈外 0；
-     * 对重甲（护甲>=30）额外 +55%。
+     * 玄龟炮溅射倍率（v2.0）：核心 1.0 格 135%、外圈 1.0~2.0 格 100%、圈外 0；
+     * 对基础护甲>=30 额外 +40%（重甲判定只读基础护甲，麒麟光环不触发）。
      */
     fun xuanwuCannonMul(distCells: Float, targetArmor: Float): Float {
         val base = when {
-            distCells <= 1.0f -> 1.5f
-            distCells <= 2.2f -> 1.0f
+            distCells <= 1.0f -> 1.35f
+            distCells <= 2.0f -> 1.0f
             else -> return 0f
         }
-        return base * if (isHeavy(targetArmor)) 1.55f else 1f
+        return base * if (isHeavy(targetArmor)) 1.40f else 1f
     }
 
     /** 15 级分支：未选（branch=0）默认 A（1） */
@@ -153,18 +159,18 @@ object CombatMath {
 
     const val LINGYUN_AURA_CELLS = 4.5f
 
-    /** 机关俑营甲士数量：2 名，5 级 3 名，15A 合体 1 尊，15B 4 名 */
+    /** 机关俑营甲士数量：2 名，5 级 3 名，15A 合体 1 尊，15B 上限 3 名（v2.0） */
     fun yongSoldierCount(level: Int, branch: Int): Int = when {
         level >= 15 && effectiveBranch(level, branch) == 1 -> 1
-        level >= 15 -> 4
+        level >= 15 -> 3
         level >= 5 -> 3
         else -> 2
     }
 
-    /** 甲士复活秒数：12，5 级 9，15A 巨灵 10，15B 5 */
+    /** 甲士复活秒数：12，5 级 9，15A 巨灵 10，15B 8（v2.0 由 5 回调至 8，防永卡近战） */
     fun yongReviveSec(level: Int, branch: Int): Float = when {
         level >= 15 && effectiveBranch(level, branch) == 1 -> 10f
-        level >= 15 -> 5f
+        level >= 15 -> 8f
         level >= 5 -> 9f
         else -> 12f
     }
@@ -267,12 +273,12 @@ class CombatStatus {
 
     /** 赤瘴鼎 15A 万蛊蚀心：叠层毒伤，每层 5% 破甲（上限 40%），最高 8 层 */
     fun applyPoisonStack(perStackDps: Float, duration: Float, ignoreArmor: Float, srcAtk: Float) {
-        poisonStacks = minOf(8, poisonStacks + 1)
+        poisonStacks = minOf(5, poisonStacks + 1)
         poisonDps = perStackDps * poisonStacks
         poisonLeft = maxOf(poisonLeft, duration)
         poisonIgnoreArmor = maxOf(poisonIgnoreArmor, ignoreArmor)
         poisonSrcLevel = 15; poisonSrcBranch = 1; poisonSrcAtk = srcAtk
-        raiseArmorBreakFloor(minOf(0.40f, 0.05f * poisonStacks), duration)
+        raiseArmorBreakFloor(minOf(0.35f, 0.07f * poisonStacks), duration)
     }
 
     fun clearPoison() {
@@ -280,7 +286,13 @@ class CombatStatus {
     }
 
     fun applyStun(duration: Float) { stunLeft = maxOf(stunLeft, duration) }
-    fun applyFreeze(duration: Float) { freezeLeft = maxOf(freezeLeft, duration) }
+    /** 冻结免疫剩余（v2.0：冻结后内置 4 秒同目标免疫，防永冻） */
+    var freezeImmuneLeft = 0f; private set
+    fun applyFreeze(duration: Float) {
+        if (freezeImmuneLeft > 0f) return
+        freezeLeft = maxOf(freezeLeft, duration)
+        freezeImmuneLeft = duration + 4f
+    }
     fun applyElectric(duration: Float) { electricLeft = maxOf(electricLeft, duration) }
 
     /** 雷鼓重鼓晕眩：同一目标 4 秒内重复晕眩时长递减（每次减半） */
@@ -301,6 +313,7 @@ class CombatStatus {
         if (poisonLeft > 0f) { poisonLeft -= dt; if (poisonLeft <= 0f) clearPoison() }
         if (stunLeft > 0f) stunLeft -= dt
         if (freezeLeft > 0f) freezeLeft -= dt
+        if (freezeImmuneLeft > 0f) freezeImmuneLeft -= dt
         if (electricLeft > 0f) electricLeft -= dt
         if (electricCd > 0f) electricCd -= dt
         if (recentStunWindow > 0f) { recentStunWindow -= dt; if (recentStunWindow <= 0f) recentStunCount = 0 }
@@ -507,7 +520,7 @@ class BattleEngine(
     val lootEntries = mutableListOf<LootEntry>()
     val zones = mutableListOf<GroundZone>()
     var timeLeft = level.timeLimitSec.toFloat()
-    var dew = 120f
+    // v2.0 删除战斗灵露：部署只受兽营库存与麒麟限带限制
     var deployedCount = 0
     var lostCount = 0
     var destroyedCount = 0
@@ -555,8 +568,7 @@ class BattleEngine(
         val bs = state.beast(type)
         val cfg = GameConfig.beastConfig(type)
         if (type == BeastType.QILIN && (deployedByType[type] ?: 0) >= holyDeployCap()) return false
-        return bs.count > 0 && GameConfig.isBeastUnlocked(state, type) &&
-            (com.shanhai.tribe.core.config.TestMode.enabled || dew >= cfg.trainDew)
+        return bs.count > 0 && GameConfig.isBeastUnlocked(state, type)
     }
 
     fun isDeployBlocked(gx: Int, gy: Int): Boolean {
@@ -588,7 +600,7 @@ class BattleEngine(
             skillCd = if (type == BeastType.XUANWU) 12f else 4f,
             armor = cfg.armor, holy = type == BeastType.QILIN
         )
-        // 玄武开局即带 20% 最大生命护盾
+        // 玄武开局即带 25% 最大生命护盾
         if (type == BeastType.XUANWU) u.shield = CombatMath.xuanwuShieldAmount(hp)
         u.healCd = when (type) {
             BeastType.BAIZE -> 3f
@@ -597,7 +609,6 @@ class BattleEngine(
         }
         units.add(u)
         bs.count -= 1
-        if (!com.shanhai.tribe.core.config.TestMode.enabled) dew -= cfg.trainDew
         deployedCount += 1
         deployedByType[type] = (deployedByType[type] ?: 0) + 1
         events.add(BattleEvent(EventKind.DEPLOY, u.x, u.y))
@@ -619,7 +630,6 @@ class BattleEngine(
         }
         elapsed += dt
         timeLeft -= dt
-        dew = (dew + GameConfig.BATTLE_DEW_REGEN * dt).coerceAtMost(GameConfig.BATTLE_DEW_MAX)
         recomputeAuras()
         tickStatusesAndDots(dt)
         tickZones(dt)
@@ -657,7 +667,7 @@ class BattleEngine(
             if (!u.dead && st.poisonLeft > 0f && st.poisonDps > 0f) {
                 damageUnit(u, st.poisonDps * dt, ignoreArmorFrac = st.poisonIgnoreArmor)
                 // 万蛊蚀心叠满：每秒 1.2% 最大生命真实伤害（圣兽单跳封顶毒源攻击力 150%）
-                if (!u.dead && st.poisonStacks >= 8) {
+                if (!u.dead && st.poisonStacks >= 5) {
                     var trueDps = 0.012f * u.maxHp
                     if (u.holy) trueDps = minOf(trueDps, 1.5f * st.poisonSrcAtk)
                     damageUnit(u, trueDps * dt, isTrue = true)
@@ -771,7 +781,7 @@ class BattleEngine(
                         !it.dead && hypot(it.gx - u.gx, it.gy - u.gy) <= CombatMath.BAIZE_AURA_CELLS
                     }.minByOrNull { it.hp / it.maxHp }
                     if (patient != null && patient.hp < patient.maxHp) {
-                        val healed = healUnit(patient, 0.10f * patient.maxHp)
+                        val healed = healUnit(patient, 0.12f * patient.maxHp)
                         events.add(BattleEvent(EventKind.HEAL, patient.x, patient.y, healed, patient.id))
                     }
                 }
@@ -815,12 +825,12 @@ class BattleEngine(
     private fun explodeHuodao(u: Unit) {
         for (b in buildings) {
             if (!b.dead && b.distanceTo(u.gx, u.gy) <= CombatMath.HUODAO_RADIUS) {
-                damageBuilding(b, CombatMath.huodaoDamage(u.atk, GameConfig.isTower(b.type)), u)
+                damageBuilding(b, CombatMath.huodaoDamage(u.atk, GameConfig.isTower(b.type) || b.type == BuildingType.WALL, b.maxHp), u)
             }
         }
         for (d in defenders) {
             if (!d.dead && hypot(d.gx - u.gx, d.gy - u.gy) <= CombatMath.HUODAO_RADIUS) {
-                damageUnit(d, CombatMath.huodaoDamage(u.atk, isTower = false), killer = u)
+                damageUnit(d, CombatMath.huodaoDamage(u.atk, isTower = false, targetMaxHp = d.maxHp), killer = u)
             }
         }
         events.add(BattleEvent(EventKind.HIT_BUILDING, u.x, u.y, CombatMath.huodaoDamage(u.atk, true), u.id))
@@ -1028,7 +1038,7 @@ class BattleEngine(
         u.attackAnimT = 0f
         u.switchState(UnitState.Windup)
         when (cfg.skill) {
-            SkillType.LIFESTEAL -> healUnit(u, dmg * 0.30f)
+            SkillType.LIFESTEAL -> healUnit(u, dmg * 0.25f)
             SkillType.BURN -> {
                 target.burnDps = maxOf(target.burnDps, CombatMath.burnDps(u.atk))
                 target.burnLeft = CombatMath.BURN_DURATION
@@ -1081,7 +1091,7 @@ class BattleEngine(
         u.attackAnimT = 0f
         u.switchState(UnitState.Windup)
         when (cfg.skill) {
-            SkillType.LIFESTEAL -> healUnit(u, dmg * 0.30f)
+            SkillType.LIFESTEAL -> healUnit(u, dmg * 0.25f)
             SkillType.BURN -> target.status.applyBurn(CombatMath.burnDps(u.atk))
             SkillType.PIERCE -> {
                 val second = defenders.filter { !it.dead && it.id != target.id }
@@ -1235,7 +1245,7 @@ class BattleEngine(
         if (b.level >= 15 && b.effBranch == 1) {
             for (u in units) {
                 if (!u.dead && hypot(u.gx - b.centerX, u.gy - b.centerY) <= 3.0f) {
-                    u.status.applySlow(0.60f, 0.20f, 0.3f)
+                    u.status.applySlow(0.35f, 0.20f, 0.3f)
                     u.status.applyVulnerable(0.20f, 0.3f)
                 }
             }
@@ -1245,14 +1255,14 @@ class BattleEngine(
         val aura = lingyunAuraFor(b)
         b.cooldown = b.interval / (1f + (aura?.atkSpeedBonus ?: 0f))
         b.shotCount += 1
-        val slowMove = if (b.level >= 5) 0.40f else 0.30f
-        val slowAtk = if (b.level >= 5) 0.20f else 0f
+        val slowMove = if (b.level >= 5) 0.35f else 0.25f
+        val slowAtk = 0.20f
         val freezeRoll = b.level >= 10 && b.shotCount % 3 == 0
         for (u in units) {
             if (u.dead || hypot(u.gx - b.centerX, u.gy - b.centerY) > 3.0f) continue
             if (!CombatMath.towerCanHit(b.canHitAir, u.flying)) continue
             u.status.applySlow(slowMove, slowAtk, 2.5f)
-            if (freezeRoll && rnd.nextFloat() < 0.45f) {
+            if (freezeRoll && rnd.nextFloat() < 0.20f) {
                 u.status.applyFreeze(if (u.holy) 0.5f else 1.0f)
             }
             damageUnit(u, b.damage * (1f + (aura?.damageBonus ?: 0f)))
@@ -1302,10 +1312,10 @@ class BattleEngine(
         projectiles.add(
             Projectile(nextId++, b.x, b.y - 54f, target.id, dmg, 420f, b.splashCells, false, payload)
         )
-        // 青鸾5级连珠羽：25% 额外一支 60% 伤害
-        if (b.type == BuildingType.QINGLUAN_TOWER && b.level >= 5 && rnd.nextFloat() < 0.25f) {
+        // 青鸾5级副箭（v2.0）：20% 概率追加 50% 副箭
+        if (b.type == BuildingType.QINGLUAN_TOWER && b.level >= 5 && rnd.nextFloat() < 0.20f) {
             projectiles.add(
-                Projectile(nextId++, b.x, b.y - 54f, target.id, dmg * 0.6f, 460f, 0f, false, payload)
+                Projectile(nextId++, b.x, b.y - 54f, target.id, dmg * 0.5f, 460f, 0f, false, payload)
             )
         }
     }
@@ -1362,7 +1372,7 @@ class BattleEngine(
                     tower.atkStacks /= 2
                     tower.stackTargetId = -1
                 }
-                // 15B 碎空青羽：穿透直线上最多 3 个敌人，距离每格 +6%（上限+36%）
+                // 15B 碎空青羽：穿透直线上最多 3 个敌人，距离每格 +4%（v2.0，穿透限 3 敌含主目标）
                 if (pl.towerLevel >= 15 && CombatMath.effectiveBranch(pl.towerLevel, pl.towerBranch) == 2) {
                     val dx = target.gx - pl.fromGx
                     val dy = target.gy - pl.fromGy
@@ -1377,14 +1387,14 @@ class BattleEngine(
                     }.sortedBy { hypot(it.gx - pl.fromGx, it.gy - pl.fromGy) }.take(2)
                     for (u in pierced) {
                         val distCells = hypot(u.gx - pl.fromGx, u.gy - pl.fromGy)
-                        val bonus = 1f + minOf(0.36f, 0.06f * distCells)
+                        val bonus = 1f + 0.04f * distCells
                         damageUnit(u, p.damage * bonus)
                         events.add(BattleEvent(EventKind.HIT_UNIT, u.x, u.y, p.damage * bonus, u.id))
                     }
                 }
             }
             BuildingType.LEI_DRUM -> {
-                val radius = 1.8f * if (pl.heavyShot) 1.3f else 1f
+                val radius = 2.2f * if (pl.heavyShot) 1.3f else 1f
                 val branchB = pl.towerLevel >= 15 &&
                     CombatMath.effectiveBranch(pl.towerLevel, pl.towerBranch) == 2
                 val hit = units.filter { !it.dead && hypot(it.gx - target.gx, it.gy - target.gy) <= radius }
@@ -1423,7 +1433,7 @@ class BattleEngine(
                 val branch = CombatMath.effectiveBranch(pl.towerLevel, pl.towerBranch)
                 val ignore = if (pl.towerLevel >= 10) 0.25f else 0f
                 val hit = units.filter {
-                    !it.dead && !it.flying && hypot(it.gx - target.gx, it.gy - target.gy) <= 2.2f
+                    !it.dead && !it.flying && hypot(it.gx - target.gx, it.gy - target.gy) <= 2.0f
                 }
                 for (u in hit) {
                     val dist = hypot(u.gx - target.gx, u.gy - target.gy)
@@ -1673,6 +1683,11 @@ class BattleEngine(
         EconomyEngine.bumpTask(state, "win_1", 1)
         EconomyEngine.bumpTask(state, "win_3", 1)
         val best = state.levelStars[level.id] ?: 0
+        if (best == 0) {
+            // v2.0 仙晶来源：战役首通（文档未给数额，取每关 10 仙晶）
+            state.resources += Resources(crystal = 10)
+            state.earnedTotal += Resources(crystal = 10)
+        }
         if (r.stars > best) state.levelStars[level.id] = r.stars
     }
 

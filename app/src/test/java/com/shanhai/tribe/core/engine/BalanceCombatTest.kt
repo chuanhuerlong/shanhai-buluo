@@ -84,11 +84,11 @@ class BalanceCombatTest {
     // ---------------- 异兽技能百分比 ----------------
 
     @Test
-    fun xuanwu_shield_20_percent_refresh_takes_higher() {
-        assertClose(200f, CombatMath.xuanwuShieldAmount(1000f))
-        // 刷新取高不叠加：剩 250 不被 200 覆盖，剩 50 补到 200
-        assertClose(250f, CombatMath.refreshedShield(250f, 1000f))
-        assertClose(200f, CombatMath.refreshedShield(50f, 1000f))
+    fun xuanwu_shield_25_percent_refresh_takes_higher() {
+        assertClose(250f, CombatMath.xuanwuShieldAmount(1000f)) // v2.0 25%
+        // 刷新取高不叠加：剩 300 不被 250 覆盖，剩 50 补到 250
+        assertClose(300f, CombatMath.refreshedShield(300f, 1000f))
+        assertClose(250f, CombatMath.refreshedShield(50f, 1000f))
     }
 
     @Test
@@ -108,10 +108,11 @@ class BalanceCombatTest {
     }
 
     @Test
-    fun huodao_self_destruct_tower_times_3() {
-        // 650% 攻击力，对防御塔 ×3
-        assertClose(650f, CombatMath.huodaoDamage(100f, isTower = false))
-        assertClose(1950f, CombatMath.huodaoDamage(100f, isTower = true))
+    fun huodao_self_destruct_tower_times_2() {
+        // v2.0：600% 攻击力 + 目标 15% 最大生命，对城墙/防御塔 ×2
+        assertClose(600f, CombatMath.huodaoDamage(100f, isTower = false))
+        assertClose(750f, CombatMath.huodaoDamage(100f, isTower = false, targetMaxHp = 1000f))
+        assertClose(1500f, CombatMath.huodaoDamage(100f, isTower = true, targetMaxHp = 1000f))
         assertClose(1.8f, CombatMath.HUODAO_RADIUS)
     }
 
@@ -139,15 +140,15 @@ class BalanceCombatTest {
         assertTrue(CombatMath.towerCanHit(canHitAir = true, targetFlying = true))
         assertTrue(CombatMath.towerCanHit(canHitAir = true, targetFlying = false))
 
-        // 核心 1.0 格 150%，外圈 100%，圈外 0
-        assertClose(1.5f, CombatMath.xuanwuCannonMul(0.5f, targetArmor = 0f))
+        // 核心 1.0 格 135%，外圈 100%，圈外 0（v2.0）
+        assertClose(1.35f, CombatMath.xuanwuCannonMul(0.5f, targetArmor = 0f))
         assertClose(1.0f, CombatMath.xuanwuCannonMul(1.5f, targetArmor = 0f))
         assertClose(0f, CombatMath.xuanwuCannonMul(2.5f, targetArmor = 0f))
-        // 重甲（护甲>=30）额外 +55%
+        // 重甲（基础护甲>=30）额外 +40%（v2.0）
         assertTrue(CombatMath.isHeavy(30f))
         assertFalse(CombatMath.isHeavy(29f))
-        assertClose(1.5f * 1.55f, CombatMath.xuanwuCannonMul(0.5f, targetArmor = 35f))
-        assertClose(1.55f, CombatMath.xuanwuCannonMul(1.5f, targetArmor = 60f))
+        assertClose(1.35f * 1.40f, CombatMath.xuanwuCannonMul(0.5f, targetArmor = 35f))
+        assertClose(1.40f, CombatMath.xuanwuCannonMul(1.5f, targetArmor = 60f))
     }
 
     // ---------------- 灵韵星盘：替代制取最高档不叠加 ----------------
@@ -190,11 +191,11 @@ class BalanceCombatTest {
         assertEquals(2, CombatMath.yongSoldierCount(1, 0))
         assertEquals(3, CombatMath.yongSoldierCount(5, 0))
         assertEquals(1, CombatMath.yongSoldierCount(15, 1)) // 镇岳巨灵合体
-        assertEquals(4, CombatMath.yongSoldierCount(15, 2)) // 千机战偶
+        assertEquals(3, CombatMath.yongSoldierCount(15, 2)) // 千机战偶上限 3（v2.0）
         assertClose(12f, CombatMath.yongReviveSec(1, 0))
         assertClose(9f, CombatMath.yongReviveSec(5, 0))
         assertClose(10f, CombatMath.yongReviveSec(15, 1))
-        assertClose(5f, CombatMath.yongReviveSec(15, 2))
+        assertClose(8f, CombatMath.yongReviveSec(15, 2)) // v2.0 复活 8s
         assertClose(25f, CombatMath.yongSoldierArmor(1, 0))
         assertClose(45f, CombatMath.yongSoldierArmor(10, 0))
         assertClose(65f, CombatMath.yongSoldierArmor(15, 1))

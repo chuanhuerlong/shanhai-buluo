@@ -13,9 +13,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 兽潮进行时退出判负（等同大殿被摧毁，走重开保留 20% 流程）：
- * 防守开始写「防守进行中」标记落盘、正常结算后清除；新进程启动读档发现标记
- * 未清除即判负重开、不再补打；切后台同进程返回不判负；无标记（含旧档）正常。
+ * 兽潮进行时中断（v2.0 断点保护限 3 次：暂停保留重新发动；
+ * 保护用尽才判负重开保留 20%）：防守开始写标记落盘、正常结算后清除；
+ * 切后台同进程返回不判负；无标记（含旧档）正常。
  * 存档 JSON 往返需 org.json 真实现，JVM 单测以状态字段模拟读档结果。
  */
 class DefenseAbandonTest {
@@ -62,6 +62,7 @@ class DefenseAbandonTest {
     @Test
     fun startup_with_marker_judges_defeat_and_restarts_20pct() {
         val s = inProgressState()
+        s.defenseBreakpointsUsed = 3 // v2.0 断点保护已用尽
         // 模拟进程被杀后重进：新进程读档（标记未清除）→ 启动判定
         val abandoned = DefenseFlow.checkAbandonedDefense(s, seed = 42L)
         assertNotNull(abandoned)
@@ -159,6 +160,7 @@ class DefenseAbandonTest {
         val s = SaveManager.newGame()
         s.resources = Resources(500, 500, 500)
         s.defenseInProgressKey = 999 // 非法节日键（存档损坏/未来版本）
+        s.defenseBreakpointsUsed = 3
         val abandoned = DefenseFlow.checkAbandonedDefense(s, seed = 1L)
         assertNotNull(abandoned)
         assertTrue(abandoned!!.message.contains("兽潮未退便离场，部落已陷落"))

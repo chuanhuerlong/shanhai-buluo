@@ -523,7 +523,7 @@ class GameStore(private val context: Context) {
             Audio.manager.play(SoundId.BUILD)
             showToast("开始建造${cfg.name}")
         } else {
-            showToast("无法建造：资源不足或位置不可用")
+            showToast(if (!GameConfig.workerAvailable(state)) "匠人都在施工（${GameConfig.workersBusy(state)}/${GameConfig.workerCap(state)}），等一处完工或升级大殿增员" else "无法建造：资源不足或位置不可用")
         }
     }
 
@@ -532,7 +532,10 @@ class GameStore(private val context: Context) {
             Audio.manager.play(SoundId.UPGRADE)
             showToast("开始升级")
         } else {
-            showToast("无法升级：资源不足或正在施工")
+            showToast(when {
+                !GameConfig.workerAvailable(state) -> "匠人都在施工（${GameConfig.workersBusy(state)}/${GameConfig.workerCap(state)}），等一处完工或升级大殿增员"
+                else -> "无法升级：资源不足/正在施工/已达大殿门控上限（非大殿建筑不超过大殿等级）"
+            })
         }
     }
 
@@ -541,7 +544,7 @@ class GameStore(private val context: Context) {
             Audio.manager.play(SoundId.UPGRADE)
             showToast("加速完成，建造/升级已结束")
         } else {
-            showToast("灵玉不足，无法加速")
+            showToast("仙晶不足，无法加速（仙晶来自成就/首通/兽潮里程碑）")
         }
     }
 
@@ -555,17 +558,14 @@ class GameStore(private val context: Context) {
             val housing = GameConfig.beastConfig(type).housingSpace
             showToast(when {
                 GameConfig.campCapacity(state) <= 0 -> "没有兽营，先建造兽营存放异兽"
-                GameConfig.campBeastTotal(state) + GameConfig.trainingQueuePopulation(state) + housing >
-                    GameConfig.campCapacity(state) ->
-                    "兽营人口已满（${GameConfig.campBeastTotal(state)}/${GameConfig.campCapacity(state)}），升级兽营扩容"
                 GameConfig.trainingQueuePopulation(state) + housing > GameConfig.trainingQueueCap(state) ->
-                    "训练队列人口已满（上限 ${GameConfig.trainingQueueCap(state)}），升级异兽巢扩容"
+                    "预队列人口已满（上限 ${GameConfig.trainingQueueCap(state)}=兽营容量），升级兽营扩容"
                 else -> "无法训练：未解锁/麒麟限带/灵露不足"
             })
         }
     }
 
-    /** 批量训练：整批入队扣费（人口口径整批校验：队列人口/兽营容量/灵露） */
+    /** 批量训练：整批入队扣费（v2.0 预队列口径：预队列人口上限=兽营容量/灵露） */
     fun trainBatch(types: List<BeastType>): Boolean {
         return if (EconomyEngine.startTrainBatch(state, types, System.currentTimeMillis())) {
             Audio.manager.play(SoundId.TRAIN)
@@ -576,11 +576,8 @@ class GameStore(private val context: Context) {
             val batchPop = types.sumOf { GameConfig.beastConfig(it).housingSpace }
             showToast(when {
                 GameConfig.campCapacity(state) <= 0 -> "没有兽营，先建造兽营存放异兽"
-                GameConfig.campBeastTotal(state) + GameConfig.trainingQueuePopulation(state) + batchPop >
-                    GameConfig.campCapacity(state) ->
-                    "兽营容量人口不足（${GameConfig.campBeastTotal(state) + GameConfig.trainingQueuePopulation(state)}/${GameConfig.campCapacity(state)}），整批无法入队"
                 GameConfig.trainingQueuePopulation(state) + batchPop > GameConfig.trainingQueueCap(state) ->
-                    "训练队列人口已满（上限 ${GameConfig.trainingQueueCap(state)}），升级异兽巢扩容"
+                    "预队列人口已满（上限 ${GameConfig.trainingQueueCap(state)}=兽营容量），整批无法入队"
                 else -> "无法批量训练：未解锁/麒麟限带/灵露不足"
             })
             false
@@ -608,18 +605,34 @@ class GameStore(private val context: Context) {
             showToast("加速完成，整个训练队列已入营")
             saveNow()
         } else {
-            showToast("灵玉不足，无法加速")
+            showToast("仙晶不足，无法加速（仙晶来自成就/首通/兽潮里程碑）")
         }
     }
 
     /**
-     * 防御塔 15 级分支选择：0 未选 / 1=A / 2=B（详情页专名按钮）。
-     * 假设：允许随时切换，无冷却/无费用（fix8 整合假设，待用户确认）。
+     * 防御塔 15 级分支选择（v2.0）：首次选择免费；之后每次切换耗灵木
+     * [GameConfig.BRANCH_SWITCH_WOOD] 且 12 小时冷却（防星盘减费套利）。
+     * 测试版不扣费但仍走冷却提示口径外——测试版直接切换便于验收。
      */
     fun setBranch(uid: Int, branch: Int) {
         val b = state.buildings.firstOrNull { it.uid == uid } ?: return
         if (!GameConfig.isTower(b.type) || b.level < 15 || branch !in 1..2) return
+        if (b.branch == branch) return
+        val now = System.currentTimeMillis()
+        if (b.branch != 0 && !TestMode.enabled) {
+            val cdLeft = b.branchSwitchAt + GameConfig.BRANCH_SWITCH_COOLDOWN_MS - now
+            if (cdLeft > 0) {
+                showToast("分支切换冷却中，还需 ${cdLeft / 3600000}时${(cdLeft % 3600000) / 60000}分")
+                return
+            }
+            if (state.resources.wood < GameConfig.BRANCH_SWITCH_WOOD) {
+                showToast("切换分支需灵木 ${GameConfig.BRANCH_SWITCH_WOOD}，当前 ${state.resources.wood}")
+                return
+            }
+            state.resources -= Resources(wood = GameConfig.BRANCH_SWITCH_WOOD)
+        }
         b.branch = branch
+        if (!TestMode.enabled) b.branchSwitchAt = now
         saveNow()
         Audio.manager.play(SoundId.CLICK)
         val names = GameConfig.branchNames(b.type)
@@ -627,12 +640,24 @@ class GameStore(private val context: Context) {
         showToast("${GameConfig.buildingConfig(b.type).name} 已切换为「${label ?: if (branch == 1) "A" else "B"}」")
     }
 
+    /** 关闭兽潮五分钟征兆提示（只关本场；chief 面板可整体开关） */
+    fun dismissOmenPopup(key: Int) {
+        state.omenPopupDismissedKey = key
+        saveNow()
+    }
+
+    fun toggleOmenPopup() {
+        state.omenPopupEnabled = !state.omenPopupEnabled
+        saveNow()
+        showToast(if (state.omenPopupEnabled) "兽潮提前提示已开启" else "兽潮提前提示已关闭")
+    }
+
     fun accelerateBeast(type: BeastType) {
         if (EconomyEngine.accelerateBeastUpgrade(state, type, System.currentTimeMillis())) {
             Audio.manager.play(SoundId.UPGRADE)
             showToast("加速完成，升级已结束")
         } else {
-            showToast("灵玉不足，无法加速")
+            showToast("仙晶不足，无法加速（仙晶来自成就/首通/兽潮里程碑）")
         }
     }
 
@@ -694,7 +719,7 @@ class GameStore(private val context: Context) {
 
     fun claimTask(id: String) {
         val r = EconomyEngine.claimTask(state, id)
-        if (r.jade > 0 || r.wood > 0 || r.dew > 0) {
+        if (r.jade > 0 || r.wood > 0 || r.dew > 0 || r.crystal > 0) {
             Audio.manager.play(SoundId.COLLECT)
             showToast("领取奖励：${resStr(r)}")
         }
@@ -704,5 +729,6 @@ class GameStore(private val context: Context) {
 fun resStr(r: Resources) = buildString {
     if (r.jade > 0) append("灵玉${r.jade} ")
     if (r.wood > 0) append("灵木${r.wood} ")
-    if (r.dew > 0) append("灵露${r.dew}")
+    if (r.dew > 0) append("灵露${r.dew} ")
+    if (r.crystal > 0) append("仙晶${r.crystal}")
 }.trim()

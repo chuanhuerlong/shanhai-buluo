@@ -1,35 +1,43 @@
 package com.shanhai.tribe.core.model
 
-/** 资源类型：灵玉(通用货币) / 灵木(建造) / 灵露(训练异兽与战斗部署) */
+/** 资源类型：灵木(建造) / 灵露(练兵养成) / 灵玉(高阶材料) / 仙晶(硬通货：加速/保护符/装饰，v2.0 拆分) */
 enum class ResourceType(val label: String) {
-    JADE("灵玉"), WOOD("灵木"), DEW("灵露")
+    JADE("灵玉"), WOOD("灵木"), DEW("灵露"), CRYSTAL("仙晶")
 }
 
 data class Resources(
     val jade: Int = 0,
     val wood: Int = 0,
-    val dew: Int = 0
+    val dew: Int = 0,
+    /** 仙晶：纯硬通货（加速/保护符/装饰），不占仓库容量、不被掠夺（v2.0） */
+    val crystal: Int = 0
 ) {
-    operator fun plus(o: Resources) = Resources(jade + o.jade, wood + o.wood, dew + o.dew)
-    operator fun minus(o: Resources) = Resources(jade - o.jade, wood - o.wood, dew - o.dew)
-    operator fun times(k: Float) = Resources((jade * k).toInt(), (wood * k).toInt(), (dew * k).toInt())
+    operator fun plus(o: Resources) =
+        Resources(jade + o.jade, wood + o.wood, dew + o.dew, crystal + o.crystal)
+    operator fun minus(o: Resources) =
+        Resources(jade - o.jade, wood - o.wood, dew - o.dew, crystal - o.crystal)
+    operator fun times(k: Float) =
+        Resources((jade * k).toInt(), (wood * k).toInt(), (dew * k).toInt(), (crystal * k).toInt())
 
     fun get(t: ResourceType) = when (t) {
         ResourceType.JADE -> jade
         ResourceType.WOOD -> wood
         ResourceType.DEW -> dew
+        ResourceType.CRYSTAL -> crystal
     }
 
     fun with(t: ResourceType, v: Int) = when (t) {
         ResourceType.JADE -> copy(jade = v)
         ResourceType.WOOD -> copy(wood = v)
         ResourceType.DEW -> copy(dew = v)
+        ResourceType.CRYSTAL -> copy(crystal = v)
     }
 
-    fun canAfford(c: Resources) = jade >= c.jade && wood >= c.wood && dew >= c.dew
+    fun canAfford(c: Resources) =
+        jade >= c.jade && wood >= c.wood && dew >= c.dew && crystal >= c.crystal
 
     fun capAt(cap: Resources) =
-        Resources(minOf(jade, cap.jade), minOf(wood, cap.wood), minOf(dew, cap.dew))
+        Resources(minOf(jade, cap.jade), minOf(wood, cap.wood), minOf(dew, cap.dew), crystal)
 
     /**
      * 只封顶增量、不没收超容量存量（fix8）：当前已超容量（如初始灵玉
@@ -42,7 +50,8 @@ data class Resources(
         return Resources(
             one(jade, gain.jade, cap.jade),
             one(wood, gain.wood, cap.wood),
-            one(dew, gain.dew, cap.dew)
+            one(dew, gain.dew, cap.dew),
+            crystal + gain.crystal
         )
     }
 
@@ -58,7 +67,7 @@ enum class BeastType { NINE_TAIL_FOX, QIONGQI, TAOTIE, XUANWU, YINGLONG, ZHUQUE,
 enum class SkillType { LIFESTEAL, BERSERK, DEVOUR, SHIELD, HEAL, BURN, PIERCE, AURA, SELF_DESTRUCT, HOLY }
 
 /** 建筑类型：大殿/资源/兵营/祭坛/防御塔 */
-enum class BuildingType { TOWN_HALL, JADE_MINE, WOOD_LODGE, DEW_SPRING, BEAST_NEST, ALTAR, BEAST_CAMP, QINGLUAN_TOWER, LEI_DRUM, XUANWU_CANNON, DEW_STORAGE, WOOD_STORAGE, JADE_STORAGE, HANYU_TOWER, YONG_CAMP, CHIZHANG_DING, LINGYUN_DISK }
+enum class BuildingType { TOWN_HALL, JADE_MINE, WOOD_LODGE, DEW_SPRING, BEAST_NEST, ALTAR, BEAST_CAMP, QINGLUAN_TOWER, LEI_DRUM, XUANWU_CANNON, DEW_STORAGE, WOOD_STORAGE, JADE_STORAGE, HANYU_TOWER, YONG_CAMP, CHIZHANG_DING, LINGYUN_DISK, WALL, WORKER_HUT }
 
 /** 基地建筑实例（60×60 等距网格摆放） */
 data class BuildingState(
@@ -79,6 +88,8 @@ data class BuildingState(
     var buildDurationMs: Long = 0L,
     /** 防御塔 15 级分支：0 未选 / 1=A / 2=B（总案 6.2） */
     var branch: Int = 0,
+    /** 上次分支切换真实时间戳（v2.0：切换耗木 10000 + 12 小时冷却；0=从未切换，首次选择免费） */
+    var branchSwitchAt: Long = 0L,
     // ---- 运行期表现字段：不落盘 ----
     /** 受击闪白/抖动 0..1，受击置 1 后由帧循环衰减 */
     var hitFlash: Float = 0f,
@@ -174,6 +185,14 @@ data class PlayerState(
      * 旧存档无此字段时取默认值 0（未进行）。
      */
     var defenseInProgressKey: Int = 0,
+    /** 防守断点保护已用次数（v2.0：切后台/进程被杀暂停保留，限 3 次；超限再中断才判负重开） */
+    var defenseBreakpointsUsed: Int = 0,
+    /** 双轨时钟尺度已迁移到 v2.0（1 游戏日=2 小时在线）；旧档首次同步按天序号等比换算不跳日 */
+    var clockScaleV2: Boolean = false,
+    /** 兽潮前 5 分钟弹窗倒计时提示开关（可关闭，v2.0） */
+    var omenPopupEnabled: Boolean = true,
+    /** 已关闭提示的节日键（同一场不再弹） */
+    var omenPopupDismissedKey: Int = 0,
     // ---- 累计在线时钟（1 游戏日 = 6 小时累计前台在线时长，见 DefenseConfig.DAY_ONLINE_MS） ----
     /**
      * 累计前台在线毫秒：日期由 floor(clockOnlineMs / DAY_ONLINE_MS) 推导，

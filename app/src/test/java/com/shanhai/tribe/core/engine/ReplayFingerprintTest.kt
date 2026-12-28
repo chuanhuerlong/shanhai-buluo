@@ -41,7 +41,6 @@ class ReplayFingerprintTest {
     private fun runLevel(id: Int): Run {
         val state = newState()
         val battle = BattleEngine(GameConfig.levelConfig(id), state)
-        battle.dew = 500f
         val queue = mutableListOf(BeastType.NINE_TAIL_FOX, BeastType.QIONGQI, BeastType.TAOTIE, BeastType.XUANWU, BeastType.ZHULONG)
         var nextCell = 0
         for (type in queue) {
@@ -90,7 +89,6 @@ class ReplayFingerprintTest {
             }
             val r = battle.result
             dump.append('R').append(if (r == null) "-" else if (r.won) "win" else "lose")
-            dump.append("D").append(battle.dew.toRawBits())
             dump.append("T").append(battle.timeLeft.toRawBits())
             dump.append('\n')
         }

@@ -148,6 +148,8 @@ fun BaseScreen(store: GameStore) {
             TimerText(store, Modifier.align(Alignment.TopCenter).offset(y = (-9).dp))
             // 护盾剩余（shieldUntilAt 未到期时显示在计时器下方）
             ShieldText(store, Modifier.align(Alignment.TopCenter).offset(y = 14.dp))
+            // v2.0 兽潮五分钟征兆提示（可关闭；在线时长口径）
+            OmenPopupBanner(store, Modifier.align(Alignment.TopCenter).offset(y = 44.dp))
             // 右上：三资源竖排胶囊
             Column(
                 Modifier.align(Alignment.TopEnd),
@@ -160,6 +162,9 @@ fun BaseScreen(store: GameStore) {
                 ResourceCapsule("lingyu", "灵玉", s.resources.jade, cap.jade, prod.jade)
                 ResourceCapsule("lingmu", "灵木", s.resources.wood, cap.wood, prod.wood)
                 ResourceCapsule("linglu", "灵露", s.resources.dew, cap.dew, prod.dew)
+                // v2.0 仙晶（硬通货，无仓库上限）+ 匠人占用
+                ResourceCapsule("xianjing", "仙晶", s.resources.crystal, 0, 0)
+                ResourceCapsule("jiangren", "匠人", GameConfig.workersBusy(s), GameConfig.workerCap(s), 0)
             }
             // 左下：战役大方钮
             BigSquareButton("战役", Modifier.align(Alignment.BottomStart)) { store.goto(Screen.CAMPAIGN) }
@@ -275,6 +280,35 @@ private fun ShieldText(store: GameStore, modifier: Modifier = Modifier) {
     }
 }
 
+/** 兽潮发动前 5 分钟倒计时提示（v2.0，可关闭；chief 面板可整体开关） */
+@Composable
+private fun OmenPopupBanner(store: GameStore, modifier: Modifier = Modifier) {
+    store.frame
+    val s = store.state
+    if (!s.omenPopupEnabled) return
+    val next = com.shanhai.tribe.core.engine.DefenseClock.nextFestival(s) ?: return
+    val leftMs = next.triggerOnlineMs - s.clockOnlineMs
+    if (leftMs !in 1..300_000L) return
+    if (s.omenPopupDismissedKey == next.key) return
+    Surface(shape = RoundedCornerShape(50), color = C.PANEL, modifier = modifier) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "${next.festival.name}兽潮约 ${leftMs / 60000}分${(leftMs % 60000) / 1000}秒后发动（在线计时）",
+                style = uiTextStyle(12.sp, C.GOLD, true), maxLines = 1
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "关闭", style = uiTextStyle(12.sp, C.TEXT_DIM, true),
+                modifier = Modifier.clickable { store.dismissOmenPopup(next.key) }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
 @Composable
 private fun ResourceCapsule(iconId: String, name: String, value: Int, cap: Int, perHour: Int) {
     Surface(shape = RoundedCornerShape(50), color = C.PANEL) {
@@ -285,8 +319,8 @@ private fun ResourceCapsule(iconId: String, name: String, value: Int, cap: Int, 
             ResIcon(iconId, name, size = 20.dp)
             Spacer(Modifier.width(6.dp))
             Column {
-                Text(if (TestMode.enabled) "$name ∞" else "$name $value/$cap", style = uiTextStyle(14.sp, C.TEXT, true), maxLines = 1, softWrap = false)
-                Text("+$perHour/时", color = C.TEXT_DIM, fontSize = 9.sp, maxLines = 1)
+                Text(if (TestMode.enabled && name != "匠人") "$name ∞" else if (cap > 0) "$name $value/$cap" else "$name $value", style = uiTextStyle(14.sp, C.TEXT, true), maxLines = 1, softWrap = false)
+                if (perHour > 0) Text("+$perHour/时", color = C.TEXT_DIM, fontSize = 9.sp, maxLines = 1)
             }
         }
     }
@@ -332,6 +366,8 @@ private fun ChiefPanel(store: GameStore, onClose: () -> Unit) {
             Text("大殿等级 Lv.${GameConfig.townHallLevel(s)}　兽营人口 ${GameConfig.campBeastTotal(s)}/${GameConfig.campCapacity(s)}（${GameConfig.campBeastCount(s)} 只）",
                 color = C.TEXT, fontSize = 14.sp)
             Text("防守胜场 ${s.defenseWinsTotal}　战役胜利 ${s.winsTotal}", color = C.TEXT_DIM, fontSize = 13.sp)
+            Text("匠人 ${GameConfig.workersBusy(s)}/${GameConfig.workerCap(s)} 施工中　仙晶 ${s.resources.crystal}　断点保护已用 ${s.defenseBreakpointsUsed}/3",
+                color = C.TEXT_DIM, fontSize = 13.sp)
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 UiButton(if (s.soundOn) "音效：开" else "音效：关", UiBtnStyle.SECONDARY,
@@ -339,6 +375,8 @@ private fun ChiefPanel(store: GameStore, onClose: () -> Unit) {
                 UiButton("任务", UiBtnStyle.SECONDARY,
                     onClick = { onClose(); store.taskTab = 0; store.goto(Screen.TASKS) },
                     width = 110.dp, height = 48.dp, fontSize = 14.sp)
+                UiButton(if (s.omenPopupEnabled) "兽潮提示：开" else "兽潮提示：关", UiBtnStyle.SECONDARY,
+                    onClick = { store.toggleOmenPopup() }, width = 150.dp, height = 48.dp, fontSize = 14.sp)
                 UiButton("成就", UiBtnStyle.SECONDARY,
                     onClick = { onClose(); store.taskTab = 1; store.goto(Screen.TASKS) },
                     width = 110.dp, height = 48.dp, fontSize = 14.sp)
@@ -1088,7 +1126,7 @@ private fun BuildingInfoPanel(store: GameStore, b: BuildingState, onClose: () ->
             b.type == BuildingType.TOWN_HALL -> {
                 val cap = GameConfig.storageCap(store.state)
                 Text("仓库容量：玉${cap.jade} 木${cap.wood} 露${cap.dew}", color = C.TEXT, fontSize = fs(14f), lineHeight = fs(17f))
-                Text("大殿等级决定建筑解锁与统御上限（当前统御 ${GameConfig.commandCap(store.state)}，按人口计）",
+                Text("大殿等级决定建筑解锁、统御上限（当前统御 ${GameConfig.commandCap(store.state)}）与匠人数（${GameConfig.workerCap(store.state)} 名）；非大殿建筑等级不超过大殿",
                     color = C.TEXT_DIM, fontSize = fs(12f), lineHeight = fs(15f))
             }
             GameConfig.isTower(b.type) -> {
@@ -1098,7 +1136,7 @@ private fun BuildingInfoPanel(store: GameStore, b: BuildingState, onClose: () ->
                         if (dmg > 0) "　伤害 $dmg　射程 ${cfg.rangeCells} 格" else "　辅助/召唤型防御塔",
                     color = C.TEXT, fontSize = fs(14f), lineHeight = fs(17f)
                 )
-                Text("防御等级合计：${GameConfig.defenseTotalLevel(store.state)}（异兽生命 +${GameConfig.defenseTotalLevel(store.state) * 0.5f}%）",
+                Text("防御等级合计：${GameConfig.defenseTotalLevel(store.state)}（异兽生命 +${minOf(30f, GameConfig.defenseTotalLevel(store.state) * 0.1f)}%，上限 +30%）",
                     color = C.TEXT_DIM, fontSize = fs(12f), lineHeight = fs(15f))
                 Spacer(Modifier.height(ds(8f)))
                 if (b.level >= 15) {
@@ -1107,7 +1145,7 @@ private fun BuildingInfoPanel(store: GameStore, b: BuildingState, onClose: () ->
                     val curName = when (b.branch) {
                         1 -> names?.first ?: "A"; 2 -> names?.second ?: "B"; else -> "未选（默认A）"
                     }
-                    Text("15 级分支（当前：$curName，可随时切换）",
+                    Text("15 级分支（当前：$curName；首次免费，切换耗木10000+12时冷却）",
                         color = C.GOLD, fontSize = fs(13f), lineHeight = fs(16f))
                     Spacer(Modifier.height(ds(6f)))
                     Row(horizontalArrangement = Arrangement.spacedBy(ds(10f))) {

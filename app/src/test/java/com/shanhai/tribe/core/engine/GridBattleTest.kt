@@ -28,7 +28,7 @@ class GridBattleTest {
     )
 
     private fun engine(spawns: List<GameConfig.EnemySpawn>): BattleEngine =
-        BattleEngine(level(spawns), state()).also { it.dew = 500f }
+        BattleEngine(level(spawns), state())
 
     private fun targetType(battle: BattleEngine, type: BeastType): BuildingType {
         val cell = when (type) {
@@ -168,7 +168,7 @@ class GridBattleTest {
     }
 
     @Test
-    fun loot_comes_only_from_resource_buildings_and_hall_adds_twenty_percent() {
+    fun loot_comes_only_from_resource_buildings_and_hall_adds_forty_percent() {
         val player = state()
         val before = player.resources
         val battle = BattleEngine(
@@ -181,7 +181,7 @@ class GridBattleTest {
                 )
             ),
             player
-        ).also { it.dew = 500f }
+        )
         for (b in battle.buildings) b.hp = if (b.type == BuildingType.TOWN_HALL) 100000f else 1f
         assertTrue(battle.deploy(BeastType.NINE_TAIL_FOX, 0, 5))
         assertTrue(battle.deploy(BeastType.TAOTIE, 13, 5))
@@ -197,13 +197,13 @@ class GridBattleTest {
         assertNotNull(r)
         r!!
         assertTrue(r.won)
-        // fix8 新产出战利品：矿Lv2玉8/h、林Lv1木20/h、泉Lv3露45/h，各×2h
-        val base = Resources(16, 40, 90)
+        // v2.0 战利品：矿Lv2玉15/h、林Lv1木40/h、泉Lv3露85/h，各×8h
+        val base = Resources(120, 320, 680)
         val bonus = base * GameConfig.BATTLE_HALL_LOOT_BONUS
         assertEquals(base + bonus, r.reward)
         assertEquals(bonus, r.hallBonus)
         assertEquals(4, r.lootEntries.size)
-        assertEquals(before + base + bonus, player.resources)
+        assertEquals(before + base + bonus + Resources(crystal = 10), player.resources) // +战役首通仙晶10
     }
 
     @Test

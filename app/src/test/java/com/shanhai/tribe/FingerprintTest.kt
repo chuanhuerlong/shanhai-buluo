@@ -48,7 +48,6 @@ class FingerprintTest {
     private fun runLevel(id: Int): Fingerprint {
         val state = newState()
         val battle = BattleEngine(GameConfig.levelConfig(id), state)
-        battle.dew = 500f
         val queue = mutableListOf(BeastType.NINE_TAIL_FOX, BeastType.QIONGQI, BeastType.TAOTIE, BeastType.XUANWU, BeastType.ZHULONG)
         var nextCell = 0
         for (type in queue) {

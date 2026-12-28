@@ -83,8 +83,8 @@ class ObstacleBatchTest {
     fun batch_train_rejected_whole_when_over_capacity() {
         val s = SaveManager.newGame()
         s.resources = Resources(9999, 9999, 9999)
-        s.beast(BeastType.NINE_TAIL_FOX).count = 9 // 容量10，只剩1
-        val batch = listOf(BeastType.NINE_TAIL_FOX, BeastType.NINE_TAIL_FOX)
+        // v2.0 预队列上限=兽营容量10：整批 11 只超预队列整批拒绝（营内库存无关）
+        val batch = List(11) { BeastType.NINE_TAIL_FOX }
         assertFalse(EconomyEngine.canTrainBatch(s, batch))
         val dewBefore = s.resources.dew
         assertFalse(EconomyEngine.startTrainBatch(s, batch, 10_000L))

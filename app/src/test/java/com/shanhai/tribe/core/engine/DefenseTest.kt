@@ -48,8 +48,8 @@ class DefenseTest {
         assertEquals(1.10f, byId["zhongyuan"]!!.pressure, 0.001f)
         assertEquals(0.75f, byId["zhongqiu"]!!.pressure, 0.001f)
         assertEquals(0.80f, byId["chongyang"]!!.pressure, 0.001f)
-        assertEquals(0.90f, byId["dongzhi"]!!.pressure, 0.001f)
-        assertEquals(1.00f, byId["chuxi"]!!.pressure, 0.001f)
+        assertEquals(0.82f, byId["dongzhi"]!!.pressure, 0.001f)
+        assertEquals(1.05f, byId["chuxi"]!!.pressure, 0.001f)
         // 中元全年最大、带鬼王 Boss；除夕年兽 Boss；冬至寒潮
         assertEquals(DefenseConfig.FESTIVALS.maxOf { it.pressure }, byId["zhongyuan"]!!.pressure, 0.001f)
         assertEquals(DefenseConfig.EnemyKind.BOSS_GHOST_KING, byId["zhongyuan"]!!.bossKind)
@@ -63,13 +63,13 @@ class DefenseTest {
 
     @Test
     fun budget_clamp_bounds() {
-        // 躺平：无塔无守卫，实际战力低于基准 75%，按 75% 算
+        // 躺平：无塔无守卫，实际战力低于基准 80%，按 80% 算（v2.0）
         val weak = baseState()
         weak.beasts.forEach { it.count = 0 }
         val baseline = DefenseConfig.hallBaselinePower(1)
-        assertTrue(DefenseConfig.playerDefensePower(weak) < baseline * 0.75f)
-        assertEquals(baseline * 0.75f, DefenseConfig.effectiveBasePower(weak), 0.01f)
-        // 超额准备：堆满高等级塔与守卫，按 130% 封顶
+        assertTrue(DefenseConfig.playerDefensePower(weak) < baseline * 0.80f)
+        assertEquals(baseline * 0.80f, DefenseConfig.effectiveBasePower(weak), 0.01f)
+        // 超额准备：堆满高等级塔与守卫，按 125% 封顶（v2.0）
         val strong = baseState()
         var uid = 100
         for (i in 0 until 6) {
@@ -78,8 +78,8 @@ class DefenseTest {
             )
         }
         strong.beast(BeastType.XUANWU).count = 10
-        assertTrue(DefenseConfig.playerDefensePower(strong) > baseline * 1.3f)
-        assertEquals(baseline * 1.3f, DefenseConfig.effectiveBasePower(strong), 0.01f)
+        assertTrue(DefenseConfig.playerDefensePower(strong) > baseline * 1.25f)
+        assertEquals(baseline * 1.25f, DefenseConfig.effectiveBasePower(strong), 0.01f)
         // 预算 = 有效基准 × 压力系数 × 年份系数
         val festival = DefenseConfig.festivalById("zhongyuan")!!
         assertEquals(

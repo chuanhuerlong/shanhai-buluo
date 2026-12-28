@@ -33,6 +33,7 @@ fun resourceColor(t: ResourceType) = when (t) {
     ResourceType.JADE -> C.JADE
     ResourceType.WOOD -> C.WOOD
     ResourceType.DEW -> C.DEW
+    ResourceType.CRYSTAL -> C.GOLD
 }
 
 fun beastColor(t: BeastType) = when (t) {
@@ -79,4 +80,6 @@ fun buildingColor(t: BuildingType) = when (t) {
     BuildingType.YONG_CAMP -> Color(0xFFA87C50)
     BuildingType.CHIZHANG_DING -> Color(0xFFB84A3A)
     BuildingType.LINGYUN_DISK -> Color(0xFF7A6AC8)
+    BuildingType.WALL -> Color(0xFF8A8F98)
+    BuildingType.WORKER_HUT -> Color(0xFFB07840)
 }

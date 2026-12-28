@@ -516,7 +516,7 @@ private fun NestActionRow(
                 val leftMs = EconomyEngine.trainingQueueRemainingMs(s, System.currentTimeMillis())
                 val acc = EconomyEngine.trainingQueueAccelerateCost(leftMs)
                 UiButton(
-                    "加速整队 玉${acc.jade}", UiBtnStyle.SECONDARY,
+                    "加速整队 仙晶${acc.crystal}", UiBtnStyle.SECONDARY,
                     enabled = TestMode.canAfford(s, acc),
                     onClick = { store.accelerateTrain() },
                     width = ds(150f), height = ds(40f), exactHeight = true, fontSize = fs(13f)
@@ -553,7 +553,7 @@ private fun AltarTaskBar(store: GameStore, type: BeastType) {
             UiBar(pct, UiBarKind.PROGRESS, Modifier.weight(1f), height = ds(14f))
             Spacer(Modifier.width(ds(10f)))
             UiButton(
-                "加速 玉${EconomyEngine.accelerateCost(leftMs).jade}", UiBtnStyle.PRIMARY,
+                "加速 仙晶${EconomyEngine.accelerateCost(leftMs).crystal}", UiBtnStyle.PRIMARY,
                 onClick = { store.accelerateBeast(busyType) },
                 width = ds(140f), height = ds(38f), exactHeight = true, fontSize = fs(13f)
             )

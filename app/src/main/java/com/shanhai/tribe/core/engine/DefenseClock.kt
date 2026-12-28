@@ -10,7 +10,7 @@ import com.shanhai.tribe.core.model.Resources
  * 防守模式时钟（纯逻辑，UI 只负责前台累加与展示/触发）。
  *
  * - 累计前台在线时长推进、退出/后台暂停：1 游戏日 =
- *   [DefenseConfig.DAY_ONLINE_MS]（6 小时）累计前台在线时长
+ *   [DefenseConfig.DAY_ONLINE_MS]（2 小时，v2.0）累计前台在线时长
  *   （时间尺度只写这一处常量，改尺度改它即可）。存档只保存累计在线毫秒 [PlayerState.clockOnlineMs]，
  *   当前绝对天序号 = floor(clockOnlineMs / DAY_ONLINE_MS)，第 1 年正月初一为 0；
  *   节日兽潮在该日开始的累计在线时刻（dayIndex × DAY_ONLINE_MS）发动。
@@ -23,12 +23,10 @@ import com.shanhai.tribe.core.model.Resources
  * - 发动前征兆只保留最后 15 秒（地震 2 秒 → 正常画面 → 过场视频，见
  *   DefenseConfig.FINAL_OMEN_MS 与 ui/defense/OmenOverlay）；无提前环境征兆。
  * - 战力预算在最终征兆开始时锁定（上层调用 lockBudget）。
- * - 经营产出按累计在线流逝的游戏日结算（每游戏日
- *   [DefenseConfig.DAY_PRODUCTION_HOURS] 小时量），单次结算封顶
- *   [DefenseConfig.PRODUCTION_SETTLE_CAP_DAYS] 天量——在线推进下正常逐日结算、
- *   封顶基本不触发，只作时间尺度常量调小等异常跳变的兜底；日期推进与兽潮
- *   队列不封顶。EconomyEngine 小时产出同样只按前台在线时长累计，
- *   离线不产出（见 EconomyEngine.onResume）。
+ * - v2.0 双轨时钟：本时钟只管兽潮农历（前台在线推进）；建造/研究/训练与
+ *   自然产出走真实时间离线运行（EconomyEngine），游戏日不再额外发产出
+ *   （废双通道）。兽潮发动前 5 分钟（在线时长口径）可弹倒计时提示，
+ *   见 [nextFestival] 与 BaseScreen 征兆提示条（可关闭）。
  * - 累计在线时长与系统时钟无关，改系统时间不影响日期；另保留
  *   clockMaxDayIndex 高水位防回退（例如日后调大 DAY_ONLINE_MS 时日期不倒退）。
  * - 旧档迁移（v4 锚点版 / v3 手动推进版，无累计在线时长）：保留存档中的
@@ -65,6 +63,27 @@ object DefenseClock {
     )
 
     fun defendedKey(year: Int, day: Int): Int = year * 100 + day
+
+    /**
+     * 下一场未发动兽潮（v2.0 五分钟征兆提示用）：从当前累计在线时刻起，
+     * 找 triggerOnlineMs 在未来最近的一场（排除已守住/已排队/进行中）。
+     * 返回 null 表示本年剩余节日均已处理（跨年由上层下次同步再算）。
+     */
+    fun nextFestival(state: PlayerState): FestivalInstance? {
+        if (state.clockOnlineMs < 0L) return null
+        val curYear = yearOf(dayIndexAt(state.clockOnlineMs))
+        var best: FestivalInstance? = null
+        for (year in curYear..curYear + 1) {
+            for (f in DefenseConfig.FESTIVALS) {
+                val inst = instance(f, year)
+                if (inst.triggerOnlineMs <= state.clockOnlineMs) continue
+                if (inst.key in state.defendedKeys || inst.key in state.pendingDefenseKeys ||
+                    inst.key == state.defenseInProgressKey) continue
+                if (best == null || inst.triggerOnlineMs < best.triggerOnlineMs) best = inst
+            }
+        }
+        return best
+    }
 
     /** 绝对天序号：第 1 年正月初一为 0 */
     fun dayIndexOf(year: Int, day: Int): Long =
@@ -139,28 +158,13 @@ object DefenseClock {
         state.calendarYear = yearOf(curIdx)
         state.calendarDay = dayOf(curIdx)
 
-        // ---- 经营产出：按累计在线流逝的游戏日结算，单次封顶 3 天量 ----
-        var gained = Resources.ZERO
+        // ---- 经营产出（v2.0 废双通道）：游戏日不再额外发产出，
+        // 自然产出只走 EconomyEngine 实时通道（离线照常、封顶仓库/暂存）。
+        val gained = Resources.ZERO
         var elapsedDays = 0L
         if (state.lastProductionDayIndex < 0L) state.lastProductionDayIndex = curIdx
         if (curIdx > state.lastProductionDayIndex) {
             elapsedDays = curIdx - state.lastProductionDayIndex
-            val settleDays = minOf(elapsedDays, DefenseConfig.PRODUCTION_SETTLE_CAP_DAYS.toLong())
-            val perHour = EconomyEngine.productionPerHour(state)
-            val hours = DefenseConfig.DAY_PRODUCTION_HOURS * settleDays
-            gained = Resources(
-                (perHour.jade * hours).toInt(),
-                (perHour.wood * hours).toInt(),
-                (perHour.dew * hours).toInt()
-            )
-            // 只封顶增量、不没收超容量存量（初始灵玉 1500 > 基础容量 400）
-            state.resources = state.resources.addCapped(gained, GameConfig.storageCap(state))
-            // 游戏日产出同样镜像暂存（与 EconomyEngine 小时产出同一口径）
-            EconomyEngine.mirrorProducerStored(state, gained)
-            state.earnedTotal = state.earnedTotal + gained
-            EconomyEngine.bumpTask(state, "collect_jade", gained.jade)
-            EconomyEngine.bumpTask(state, "collect_wood", gained.wood)
-            EconomyEngine.bumpTask(state, "collect_dew", gained.dew)
             state.lastProductionDayIndex = curIdx
         }
 
@@ -216,9 +220,22 @@ object DefenseClock {
      * 返回是否刚完成迁移。
      */
     private fun ensureMigrated(state: PlayerState): Boolean {
-        if (state.clockOnlineMs >= 0L) return false
+        if (state.clockOnlineMs >= 0L) {
+            // v2.0 尺度迁移：旧档累计在线按 6 小时/日计，等比换算到 2 小时/日，
+            // 保持当前天序号与当天进度比例不变（不跳日、不补排兽潮）。
+            if (!state.clockScaleV2) {
+                val dayIdx = state.clockOnlineMs / DefenseConfig.OLD_DAY_ONLINE_MS
+                val fracMs = state.clockOnlineMs % DefenseConfig.OLD_DAY_ONLINE_MS
+                state.clockOnlineMs = dayIdx * DefenseConfig.DAY_ONLINE_MS +
+                    fracMs * DefenseConfig.DAY_ONLINE_MS / DefenseConfig.OLD_DAY_ONLINE_MS
+                state.clockScaleV2 = true
+                return true
+            }
+            return false
+        }
         val idx = maxOf(dayIndexOf(state.calendarYear, state.calendarDay), state.clockMaxDayIndex)
         state.clockOnlineMs = idx * DefenseConfig.DAY_ONLINE_MS
+        state.clockScaleV2 = true
         state.clockMaxDayIndex = idx
         state.lastProductionDayIndex = idx
         if (state.lastDefendedKey != 0) state.defendedKeys.add(state.lastDefendedKey)
@@ -253,6 +270,7 @@ object DefenseClock {
         state.calendarYear = 1
         state.calendarDay = 1
         state.clockOnlineMs = 0L
+        state.clockScaleV2 = true
         state.clockMaxDayIndex = 0L
         state.lastProductionDayIndex = 0L
         state.defendedKeys.clear()

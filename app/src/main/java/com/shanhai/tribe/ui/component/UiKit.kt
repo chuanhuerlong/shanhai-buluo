@@ -542,6 +542,14 @@ fun CostRow(cost: Resources, affordable: Boolean = true, iconSize: Dp = 14.dp, t
                 modifier = Modifier.padding(start = 2.dp, end = 6.dp)
             )
         }
+        if (cost.crystal > 0) {
+            Text(
+                "仙晶${cost.crystal}",
+                color = if (affordable) C.GOLD else C.RED,
+                fontSize = textSize, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 2.dp, end = 6.dp)
+            )
+        }
     }
 }
 
@@ -550,12 +558,14 @@ fun gapStr(have: Resources, cost: Resources): String {
     val g = Resources(
         (cost.jade - have.jade).coerceAtLeast(0),
         (cost.wood - have.wood).coerceAtLeast(0),
-        (cost.dew - have.dew).coerceAtLeast(0)
+        (cost.dew - have.dew).coerceAtLeast(0),
+        (cost.crystal - have.crystal).coerceAtLeast(0)
     )
     return buildString {
         if (g.jade > 0) append("玉${g.jade} ")
         if (g.wood > 0) append("木${g.wood} ")
-        if (g.dew > 0) append("露${g.dew}")
+        if (g.dew > 0) append("露${g.dew} ")
+        if (g.crystal > 0) append("仙晶${g.crystal}")
     }.trim()
 }
 

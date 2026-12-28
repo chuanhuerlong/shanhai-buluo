@@ -50,8 +50,11 @@ object GameConfig {
      */
     const val TILE_ART_H = TILE_H / (216f / 384f)
     const val TILE_ART_DY = -(230f / 384f - 0.5f) * TILE_ART_H
-    /** 加速花费：剩余时间每满 1 分钟收 1 灵玉，至少 1 灵玉 */
-    const val ACCEL_JADE_PER_MINUTE = 1
+    /** 加速花费：仙晶（v2.0 与灵玉解耦），剩余每满 1 分钟收 1 仙晶，至少 1 */
+    const val ACCEL_CRYSTAL_PER_MINUTE = 1
+    /** 分支切换（v2.0）：耗灵木 10000 + 12 小时冷却，首次选择免费 */
+    const val BRANCH_SWITCH_WOOD = 10_000
+    const val BRANCH_SWITCH_COOLDOWN_MS = 12L * 3600 * 1000
 
     // ---------------- 基地网格换算 / 摆放 ----------------
 
@@ -76,6 +79,7 @@ object GameConfig {
         BuildingType.BEAST_CAMP -> 4 to 4
         BuildingType.QINGLUAN_TOWER, BuildingType.HANYU_TOWER, BuildingType.YONG_CAMP,
         BuildingType.CHIZHANG_DING, BuildingType.LINGYUN_DISK -> 2 to 2
+        BuildingType.WALL -> 1 to 1
         else -> 3 to 3
     }
 
@@ -119,8 +123,7 @@ object GameConfig {
 
     // ---------------- 战斗全局 ----------------
     const val BATTLE_TIME = 180f
-    const val BATTLE_DEW_MAX = 200f
-    const val BATTLE_DEW_REGEN = 10f
+    // v2.0：删除战斗灵露（上限200/回复10每秒），统一战前兽营练兵制，部署只受兽营库存限制
     const val BATTLE_W = 2000f
     const val BATTLE_H = 1080f
     const val BATTLE_GRID_N = 18
@@ -128,10 +131,10 @@ object GameConfig {
     const val BATTLE_TILE_H = 32f
     const val BATTLE_ORIGIN_X = BATTLE_W / 2f
     const val BATTLE_ORIGIN_Y = BATTLE_H / 2f + 10f
-    /** 资源建筑被摧毁时返还的储量：每小时产量 × 2 小时 */
-    const val BATTLE_RESOURCE_HOURS = 2f
+    /** 资源建筑被摧毁时返还的储量：每小时产量 × 8 小时（v2.0 战役校准） */
+    const val BATTLE_RESOURCE_HOURS = 8f
     /** 大殿被摧毁时，对资源建筑战利品的额外加成 */
-    const val BATTLE_HALL_LOOT_BONUS = 0.2f
+    const val BATTLE_HALL_LOOT_BONUS = 0.4f
 
     fun battleGridToWorld(gx: Int, gy: Int): Pair<Float, Float> =
         battleGridToWorld(gx.toFloat(), gy.toFloat())
@@ -205,112 +208,112 @@ object GameConfig {
             name = "部落大殿", desc = "部落核心，决定防守统御与防御塔上限", art = "dadian", maxLevel = 15,
             hp = intArrayOf(1000, 1130, 1280, 1450, 1700, 1920, 2170, 2440, 2740, 3200, 3600, 4040, 4520, 5060, 5750),
             cost = arrayOf(
-                Resources(0, 375, 0),
-                Resources(0, 700, 0),
-                Resources(0, 1125, 0),
-                Resources(0, 1875, 0),
-                Resources(100, 6000, 0),
-                Resources(0, 4375, 0),
-                Resources(0, 6000, 0),
-                Resources(0, 8000, 0),
-                Resources(0, 11500, 0),
-                Resources(650, 32500, 0),
-                Resources(0, 21250, 0),
-                Resources(0, 27500, 0),
-                Resources(0, 34500, 0),
-                Resources(0, 42000, 0),
-                Resources(2200, 100000, 0)
-            ), timeSec = intArrayOf(30, 180, 540, 1200, 2100, 3600, 5400, 9000, 14400, 21600, 30600, 43200, 57600, 72000, 93600)
+                Resources(0, 380, 0),
+                Resources(0, 560, 0),
+                Resources(0, 820, 0),
+                Resources(0, 1220, 0),
+                Resources(450, 1800, 0),
+                Resources(0, 2660, 0),
+                Resources(0, 3940, 0),
+                Resources(0, 5830, 0),
+                Resources(0, 8630, 0),
+                Resources(3200, 12780, 0),
+                Resources(0, 18910, 0),
+                Resources(0, 27980, 0),
+                Resources(0, 41420, 0),
+                Resources(0, 61300, 0),
+                Resources(22680, 90720, 0)
+            ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000)
         ),
         BuildingType.JADE_MINE to BuildingConfig(
             name = "灵石矿", desc = "产出灵玉；升级中照常产出，Lv.11~15 每级 +2% 掠夺保护", art = "lingshikuang", maxLevel = 15,
             hp = intArrayOf(400, 452, 512, 580, 680, 768, 868, 976, 1096, 1280, 1440, 1616, 1808, 2024, 2300),
             cost = arrayOf(
                 Resources(0, 60, 0),
-                Resources(0, 140, 0),
-                Resources(0, 270, 0),
-                Resources(0, 520, 0),
-                Resources(100, 950, 0),
-                Resources(0, 1500, 0),
-                Resources(0, 2200, 0),
-                Resources(0, 3100, 0),
-                Resources(0, 4400, 0),
-                Resources(650, 6000, 0),
-                Resources(0, 7800, 0),
-                Resources(0, 10000, 0),
-                Resources(0, 12500, 0),
-                Resources(0, 15500, 0),
-                Resources(2200, 18500, 0)
-            ), timeSec = intArrayOf(30, 180, 540, 1200, 2100, 3600, 5400, 9000, 14400, 21600, 30600, 43200, 57600, 72000, 93600),
-            producePerHour = intArrayOf(5, 8, 12, 18, 25, 33, 43, 55, 69, 85, 105, 127, 150, 175, 200), produceType = ResourceType.JADE,
-            bufferCap = intArrayOf(40, 65, 100, 150, 220, 300, 400, 520, 660, 820, 1050, 1270, 1500, 1750, 2000)
+                Resources(0, 90, 0),
+                Resources(0, 130, 0),
+                Resources(0, 190, 0),
+                Resources(70, 290, 0),
+                Resources(0, 430, 0),
+                Resources(0, 630, 0),
+                Resources(0, 930, 0),
+                Resources(0, 1380, 0),
+                Resources(510, 2040, 0),
+                Resources(0, 3030, 0),
+                Resources(0, 4480, 0),
+                Resources(0, 6630, 0),
+                Resources(0, 9810, 0),
+                Resources(3630, 14510, 0)
+            ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000),
+            producePerHour = intArrayOf(10, 15, 21, 31, 45, 56, 71, 89, 112, 140, 165, 195, 230, 271, 320), produceType = ResourceType.JADE,
+            bufferCap = intArrayOf(100, 150, 210, 310, 450, 560, 710, 890, 1120, 1400, 1650, 1950, 2300, 2710, 3200)
         ),
         BuildingType.WOOD_LODGE to BuildingConfig(
             name = "神木林", desc = "产出灵木；升级中照常产出，Lv.11~15 每级 +2% 掠夺保护", art = "shenmulin", maxLevel = 15,
             hp = intArrayOf(400, 452, 512, 580, 680, 768, 868, 976, 1096, 1280, 1440, 1616, 1808, 2024, 2300),
             cost = arrayOf(
                 Resources(0, 60, 0),
-                Resources(0, 140, 0),
-                Resources(0, 270, 0),
-                Resources(0, 520, 0),
-                Resources(100, 950, 0),
-                Resources(0, 1500, 0),
-                Resources(0, 2200, 0),
-                Resources(0, 3100, 0),
-                Resources(0, 4400, 0),
-                Resources(650, 6000, 0),
-                Resources(0, 7800, 0),
-                Resources(0, 10000, 0),
-                Resources(0, 12500, 0),
-                Resources(0, 15500, 0),
-                Resources(2200, 18500, 0)
-            ), timeSec = intArrayOf(30, 180, 540, 1200, 2100, 3600, 5400, 9000, 14400, 21600, 30600, 43200, 57600, 72000, 93600),
-            producePerHour = intArrayOf(20, 30, 45, 65, 90, 120, 155, 195, 245, 305, 370, 445, 525, 610, 700), produceType = ResourceType.WOOD,
-            bufferCap = intArrayOf(160, 250, 380, 560, 800, 1100, 1450, 1850, 2350, 3000, 3700, 4450, 5250, 6100, 7000)
+                Resources(0, 90, 0),
+                Resources(0, 130, 0),
+                Resources(0, 190, 0),
+                Resources(70, 290, 0),
+                Resources(0, 430, 0),
+                Resources(0, 630, 0),
+                Resources(0, 930, 0),
+                Resources(0, 1380, 0),
+                Resources(510, 2040, 0),
+                Resources(0, 3030, 0),
+                Resources(0, 4480, 0),
+                Resources(0, 6630, 0),
+                Resources(0, 9810, 0),
+                Resources(3630, 14510, 0)
+            ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000),
+            producePerHour = intArrayOf(40, 58, 85, 124, 180, 225, 281, 352, 440, 550, 643, 751, 878, 1027, 1200), produceType = ResourceType.WOOD,
+            bufferCap = intArrayOf(400, 580, 850, 1240, 1800, 2250, 2810, 3520, 4400, 5500, 6430, 7510, 8780, 10270, 12000)
         ),
         BuildingType.DEW_SPRING to BuildingConfig(
             name = "灵泉", desc = "产出灵露；升级中照常产出，Lv.11~15 每级 +2% 掠夺保护", art = "lingquan", maxLevel = 15,
             hp = intArrayOf(400, 452, 512, 580, 680, 768, 868, 976, 1096, 1280, 1440, 1616, 1808, 2024, 2300),
             cost = arrayOf(
                 Resources(0, 60, 0),
-                Resources(0, 140, 0),
-                Resources(0, 270, 0),
-                Resources(0, 520, 0),
-                Resources(100, 950, 0),
-                Resources(0, 1500, 0),
-                Resources(0, 2200, 0),
-                Resources(0, 3100, 0),
-                Resources(0, 4400, 0),
-                Resources(650, 6000, 0),
-                Resources(0, 7800, 0),
-                Resources(0, 10000, 0),
-                Resources(0, 12500, 0),
-                Resources(0, 15500, 0),
-                Resources(2200, 18500, 0)
-            ), timeSec = intArrayOf(30, 180, 540, 1200, 2100, 3600, 5400, 9000, 14400, 21600, 30600, 43200, 57600, 72000, 93600),
-            producePerHour = intArrayOf(20, 30, 45, 65, 90, 120, 155, 195, 245, 305, 370, 445, 525, 610, 700), produceType = ResourceType.DEW,
-            bufferCap = intArrayOf(160, 250, 380, 560, 800, 1100, 1450, 1850, 2350, 3000, 3700, 4450, 5250, 6100, 7000)
+                Resources(0, 90, 0),
+                Resources(0, 130, 0),
+                Resources(0, 190, 0),
+                Resources(70, 290, 0),
+                Resources(0, 430, 0),
+                Resources(0, 630, 0),
+                Resources(0, 930, 0),
+                Resources(0, 1380, 0),
+                Resources(510, 2040, 0),
+                Resources(0, 3030, 0),
+                Resources(0, 4480, 0),
+                Resources(0, 6630, 0),
+                Resources(0, 9810, 0),
+                Resources(3630, 14510, 0)
+            ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000),
+            producePerHour = intArrayOf(40, 58, 85, 124, 180, 225, 281, 352, 440, 550, 643, 751, 878, 1027, 1200), produceType = ResourceType.DEW,
+            bufferCap = intArrayOf(400, 580, 850, 1240, 1800, 2250, 2810, 3520, 4400, 5500, 6430, 7510, 8780, 10270, 12000)
         ),
         BuildingType.DEW_STORAGE to BuildingConfig(
             name = "寒玉池", desc = "存储灵露（共 2 座）", art = "hanyuchi", maxLevel = 15,
             hp = intArrayOf(350, 395, 448, 508, 595, 672, 760, 854, 959, 1120, 1260, 1414, 1582, 1771, 2012),
             cost = arrayOf(
                 Resources(0, 80, 0),
+                Resources(0, 120, 0),
                 Resources(0, 180, 0),
-                Resources(0, 340, 0),
-                Resources(0, 650, 0),
-                Resources(120, 1190, 0),
-                Resources(0, 1880, 0),
-                Resources(0, 2750, 0),
-                Resources(0, 3880, 0),
-                Resources(0, 5500, 0),
-                Resources(810, 7500, 0),
-                Resources(0, 9750, 0),
-                Resources(0, 12500, 0),
-                Resources(0, 15630, 0),
-                Resources(0, 19380, 0),
-                Resources(2750, 23120, 0)
-            ), timeSec = intArrayOf(30, 180, 540, 1200, 2100, 3600, 5400, 9000, 14400, 21600, 30600, 43200, 57600, 72000, 93600),
+                Resources(0, 260, 0),
+                Resources(100, 380, 0),
+                Resources(0, 570, 0),
+                Resources(0, 840, 0),
+                Resources(0, 1240, 0),
+                Resources(0, 1840, 0),
+                Resources(680, 2730, 0),
+                Resources(0, 4030, 0),
+                Resources(0, 5970, 0),
+                Resources(0, 8840, 0),
+                Resources(0, 13080, 0),
+                Resources(4840, 19350, 0)
+            ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000),
             produceType = ResourceType.DEW,
             storageCapEach = intArrayOf(1500, 2800, 4500, 7500, 12000, 17500, 24000, 32000, 46000, 65000, 85000, 110000, 138000, 168000, 200000)
         ),
@@ -319,21 +322,21 @@ object GameConfig {
             hp = intArrayOf(350, 395, 448, 508, 595, 672, 760, 854, 959, 1120, 1260, 1414, 1582, 1771, 2012),
             cost = arrayOf(
                 Resources(0, 80, 0),
+                Resources(0, 120, 0),
                 Resources(0, 180, 0),
-                Resources(0, 340, 0),
-                Resources(0, 650, 0),
-                Resources(120, 1190, 0),
-                Resources(0, 1880, 0),
-                Resources(0, 2750, 0),
-                Resources(0, 3880, 0),
-                Resources(0, 5500, 0),
-                Resources(810, 7500, 0),
-                Resources(0, 9750, 0),
-                Resources(0, 12500, 0),
-                Resources(0, 15630, 0),
-                Resources(0, 19380, 0),
-                Resources(2750, 23120, 0)
-            ), timeSec = intArrayOf(30, 180, 540, 1200, 2100, 3600, 5400, 9000, 14400, 21600, 30600, 43200, 57600, 72000, 93600),
+                Resources(0, 260, 0),
+                Resources(100, 380, 0),
+                Resources(0, 570, 0),
+                Resources(0, 840, 0),
+                Resources(0, 1240, 0),
+                Resources(0, 1840, 0),
+                Resources(680, 2730, 0),
+                Resources(0, 4030, 0),
+                Resources(0, 5970, 0),
+                Resources(0, 8840, 0),
+                Resources(0, 13080, 0),
+                Resources(4840, 19350, 0)
+            ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000),
             produceType = ResourceType.WOOD,
             storageCapEach = intArrayOf(1500, 2800, 4500, 7500, 12000, 17500, 24000, 32000, 46000, 65000, 85000, 110000, 138000, 168000, 200000)
         ),
@@ -342,21 +345,21 @@ object GameConfig {
             hp = intArrayOf(350, 395, 448, 508, 595, 672, 760, 854, 959, 1120, 1260, 1414, 1582, 1771, 2012),
             cost = arrayOf(
                 Resources(0, 80, 0),
+                Resources(0, 120, 0),
                 Resources(0, 180, 0),
-                Resources(0, 340, 0),
-                Resources(0, 650, 0),
-                Resources(120, 1190, 0),
-                Resources(0, 1880, 0),
-                Resources(0, 2750, 0),
-                Resources(0, 3880, 0),
-                Resources(0, 5500, 0),
-                Resources(810, 7500, 0),
-                Resources(0, 9750, 0),
-                Resources(0, 12500, 0),
-                Resources(0, 15630, 0),
-                Resources(0, 19380, 0),
-                Resources(2750, 23120, 0)
-            ), timeSec = intArrayOf(30, 180, 540, 1200, 2100, 3600, 5400, 9000, 14400, 21600, 30600, 43200, 57600, 72000, 93600),
+                Resources(0, 260, 0),
+                Resources(100, 380, 0),
+                Resources(0, 570, 0),
+                Resources(0, 840, 0),
+                Resources(0, 1240, 0),
+                Resources(0, 1840, 0),
+                Resources(680, 2730, 0),
+                Resources(0, 4030, 0),
+                Resources(0, 5970, 0),
+                Resources(0, 8840, 0),
+                Resources(0, 13080, 0),
+                Resources(4840, 19350, 0)
+            ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000),
             produceType = ResourceType.JADE,
             storageCapEach = intArrayOf(400, 750, 1200, 2000, 3000, 4500, 6200, 8500, 12500, 18000, 24000, 32000, 40000, 49000, 60000)
         ),
@@ -364,22 +367,22 @@ object GameConfig {
             name = "异兽巢", desc = "解锁异兽兵种，容纳训练队列并加速训练", art = "yishouchao", maxLevel = 15,
             hp = intArrayOf(800, 904, 1024, 1160, 1360, 1536, 1736, 1952, 2192, 2560, 2880, 3232, 3616, 4048, 4600),
             cost = arrayOf(
-                Resources(0, 375, 0),
-                Resources(0, 700, 0),
-                Resources(0, 1125, 0),
-                Resources(0, 1875, 0),
-                Resources(100, 6000, 0),
-                Resources(0, 4375, 0),
-                Resources(0, 6000, 0),
-                Resources(0, 8000, 0),
-                Resources(0, 11500, 0),
-                Resources(650, 32500, 0),
-                Resources(0, 21250, 0),
-                Resources(0, 27500, 0),
-                Resources(0, 34500, 0),
-                Resources(0, 42000, 0),
-                Resources(2200, 100000, 0)
-            ), timeSec = intArrayOf(30, 180, 540, 1200, 2100, 3600, 5400, 9000, 14400, 21600, 30600, 43200, 57600, 72000, 93600),
+                Resources(0, 380, 0),
+                Resources(0, 560, 0),
+                Resources(0, 820, 0),
+                Resources(0, 1220, 0),
+                Resources(450, 1800, 0),
+                Resources(0, 2660, 0),
+                Resources(0, 3940, 0),
+                Resources(0, 5830, 0),
+                Resources(0, 8630, 0),
+                Resources(3200, 12780, 0),
+                Resources(0, 18910, 0),
+                Resources(0, 27980, 0),
+                Resources(0, 41420, 0),
+                Resources(0, 61300, 0),
+                Resources(22680, 90720, 0)
+            ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000),
             unlockBeasts = arrayOf(
                 listOf(BeastType.NINE_TAIL_FOX),
                 listOf(BeastType.QIONGQI),
@@ -402,65 +405,65 @@ object GameConfig {
             name = "升灵台", desc = "升级异兽等级与进化星级，研究加速与科技", art = "shenglingtai", maxLevel = 15,
             hp = intArrayOf(700, 791, 896, 1015, 1190, 1344, 1519, 1708, 1918, 2240, 2520, 2828, 3164, 3542, 4025),
             cost = arrayOf(
-                Resources(0, 0, 375),
-                Resources(0, 0, 700),
-                Resources(0, 0, 1125),
-                Resources(0, 0, 1875),
-                Resources(100, 0, 6000),
-                Resources(0, 0, 4375),
-                Resources(0, 0, 6000),
-                Resources(0, 0, 8000),
-                Resources(0, 0, 11500),
-                Resources(650, 0, 32500),
-                Resources(0, 0, 21250),
-                Resources(0, 0, 27500),
-                Resources(0, 0, 34500),
-                Resources(0, 0, 42000),
-                Resources(2200, 0, 100000)
-            ), timeSec = intArrayOf(30, 180, 540, 1200, 2100, 3600, 5400, 9000, 14400, 21600, 30600, 43200, 57600, 72000, 93600)
+                Resources(0, 0, 380),
+                Resources(0, 0, 560),
+                Resources(0, 0, 820),
+                Resources(0, 0, 1220),
+                Resources(450, 0, 1800),
+                Resources(0, 0, 2660),
+                Resources(0, 0, 3940),
+                Resources(0, 0, 5830),
+                Resources(0, 0, 8630),
+                Resources(3200, 0, 12780),
+                Resources(0, 0, 18910),
+                Resources(0, 0, 27980),
+                Resources(0, 0, 41420),
+                Resources(0, 0, 61300),
+                Resources(22680, 0, 90720)
+            ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000)
         ),
         BuildingType.BEAST_CAMP to BuildingConfig(
             name = "兽营", desc = "存放练好的异兽（人口容量=等级×10）；进攻调用、防守出场", art = "shouying", maxLevel = 15,
             hp = intArrayOf(900, 1017, 1152, 1305, 1530, 1728, 1953, 2196, 2466, 2880, 3240, 3636, 4068, 4554, 5175),
             cost = arrayOf(
-                Resources(0, 375, 0),
-                Resources(0, 700, 0),
-                Resources(0, 1125, 0),
-                Resources(0, 1875, 0),
-                Resources(100, 6000, 0),
-                Resources(0, 4375, 0),
-                Resources(0, 6000, 0),
-                Resources(0, 8000, 0),
-                Resources(0, 11500, 0),
-                Resources(650, 32500, 0),
-                Resources(0, 21250, 0),
-                Resources(0, 27500, 0),
-                Resources(0, 34500, 0),
-                Resources(0, 42000, 0),
-                Resources(2200, 100000, 0)
-            ), timeSec = intArrayOf(30, 180, 540, 1200, 2100, 3600, 5400, 9000, 14400, 21600, 30600, 43200, 57600, 72000, 93600)
+                Resources(0, 380, 0),
+                Resources(0, 560, 0),
+                Resources(0, 820, 0),
+                Resources(0, 1220, 0),
+                Resources(450, 1800, 0),
+                Resources(0, 2660, 0),
+                Resources(0, 3940, 0),
+                Resources(0, 5830, 0),
+                Resources(0, 8630, 0),
+                Resources(3200, 12780, 0),
+                Resources(0, 18910, 0),
+                Resources(0, 27980, 0),
+                Resources(0, 41420, 0),
+                Resources(0, 61300, 0),
+                Resources(22680, 90720, 0)
+            ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000)
         ),
         BuildingType.QINGLUAN_TOWER to BuildingConfig(
             name = "青鸾塔", desc = "单体高频速射，对空地", art = "qingluanta", maxLevel = 15,
             hp = intArrayOf(220, 249, 282, 319, 374, 422, 477, 537, 603, 704, 792, 889, 994, 1113, 1265),
             cost = arrayOf(
                 Resources(0, 150, 0),
-                Resources(0, 300, 0),
-                Resources(0, 560, 0),
-                Resources(0, 1050, 0),
-                Resources(2400, 9000, 0),
-                Resources(0, 4000, 0),
-                Resources(0, 5800, 0),
-                Resources(0, 8200, 0),
-                Resources(0, 11500, 0),
-                Resources(15000, 55000, 0),
-                Resources(0, 22000, 0),
-                Resources(0, 30000, 0),
-                Resources(0, 40000, 0),
-                Resources(0, 52000, 0),
-                Resources(60000, 200000, 0)
-            ), timeSec = intArrayOf(60, 300, 900, 1800, 5400, 7200, 10800, 16200, 23400, 43200, 50400, 64800, 86400, 115200, 172800),
-            damage = intArrayOf(42, 47, 54, 61, 71, 81, 91, 102, 115, 134, 151, 170, 190, 213, 242), atkInterval = 0.5f, rangeCells = 6f,
+                Resources(0, 220, 0),
+                Resources(0, 330, 0),
+                Resources(0, 490, 0),
+                Resources(180, 720, 0),
+                Resources(0, 1070, 0),
+                Resources(0, 1580, 0),
+                Resources(0, 2330, 0),
+                Resources(0, 3450, 0),
+                Resources(1280, 5110, 0),
+                Resources(0, 7560, 0),
+                Resources(0, 11190, 0),
+                Resources(0, 16570, 0),
+                Resources(0, 24520, 0),
+                Resources(9070, 36290, 0)
+            ), timeSec = intArrayOf(60, 240, 720, 1800, 3600, 7200, 12600, 19800, 28800, 43200, 57600, 75600, 93600, 115200, 144000),
+            damage = intArrayOf(36, 41, 47, 53, 60, 68, 77, 87, 99, 112, 127, 144, 164, 186, 211), atkInterval = 0.5556f, rangeCells = 6f,
             splashCells = 0f, airGround = AirGround.BOTH, canHitAir = true
         ),
         BuildingType.LEI_DRUM to BuildingConfig(
@@ -468,115 +471,115 @@ object GameConfig {
             hp = intArrayOf(260, 294, 333, 377, 442, 499, 564, 634, 712, 832, 936, 1050, 1175, 1316, 1495),
             cost = arrayOf(
                 Resources(0, 150, 0),
-                Resources(0, 300, 0),
-                Resources(0, 560, 0),
-                Resources(0, 1050, 0),
-                Resources(2400, 9000, 0),
-                Resources(0, 4000, 0),
-                Resources(0, 5800, 0),
-                Resources(0, 8200, 0),
-                Resources(0, 11500, 0),
-                Resources(15000, 55000, 0),
-                Resources(0, 22000, 0),
-                Resources(0, 30000, 0),
-                Resources(0, 40000, 0),
-                Resources(0, 52000, 0),
-                Resources(60000, 200000, 0)
-            ), timeSec = intArrayOf(60, 300, 900, 1800, 5400, 7200, 10800, 16200, 23400, 43200, 50400, 64800, 86400, 115200, 172800),
-            damage = intArrayOf(62, 70, 79, 90, 105, 119, 135, 151, 170, 198, 223, 250, 280, 314, 356), atkInterval = 1.1765f, rangeCells = 4.5f,
-            splashCells = 1.8f, airGround = AirGround.BOTH, canHitAir = true
+                Resources(0, 220, 0),
+                Resources(0, 330, 0),
+                Resources(0, 490, 0),
+                Resources(180, 720, 0),
+                Resources(0, 1070, 0),
+                Resources(0, 1580, 0),
+                Resources(0, 2330, 0),
+                Resources(0, 3450, 0),
+                Resources(1280, 5110, 0),
+                Resources(0, 7560, 0),
+                Resources(0, 11190, 0),
+                Resources(0, 16570, 0),
+                Resources(0, 24520, 0),
+                Resources(9070, 36290, 0)
+            ), timeSec = intArrayOf(60, 240, 720, 1800, 3600, 7200, 12600, 19800, 28800, 43200, 57600, 75600, 93600, 115200, 144000),
+            damage = intArrayOf(64, 73, 83, 94, 107, 121, 138, 156, 177, 201, 228, 259, 293, 333, 378), atkInterval = 1.1111f, rangeCells = 5.5f,
+            splashCells = 2.2f, airGround = AirGround.BOTH, canHitAir = true
         ),
         BuildingType.XUANWU_CANNON to BuildingConfig(
-            name = "玄龟炮", desc = "超远破甲重炮，仅对地；对重甲（护甲≥30）额外 +55% 伤害", art = "xuangui", maxLevel = 15,
+            name = "玄龟炮", desc = "远程破甲重炮，仅对地；核心 1 格 135% 伤害，对基础护甲≥30 额外 +40%", art = "xuangui", maxLevel = 15,
             hp = intArrayOf(320, 362, 410, 464, 544, 614, 694, 781, 877, 1024, 1152, 1293, 1446, 1619, 1840),
             cost = arrayOf(
                 Resources(0, 150, 0),
-                Resources(0, 300, 0),
-                Resources(0, 560, 0),
-                Resources(0, 1050, 0),
-                Resources(2400, 9000, 0),
-                Resources(0, 4000, 0),
-                Resources(0, 5800, 0),
-                Resources(0, 8200, 0),
-                Resources(0, 11500, 0),
-                Resources(15000, 55000, 0),
-                Resources(0, 22000, 0),
-                Resources(0, 30000, 0),
-                Resources(0, 40000, 0),
-                Resources(0, 52000, 0),
-                Resources(60000, 200000, 0)
-            ), timeSec = intArrayOf(60, 300, 900, 1800, 5400, 7200, 10800, 16200, 23400, 43200, 50400, 64800, 86400, 115200, 172800),
-            damage = intArrayOf(180, 203, 230, 261, 306, 346, 391, 439, 493, 576, 648, 727, 814, 911, 1035), atkInterval = 3.3333f, rangeCells = 8f,
-            splashCells = 2.2f, airGround = AirGround.GROUND, canHitAir = false
+                Resources(0, 220, 0),
+                Resources(0, 330, 0),
+                Resources(0, 490, 0),
+                Resources(180, 720, 0),
+                Resources(0, 1070, 0),
+                Resources(0, 1580, 0),
+                Resources(0, 2330, 0),
+                Resources(0, 3450, 0),
+                Resources(1280, 5110, 0),
+                Resources(0, 7560, 0),
+                Resources(0, 11190, 0),
+                Resources(0, 16570, 0),
+                Resources(0, 24520, 0),
+                Resources(9070, 36290, 0)
+            ), timeSec = intArrayOf(60, 240, 720, 1800, 3600, 7200, 12600, 19800, 28800, 43200, 57600, 75600, 93600, 115200, 144000),
+            damage = intArrayOf(149, 169, 191, 214, 243, 277, 311, 354, 400, 454, 514, 580, 657, 746, 843), atkInterval = 2.8571f, rangeCells = 6.5f,
+            splashCells = 2f, airGround = AirGround.GROUND, canHitAir = false
         ),
         BuildingType.HANYU_TOWER to BuildingConfig(
             name = "寒玉莲台", desc = "控场减速光环，对空地", art = "hanyuliantai", maxLevel = 15,
             hp = intArrayOf(250, 282, 320, 362, 425, 480, 542, 610, 685, 800, 900, 1010, 1130, 1265, 1438),
             cost = arrayOf(
                 Resources(0, 0, 150),
-                Resources(0, 0, 300),
-                Resources(0, 0, 560),
-                Resources(0, 0, 1050),
-                Resources(2400, 0, 9000),
-                Resources(0, 0, 4000),
-                Resources(0, 0, 5800),
-                Resources(0, 0, 8200),
-                Resources(0, 0, 11500),
-                Resources(15000, 0, 55000),
-                Resources(0, 0, 22000),
-                Resources(0, 0, 30000),
-                Resources(0, 0, 40000),
-                Resources(0, 0, 52000),
-                Resources(60000, 0, 200000)
-            ), timeSec = intArrayOf(60, 300, 900, 1800, 5400, 7200, 10800, 16200, 23400, 43200, 50400, 64800, 86400, 115200, 172800),
-            damage = intArrayOf(28, 32, 36, 41, 48, 54, 61, 68, 77, 90, 101, 113, 127, 142, 161), atkInterval = 1.8182f, rangeCells = 4.5f,
-            splashCells = 3f, airGround = AirGround.BOTH, canHitAir = true
+                Resources(0, 0, 220),
+                Resources(0, 0, 330),
+                Resources(0, 0, 490),
+                Resources(180, 0, 720),
+                Resources(0, 0, 1070),
+                Resources(0, 0, 1580),
+                Resources(0, 0, 2330),
+                Resources(0, 0, 3450),
+                Resources(1280, 0, 5110),
+                Resources(0, 0, 7560),
+                Resources(0, 0, 11190),
+                Resources(0, 0, 16570),
+                Resources(0, 0, 24520),
+                Resources(9070, 0, 36290)
+            ), timeSec = intArrayOf(60, 240, 720, 1800, 3600, 7200, 12600, 19800, 28800, 43200, 57600, 75600, 93600, 115200, 144000),
+            damage = intArrayOf(30, 34, 38, 44, 50, 56, 64, 72, 80, 92, 104, 118, 132, 150, 170), atkInterval = 2f, rangeCells = 4.5f,
+            splashCells = 2.8f, airGround = AirGround.BOTH, canHitAir = true
         ),
         BuildingType.YONG_CAMP to BuildingConfig(
             name = "机关俑营", desc = "召唤木石甲士阻挡抗伤，仅对地", art = "jiguanyongying", maxLevel = 15,
             hp = intArrayOf(400, 452, 512, 580, 680, 768, 868, 976, 1096, 1280, 1440, 1616, 1808, 2024, 2300),
             cost = arrayOf(
                 Resources(0, 150, 0),
-                Resources(0, 300, 0),
-                Resources(0, 560, 0),
-                Resources(0, 1050, 0),
-                Resources(2400, 9000, 0),
-                Resources(0, 4000, 0),
-                Resources(0, 5800, 0),
-                Resources(0, 8200, 0),
-                Resources(0, 11500, 0),
-                Resources(15000, 55000, 0),
-                Resources(0, 22000, 0),
-                Resources(0, 30000, 0),
-                Resources(0, 40000, 0),
-                Resources(0, 52000, 0),
-                Resources(60000, 200000, 0)
-            ), timeSec = intArrayOf(60, 300, 900, 1800, 5400, 7200, 10800, 16200, 23400, 43200, 50400, 64800, 86400, 115200, 172800),
-            damage = intArrayOf(24, 27, 31, 35, 41, 46, 52, 59, 66, 77, 86, 97, 108, 121, 138), atkInterval = 1.25f, rangeCells = 2.5f,
+                Resources(0, 220, 0),
+                Resources(0, 330, 0),
+                Resources(0, 490, 0),
+                Resources(180, 720, 0),
+                Resources(0, 1070, 0),
+                Resources(0, 1580, 0),
+                Resources(0, 2330, 0),
+                Resources(0, 3450, 0),
+                Resources(1280, 5110, 0),
+                Resources(0, 7560, 0),
+                Resources(0, 11190, 0),
+                Resources(0, 16570, 0),
+                Resources(0, 24520, 0),
+                Resources(9070, 36290, 0)
+            ), timeSec = intArrayOf(60, 240, 720, 1800, 3600, 7200, 12600, 19800, 28800, 43200, 57600, 75600, 93600, 115200, 144000),
+            damage = intArrayOf(25, 29, 32, 36, 41, 46, 52, 59, 66, 75, 85, 95, 108, 121, 138), atkInterval = 1.25f, rangeCells = 2.5f,
             splashCells = 0f, airGround = AirGround.GROUND, canHitAir = false,
             summonHp = intArrayOf(260, 294, 333, 377, 442, 499, 564, 634, 712, 832, 936, 1050, 1175, 1316, 1495)
         ),
         BuildingType.CHIZHANG_DING to BuildingConfig(
-            name = "赤瘴鼎", desc = "毒瘴破甲禁疗，仅对地", art = "chizhangding", maxLevel = 15,
+            name = "赤瘴鼎", desc = "毒瘴破甲禁疗，仅对地；叠层上限 5 层、每层 7% 破甲", art = "chizhangding", maxLevel = 15,
             hp = intArrayOf(280, 316, 358, 406, 476, 538, 608, 683, 767, 896, 1008, 1131, 1266, 1417, 1610),
             cost = arrayOf(
-                Resources(20, 90, 0),
-                Resources(40, 180, 0),
-                Resources(70, 340, 0),
-                Resources(130, 630, 0),
-                Resources(2400, 5400, 0),
-                Resources(480, 2400, 0),
-                Resources(700, 3480, 0),
-                Resources(980, 4920, 0),
-                Resources(1380, 6900, 0),
-                Resources(15000, 33000, 0),
-                Resources(2640, 13200, 0),
-                Resources(3600, 18000, 0),
-                Resources(4800, 24000, 0),
-                Resources(6250, 31200, 0),
-                Resources(60000, 120000, 0)
-            ), timeSec = intArrayOf(60, 300, 900, 1800, 5400, 7200, 10800, 16200, 23400, 43200, 50400, 64800, 86400, 115200, 172800),
-            damage = intArrayOf(32, 36, 41, 46, 54, 61, 69, 78, 88, 102, 115, 129, 145, 162, 184), atkInterval = 1.5385f, rangeCells = 5f,
+                Resources(0, 150, 0),
+                Resources(0, 220, 0),
+                Resources(0, 330, 0),
+                Resources(0, 490, 0),
+                Resources(180, 720, 0),
+                Resources(0, 1070, 0),
+                Resources(0, 1580, 0),
+                Resources(0, 2330, 0),
+                Resources(0, 3450, 0),
+                Resources(1280, 5110, 0),
+                Resources(0, 7560, 0),
+                Resources(0, 11190, 0),
+                Resources(0, 16570, 0),
+                Resources(0, 24520, 0),
+                Resources(9070, 36290, 0)
+            ), timeSec = intArrayOf(60, 240, 720, 1800, 3600, 7200, 12600, 19800, 28800, 43200, 57600, 75600, 93600, 115200, 144000),
+            damage = intArrayOf(30, 34, 39, 44, 50, 58, 65, 74, 84, 95, 109, 124, 140, 160, 181), atkInterval = 1.25f, rangeCells = 5.5f,
             splashCells = 2.2f, airGround = AirGround.GROUND, canHitAir = false
         ),
         BuildingType.LINGYUN_DISK to BuildingConfig(
@@ -584,23 +587,65 @@ object GameConfig {
             hp = intArrayOf(240, 271, 307, 348, 408, 461, 521, 586, 658, 768, 864, 970, 1085, 1214, 1380),
             cost = arrayOf(
                 Resources(0, 0, 150),
-                Resources(0, 0, 300),
-                Resources(0, 0, 560),
-                Resources(0, 0, 1050),
-                Resources(2400, 0, 9000),
-                Resources(0, 0, 4000),
-                Resources(0, 0, 5800),
-                Resources(0, 0, 8200),
-                Resources(0, 0, 11500),
-                Resources(15000, 0, 55000),
-                Resources(0, 0, 22000),
-                Resources(0, 0, 30000),
-                Resources(0, 0, 40000),
-                Resources(0, 0, 52000),
-                Resources(60000, 0, 200000)
-            ), timeSec = intArrayOf(60, 300, 900, 1800, 5400, 7200, 10800, 16200, 23400, 43200, 50400, 64800, 86400, 115200, 172800),
+                Resources(0, 0, 220),
+                Resources(0, 0, 330),
+                Resources(0, 0, 490),
+                Resources(180, 0, 720),
+                Resources(0, 0, 1070),
+                Resources(0, 0, 1580),
+                Resources(0, 0, 2330),
+                Resources(0, 0, 3450),
+                Resources(1280, 0, 5110),
+                Resources(0, 0, 7560),
+                Resources(0, 0, 11190),
+                Resources(0, 0, 16570),
+                Resources(0, 0, 24520),
+                Resources(9070, 0, 36290)
+            ), timeSec = intArrayOf(60, 240, 720, 1800, 3600, 7200, 12600, 19800, 28800, 43200, 57600, 75600, 93600, 115200, 144000),
             damage = intArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), atkInterval = 1f, rangeCells = 4.5f,
             splashCells = 0f, airGround = AirGround.BOTH, canHitAir = true
+        ),
+        BuildingType.WALL to BuildingConfig(
+            name = "城墙", desc = "1×1 引导敌军走向；数量上限 20×大殿等级，祸斗自爆对其额外 ×2", art = "chengqiang", maxLevel = 15,
+            hp = intArrayOf(500, 565, 638, 721, 815, 921, 1041, 1176, 1329, 1502, 1697, 1918, 2167, 2449, 2767),
+            cost = arrayOf(
+                Resources(0, 50, 0),
+                Resources(0, 70, 0),
+                Resources(0, 110, 0),
+                Resources(0, 160, 0),
+                Resources(60, 240, 0),
+                Resources(0, 360, 0),
+                Resources(0, 530, 0),
+                Resources(0, 780, 0),
+                Resources(0, 1150, 0),
+                Resources(420, 1700, 0),
+                Resources(0, 2520, 0),
+                Resources(0, 3730, 0),
+                Resources(0, 5520, 0),
+                Resources(0, 8170, 0),
+                Resources(3020, 12100, 0)
+            ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000)
+        ),
+        BuildingType.WORKER_HUT to BuildingConfig(
+            name = "匠人小屋", desc = "建筑工人住所；匠人初始 2 名，大殿 Lv.5/10/14 各 +1（满编 5 名），同时施工数受匠人数限制", art = "jiangren", maxLevel = 15,
+            hp = intArrayOf(600, 678, 766, 866, 978, 1105, 1249, 1412, 1595, 1802, 2037, 2302, 2601, 2939, 3321),
+            cost = arrayOf(
+                Resources(0, 200, 0),
+                Resources(0, 300, 0),
+                Resources(0, 440, 0),
+                Resources(0, 650, 0),
+                Resources(240, 960, 0),
+                Resources(0, 1420, 0),
+                Resources(0, 2100, 0),
+                Resources(0, 3110, 0),
+                Resources(0, 4600, 0),
+                Resources(1700, 6810, 0),
+                Resources(0, 10080, 0),
+                Resources(0, 14920, 0),
+                Resources(0, 22090, 0),
+                Resources(0, 32690, 0),
+                Resources(12100, 48380, 0)
+            ), timeSec = intArrayOf(30, 120, 480, 1200, 2700, 5400, 9000, 14400, 21600, 32400, 43200, 57600, 72000, 86400, 108000)
         )
     )
 
@@ -609,12 +654,32 @@ object GameConfig {
     fun townHallLevel(state: PlayerState): Int =
         state.buildings.firstOrNull { it.type == BuildingType.TOWN_HALL }?.level ?: 1
 
+    /** 匠人（建筑工人）总数（v2.0）：初始 2 名，大殿 Lv.5/10/14 各 +1，满编 5 名 */
+    fun workerCap(state: PlayerState): Int {
+        val hall = townHallLevel(state)
+        return 2 + (if (hall >= 5) 1 else 0) + (if (hall >= 10) 1 else 0) + (if (hall >= 14) 1 else 0)
+    }
+
+    /** 正在施工（建造/升级）的建筑数 = 占用匠人数 */
+    fun workersBusy(state: PlayerState): Int = state.buildings.count { it.buildStartAt > 0L }
+
+    fun workerAvailable(state: PlayerState): Boolean = workersBusy(state) < workerCap(state)
+
+    /**
+     * 大殿等级门控（v2.0）：产出/存储/功能建筑与防御塔最高等级 = min(15, 大殿等级)；
+     * 大殿自身不受限。城墙/匠人小屋同功能建筑口径。
+     */
+    fun maxLevelFor(state: PlayerState, type: BuildingType): Int =
+        if (type == BuildingType.TOWN_HALL) 15 else minOf(15, townHallLevel(state))
+
     /**
      * 同类建筑数量上限：大殿/异兽巢/升灵台/兽营各 1；产出建筑各 1（总案 2.1）；
      * 存储建筑各 2（总案 2.1）；防御塔总案未定数量，保留旧式 2+(大殿-1)/2。
      */
     fun buildingMaxCount(type: BuildingType, hallLevel: Int): Int = when (type) {
-        BuildingType.TOWN_HALL, BuildingType.BEAST_NEST, BuildingType.ALTAR, BuildingType.BEAST_CAMP -> 1
+        BuildingType.TOWN_HALL, BuildingType.BEAST_NEST, BuildingType.ALTAR, BuildingType.BEAST_CAMP,
+        BuildingType.WORKER_HUT -> 1
+        BuildingType.WALL -> 20 * hallLevel
         BuildingType.JADE_MINE, BuildingType.WOOD_LODGE, BuildingType.DEW_SPRING -> 1
         BuildingType.DEW_STORAGE, BuildingType.WOOD_STORAGE, BuildingType.JADE_STORAGE -> 2
         else -> 2 + (hallLevel - 1) / 2
@@ -637,6 +702,7 @@ object GameConfig {
                 ResourceType.JADE -> cap.copy(jade = cap.jade + each)
                 ResourceType.WOOD -> cap.copy(wood = cap.wood + each)
                 ResourceType.DEW -> cap.copy(dew = cap.dew + each)
+                ResourceType.CRYSTAL -> cap // 仙晶无仓库上限
                 null -> cap
             }
         }
@@ -654,6 +720,7 @@ object GameConfig {
                 ResourceType.JADE -> cap.copy(jade = cap.jade + each)
                 ResourceType.WOOD -> cap.copy(wood = cap.wood + each)
                 ResourceType.DEW -> cap.copy(dew = cap.dew + each)
+                ResourceType.CRYSTAL -> cap // 仙晶无仓库上限
                 null -> cap
             }
         }
@@ -662,14 +729,14 @@ object GameConfig {
 
     /**
      * Lv.11~15 产出建筑掠夺保护（总案 2.1）：每座每级（11 起）+2% 相对减免，
-     * 全部产出建筑合计封顶 10%（存储掠夺比例 15% 最低压至 13.5%）。
+     * 全部产出建筑合计封顶 30%（v2.0：三座满级各 10%）。
      */
     fun lootProtection(state: PlayerState): Float {
         var pct = 0f
         for (b in state.buildings) {
             if (isResourceBuilding(b.type) && b.level >= 11) pct += (b.level - 10) * 0.02f
         }
-        return pct.coerceAtMost(0.10f)
+        return pct.coerceAtMost(0.30f)
     }
 
     /**
@@ -726,11 +793,11 @@ object GameConfig {
     /** 兽营现存异兽只数 */
     fun campBeastCount(state: PlayerState): Int = state.beasts.sumOf { it.count }
 
-    /** 异兽巢训练队列人口上限：20+10×(等级-1)（Lv.1=20 … Lv.15=160），无巢为 0 */
-    fun trainingQueueCap(state: PlayerState): Int {
-        val lv = nestLevel(state)
-        return if (lv <= 0) 0 else 20 + 10 * (lv - 1)
-    }
+    /**
+     * 训练预队列上限（v2.0）：独立于营内人口，预队列上限 = 兽营容量，
+     * 满营也可提前造第二波；训练完成时营满则留在队列等待入营。
+     */
+    fun trainingQueueCap(state: PlayerState): Int = campCapacity(state)
 
     /** 训练队列当前人口占用 */
     fun trainingQueuePopulation(state: PlayerState): Int =
@@ -782,11 +849,11 @@ object GameConfig {
     /** 圣兽麒麟限带：升灵台 Lv.15【双生灵契】后 2 只，否则 1 只 */
     fun maxQilin(state: PlayerState): Int = if (altarLevel(state) >= 15) 2 else 1
 
-    /** 防御塔总等级（提供全局异兽生命加成 0.5%/级） */
+    /** 防御塔总等级（提供全局异兽生命加成，v2.0 雪球封顶 +0.1%/级、硬封顶 +30%） */
     fun defenseTotalLevel(state: PlayerState): Int =
         state.buildings.filter { isTower(it.type) }.sumOf { it.level }
 
-    fun defenseHpBonus(state: PlayerState): Float = 1f + defenseTotalLevel(state) * 0.005f
+    fun defenseHpBonus(state: PlayerState): Float = 1f + minOf(0.30f, defenseTotalLevel(state) * 0.001f)
 
     // ---------------- 异兽 ----------------
     data class BeastConfig(
@@ -803,10 +870,10 @@ object GameConfig {
         val baseAtk: Float,
         /** 攻击间隔(秒) = 1 / 总案攻速(/s) */
         val atkInterval: Float,
-        /** 移速（px/s，1 格 = 40px） */
-        val moveSpeed: Float,
-        /** 射程（px，近战 30） */
-        val range: Float,
+        /** 移速（格/秒，v2.0 统一格单位；1 格=40px 仅渲染换算） */
+        val speedCells: Float,
+        /** 射程（格；近战 1.15 格按建筑占位边缘判定） */
+        val rangeCells: Float,
         val trainDew: Int,
         val trainSec: Int,
         val unlockNestLevel: Int,
@@ -827,64 +894,63 @@ object GameConfig {
 
         fun hp(level: Int, stars: Int) = baseHp * hpMul(level, stars)
         fun atk(level: Int, stars: Int) = baseAtk * hpMul(level, stars)
-        /** 近战按建筑占位边缘 1.15 格判定，远程沿用原射程并换算为格 */
         val battleRangeCells: Float
-            get() = if (ranged) range / BATTLE_TILE_W else 1.15f
+            get() = if (ranged) rangeCells else 1.15f
         val battleSpeedCells: Float
-            get() = moveSpeed / BATTLE_TILE_W
+            get() = speedCells
         private fun hpMul(level: Int, stars: Int): Float =
             (Math.pow(1.12, (level - 1).toDouble()) * Math.pow(1.20, (stars - 1).toDouble())).toFloat()
     }
 
     val BEASTS: Map<BeastType, BeastConfig> = mapOf(
         BeastType.NINE_TAIL_FOX to BeastConfig(
-            "九尾狐", "灵巧的近战刺客", "jiuweihu", "魅影", "攻击吸血 30%；攻击资源建筑额外 +35% 伤害", SkillType.LIFESTEAL, 0.30f,
-            90f, 14f, 0.8333f, 150f, 30f, 55, 15, 1,
+            "九尾狐", "灵巧的近战刺客", "jiuweihu", "魅影", "攻击吸血 25%；攻击资源建筑额外 +30% 伤害", SkillType.LIFESTEAL, 0.25f,
+            85f, 11f, 0.8696f, 3.6f, 1.15f, 55, 15, 1,
             housingSpace = 1, armor = 0f, targetPref = TargetPref.RESOURCE
         ),
         BeastType.QIONGQI to BeastConfig(
-            "穷奇", "凶戾的狂暴战士", "qiongqi", "凶戾", "生命低于 50% 时攻速、移速 +50%", SkillType.BERSERK, 0.50f,
-            220f, 34f, 1.1111f, 115f, 30f, 110, 30, 2,
+            "穷奇", "凶戾的狂暴战士", "qiongqi", "凶戾", "生命低于 50% 时攻速、移速 +40%", SkillType.BERSERK, 0.40f,
+            210f, 26f, 1.1111f, 2.9f, 1.15f, 110, 30, 2,
             housingSpace = 2, armor = 15f, targetPref = TargetPref.DEFENSE
         ),
         BeastType.TAOTIE to BeastConfig(
             "饕餮", "吞噬万物的重装坦克", "taotie", "吞噬", "击杀目标回复 30% 最大生命", SkillType.DEVOUR, 0.30f,
-            480f, 26f, 1.4286f, 90f, 30f, 200, 55, 3,
+            520f, 28f, 1.4286f, 2.3f, 1.15f, 200, 55, 3,
             housingSpace = 4, armor = 35f, targetPref = TargetPref.RESOURCE
         ),
         BeastType.BAIZE to BeastConfig(
-            "白泽", "通晓万物的祥瑞之兽", "baize", "祥瑞", "光环 3.5 格：友军攻击 +20%（不叠加）；每 3 秒治疗范围内血量百分比最低友军 10% 最大生命", SkillType.AURA, 0.20f,
-            220f, 20f, 1.25f, 100f, 140f, 180, 50, 4,
+            "白泽", "通晓万物的祥瑞之兽", "baize", "祥瑞", "光环 3.5 格：友军攻击 +20%（不叠加）；每 3 秒治疗范围内血量百分比最低友军 12% 最大生命", SkillType.AURA, 0.20f,
+            240f, 22f, 1.25f, 2.5f, 3.5f, 180, 50, 4,
             housingSpace = 3, armor = 10f, ranged = true, targetPref = TargetPref.FOLLOW_ALLY
         ),
         BeastType.XUANWU to BeastConfig(
-            "玄武", "身负龟甲的超重装", "xuanwu", "龟甲", "开局即带、每 12 秒刷新吸收 20% 最大生命的护盾（不叠加，取高值）", SkillType.SHIELD, 0.20f,
-            780f, 24f, 1.6667f, 75f, 30f, 320, 85, 5,
+            "玄武", "身负龟甲的超重装", "xuanwu", "龟甲", "开局即带、每 12 秒刷新吸收 25% 最大生命的护盾（不叠加，取高值）", SkillType.SHIELD, 0.25f,
+            850f, 24f, 1.6667f, 1.9f, 1.15f, 320, 85, 5,
             housingSpace = 6, armor = 60f, targetPref = TargetPref.NEAREST, artFacesRight = true
         ),
         BeastType.YINGLONG to BeastConfig(
             "应龙", "呼风唤雨的飞龙", "yinglong", "行云布雨", "每 10 秒治疗周围 3.0 格内最多 4 名友军 12% 自身最大生命", SkillType.HEAL, 0.12f,
-            350f, 38f, 1.25f, 130f, 30f, 260, 70, 7,
+            340f, 34f, 1.25f, 3.2f, 1.15f, 260, 70, 7,
             housingSpace = 4, armor = 20f, flying = true, targetPref = TargetPref.NEAREST
         ),
         BeastType.ZHUQUE to BeastConfig(
             "朱雀", "浴火而生的飞行射手", "zhuque", "浴火", "攻击附加灼烧：4 秒内每秒 22% 自身攻击力（刷新不叠层）", SkillType.BURN, 0.22f,
-            240f, 38f, 1.4286f, 115f, 160f, 290, 80, 8,
+            280f, 44f, 1.3333f, 2.9f, 4f, 290, 80, 8,
             housingSpace = 4, armor = 5f, flying = true, ranged = true, targetPref = TargetPref.NEAREST
         ),
         BeastType.HUODAO to BeastConfig(
-            "祸斗", "破城自爆的灾兽", "huodao", "焚城", "接触防御塔/城墙时自爆，1.8 格内造成 650% 攻击力伤害（对防御塔额外 ×3）", SkillType.SELF_DESTRUCT, 6.5f,
-            200f, 18f, 1.25f, 145f, 30f, 240, 60, 10,
+            "祸斗", "破城自爆的灾兽", "huodao", "焚城", "接触防御塔/城墙时自爆：600% 攻击力 + 目标 15% 最大生命真实伤害（对城墙/塔额外 ×2）", SkillType.SELF_DESTRUCT, 6f,
+            220f, 22f, 1.25f, 3.5f, 1.15f, 240, 60, 10,
             housingSpace = 3, armor = 10f, targetPref = TargetPref.DEFENSE
         ),
         BeastType.ZHULONG to BeastConfig(
             "烛龙", "睁眼为昼的远程法师", "zhulong", "昼夜", "攻击直线贯穿，同时命中最多 2 个目标（后目标 100% 伤害）", SkillType.PIERCE, 2f,
-            220f, 68f, 1.8182f, 85f, 220f, 360, 100, 11,
+            260f, 68f, 1.6667f, 2.2f, 5.5f, 360, 100, 11,
             housingSpace = 5, armor = 5f, ranged = true, targetPref = TargetPref.DEFENSE
         ),
         BeastType.QILIN to BeastConfig(
-            "麒麟", "镇守中枢的圣兽（限带 1 只，升灵台 15 级限带 2 只）", "qilin", "瑞御", "光环 3.5 格内友军护甲 +20；每 8 秒践踏 180% 攻击力范围伤害并震慑 0.6 秒", SkillType.HOLY, 0.8f,
-            950f, 72f, 1.3333f, 100f, 80f, 720, 180, 15,
+            "麒麟", "镇守中枢的圣兽（限带 1 只，升灵台 15 级限带 2 只）", "qilin", "瑞御", "光环 3.5 格内友军护甲 +20（不触发敌方重甲判定，重甲只看基础护甲）；每 8 秒践踏 180% 攻击力范围伤害并震慑 0.6 秒", SkillType.HOLY, 0.8f,
+            1100f, 82f, 1.25f, 2.5f, 2f, 720, 180, 15,
             housingSpace = 8, armor = 45f, ranged = true, targetPref = TargetPref.DEFENSE
         )
     )
@@ -999,7 +1065,7 @@ object GameConfig {
 
     /**
      * 七塔 15 级分支专名（A to B，fix8 总案）；非塔返回 null。
-     * 分支允许在详情页随时切换（假设：无冷却/无费用，见 GameStore.setBranch）。
+     * 分支切换耗木 10000 + 12 小时冷却（v2.0，首次选择免费，见 GameStore.setBranch）。
      */
     fun branchNames(type: BuildingType): Pair<String, String>? = when (type) {
         BuildingType.QINGLUAN_TOWER -> "疾风凰影" to "碎空青羽"
@@ -1022,6 +1088,7 @@ object GameConfig {
             ResourceType.JADE -> Resources(jade = amount)
             ResourceType.WOOD -> Resources(wood = amount)
             ResourceType.DEW -> Resources(dew = amount)
+            ResourceType.CRYSTAL -> Resources.ZERO // 仙晶不可掠夺
             null -> Resources.ZERO
         }
     }
@@ -1043,19 +1110,31 @@ object GameConfig {
     )
 
     val DAILY_TASKS: List<DailyTaskDef> = listOf(
-        DailyTaskDef("win_1", "旗开得胜：战斗胜利 1 次", 1, Resources(0, 0, 40)),
-        DailyTaskDef("win_3", "连战连捷：战斗胜利 3 次", 3, Resources(200, 0, 0)),
-        DailyTaskDef("upgrade_1", "大兴土木：升级建筑 1 次", 1, Resources(0, 150, 0)),
-        DailyTaskDef("upgrade_2", "能工巧匠：升级建筑 2 次", 2, Resources(250, 0, 0)),
-        DailyTaskDef("train_1", "练兵秣马：训练异兽 1 只", 1, Resources(0, 0, 60)),
-        DailyTaskDef("train_2", "兵强马壮：训练异兽 2 只", 2, Resources(200, 100, 0)),
-        // fix8 自拟下调：新产出 Lv.1 单座玉 5/h、木/露 20/h，按约 2 小时
-        // 前台在线可达定目标（玉 10 / 木 40 / 露 40），奖励同步缩放并留有用下限
-        DailyTaskDef("collect_jade", "日进斗金：收集灵玉 10", 10, Resources(0, 0, 15)),
-        DailyTaskDef("collect_wood", "积木成林：收集灵木 40", 40, Resources(0, 0, 10)),
-        DailyTaskDef("collect_dew", "露水之缘：收集灵露 40", 40, Resources(25, 0, 0)),
-        DailyTaskDef("destroy_6", "摧城拔寨：摧毁敌方建筑 6 座", 6, Resources(120, 120, 0))
+        DailyTaskDef("win_1", "旗开得胜：战斗胜利 1 次", 1, Resources(0, 0, 1)),
+        DailyTaskDef("win_3", "连战连捷：战斗胜利 3 次", 3, Resources(1, 0, 0)),
+        DailyTaskDef("upgrade_1", "大兴土木：升级建筑 1 次", 1, Resources(0, 1, 0)),
+        DailyTaskDef("upgrade_2", "能工巧匠：升级建筑 2 次", 2, Resources(1, 0, 0)),
+        DailyTaskDef("train_1", "练兵秣马：训练异兽 1 只", 1, Resources(0, 0, 1)),
+        DailyTaskDef("train_2", "兵强马壮：训练异兽 2 只", 2, Resources(0, 1, 0)),
+        DailyTaskDef("collect_jade", "日进斗金：收集灵玉 10", 10, Resources(0, 0, 1)),
+        DailyTaskDef("collect_wood", "积木成林：收集灵木 40", 40, Resources(0, 0, 1)),
+        DailyTaskDef("collect_dew", "露水之缘：收集灵露 40", 40, Resources(1, 0, 0)),
+        DailyTaskDef("destroy_6", "摧城拔寨：摧毁敌方建筑 6 座", 6, Resources(0, 1, 0))
     )
+
+    /**
+     * 每日任务奖励（v2.0 动态挂钩大殿等级，不再发加速货币）：
+     * 木 150×大殿等级 / 露 100×大殿等级 / 玉 40×大殿等级。
+     * DailyTaskDef.reward 仅作奖励类型标记（哪项为 1 即发哪项）。
+     */
+    fun dailyReward(state: PlayerState, def: DailyTaskDef): Resources {
+        val hall = townHallLevel(state)
+        return when {
+            def.reward.wood > 0 -> Resources(wood = 150 * hall)
+            def.reward.dew > 0 -> Resources(dew = 100 * hall)
+            else -> Resources(jade = 40 * hall)
+        }
+    }
 
     fun todayTaskIds(epochDay: Long): List<String> {
         val start = (epochDay % DAILY_TASKS.size).toInt()
@@ -1078,19 +1157,19 @@ object GameConfig {
     private fun cleared(s: PlayerState) = s.levelStars.count { it.value > 0 }
 
     val ACHIEVEMENTS: List<AchievementDef> = listOf(
-        AchievementDef("first_win", "首战告捷", "赢得第一场战斗", Resources(100, 0, 0)) { it.winsTotal >= 1 },
+        AchievementDef("first_win", "首战告捷", "赢得第一场战斗", Resources(100, 0, 0, crystal = 20)) { it.winsTotal >= 1 },
         AchievementDef("win_10", "百战勇士", "累计胜利 10 场", Resources(500, 0, 0)) { it.winsTotal >= 10 },
         AchievementDef("win_50", "百战不殆", "累计胜利 50 场", Resources(2000, 0, 500)) { it.winsTotal >= 50 },
         AchievementDef("three_star", "三星大师", "任意关卡获得三星", Resources(0, 0, 150)) { it.levelStars.values.any { s -> s >= 3 } },
         AchievementDef("all_three_star", "三星满贯", "全部关卡三星通关", Resources(5000, 0, 0)) { it.levelStars.size == 24 && it.levelStars.values.all { s -> s >= 3 } },
         AchievementDef("clear_10", "破关先锋", "通关 10 个关卡", Resources(600, 0, 0)) { cleared(it) >= 10 },
-        AchievementDef("clear_24", "一统山海", "通关全部 24 个关卡", Resources(3000, 0, 0)) { cleared(it) >= 24 },
+        AchievementDef("clear_24", "一统山海", "通关全部 24 个关卡", Resources(3000, 0, 0, crystal = 200)) { cleared(it) >= 24 },
         AchievementDef("jade_10k", "家财万贯", "累计获得灵玉 10000", Resources(0, 800, 0)) { it.earnedTotal.jade >= 10000 },
         AchievementDef("wood_5k", "木秀于林", "累计获得灵木 5000", Resources(800, 0, 0)) { it.earnedTotal.wood >= 5000 },
         AchievementDef("dew_3k", "灵泉涌流", "累计获得灵露 3000", Resources(800, 0, 0)) { it.earnedTotal.dew >= 3000 },
         AchievementDef("max_beast", "百兽之王", "任意异兽达到 10 级", Resources(0, 0, 400)) { maxBeastLevel(it) >= 10 },
         AchievementDef("first_evolve", "进化之路", "完成首次进化", Resources(400, 0, 0)) { it.evolutionsTotal >= 1 },
-        AchievementDef("five_star", "五星瑞兽", "任意异兽达到 5 星", Resources(1500, 0, 0)) { maxBeastStars(it) >= 5 },
+        AchievementDef("five_star", "五星瑞兽", "任意异兽达到 5 星", Resources(1500, 0, 0, crystal = 100)) { maxBeastStars(it) >= 5 },
         AchievementDef("defense_20", "铜墙铁壁", "防御建筑总等级达到 20", Resources(0, 600, 0)) { defenseTotalLevel(it) >= 20 },
         AchievementDef("upgrade_30", "建设达人", "累计升级建筑 30 次", Resources(1000, 0, 0)) { it.upgradesTotal >= 30 },
         AchievementDef("tasks_20", "勤劳致富", "累计完成每日任务 20 个", Resources(800, 0, 0)) { it.tasksDoneTotal >= 20 }

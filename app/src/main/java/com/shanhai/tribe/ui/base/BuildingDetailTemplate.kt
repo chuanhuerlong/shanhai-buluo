@@ -210,7 +210,7 @@ private fun BuildingUpgradeFooter(store: GameStore, b: BuildingState) {
                     modifier = Modifier.weight(1f))
                 val acc = EconomyEngine.accelerateCost(leftMs)
                 UiButton(
-                    "加速 玉${acc.jade}", UiBtnStyle.PRIMARY,
+                    "加速 仙晶${acc.crystal}", UiBtnStyle.PRIMARY,
                     enabled = TestMode.canAfford(store.state, acc),
                     onClick = { store.accelerateBuild(b.uid) },
                     width = ds(150f), height = ds(40f), exactHeight = true, fontSize = fs(14f)

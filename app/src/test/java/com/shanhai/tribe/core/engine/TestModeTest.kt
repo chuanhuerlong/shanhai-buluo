@@ -27,6 +27,7 @@ class TestModeTest {
         val s = SaveManager.newGame()
         s.resources = Resources(0, 0, 0)
         val now = 1_000_000L
+        s.buildings.first { it.type == BuildingType.TOWN_HALL }.level = 15 // v2.0 大殿门控
 
         // 建造（防御塔，初始无）
         val (gx, gy) = EconomyEngine.placeableSpot(s, BuildingType.QINGLUAN_TOWER)
@@ -60,12 +61,11 @@ class TestModeTest {
     }
 
     @Test
-    fun unlimited_battle_deploy_ignores_dew() {
+    fun unlimited_battle_deploy_no_battle_dew() {
         TestMode.enabled = true
         val s = SaveManager.newGame()
         s.resources = Resources(0, 0, 0)
         val battle = BattleEngine(GameConfig.levelConfig(1), s)
-        battle.dew = 0f
         assertTrue(battle.canDeploy(BeastType.NINE_TAIL_FOX))
         // 找一个可部署格
         var deployed = false
@@ -78,7 +78,6 @@ class TestModeTest {
             }
         }
         assertTrue(deployed)
-        assertEquals(0f, battle.dew, 0.001f)
     }
 
     @Test

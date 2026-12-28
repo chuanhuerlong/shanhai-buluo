@@ -42,17 +42,15 @@ class Fix8IntegrationTest {
     }
 
     @Test
-    fun defense_clock_production_mirrors_producer_stored() {
+    fun defense_clock_no_day_production_v2() {
+        // v2.0 废双通道：游戏日推进不再发产出，产出只走 EconomyEngine 实时通道
         val s = SaveManager.newGame()
         s.resources = Resources(0, 0, 0)
         s.producerStored = Resources.ZERO
-        DefenseClock.sync(s) // 迁移/初始化，不结算
+        DefenseClock.sync(s)
         val r = DefenseClock.advance(s, DefenseConfig.DAY_ONLINE_MS)
-        assertTrue(r.gained.jade > 0)
-        // 镜像 = 本次产出（未超 bufferCap 时），且不超过 resources
-        assertEquals(r.gained.jade, s.producerStored.jade)
-        assertTrue(s.producerStored.wood <= s.resources.wood)
-        assertTrue(s.producerStored.dew <= s.resources.dew)
+        assertEquals(Resources.ZERO, r.gained)
+        assertEquals(Resources(0, 0, 0), s.resources)
     }
 
     @Test
@@ -64,6 +62,7 @@ class Fix8IntegrationTest {
         val far = BuildingState(3, BuildingType.QINGLUAN_TOWER, 1, gridX = 30, gridY = 10)
         val nonTower = BuildingState(4, BuildingType.JADE_MINE, 1, gridX = 13, gridY = 13)
         s.buildings.addAll(listOf(disk, near, far, nonTower))
+        s.buildings.add(BuildingState(5, BuildingType.TOWN_HALL, 15, gridX = 40, gridY = 40)) // v2.0 大殿门控
         val base = EconomyEngine.upgradeCost(BuildingType.QINGLUAN_TOWER, 1)
         assertEquals(base * 0.88f, EconomyEngine.upgradeCost(s, near))
         assertEquals(base, EconomyEngine.upgradeCost(s, far))

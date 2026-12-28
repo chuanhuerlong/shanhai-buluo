@@ -21,11 +21,12 @@ import kotlin.random.Random
  * - 大殿被摧毁即防守失败，游戏重来：仅保留上一局 20% 资源、
  *   随机 20% 座建筑（不含大殿、等级保留、待放置）、兵种等级 20% 折算，
  *   时钟锚点重置为重开时刻、第 1 年正月初一。
- * - 兽潮进行时退出游戏 = 防守失败（等同大殿被摧毁）：防守真正开始时把
- *   「防守进行中」标记 [PlayerState.defenseInProgressKey] 写入存档并落盘，
- *   正常结算后清除；新进程启动读档发现标记未清除即判负重开（保留 20% 同上）。
- *   切后台同进程返回不判负——判定只发生在新进程启动读档（[checkAbandonedDefense]），
- *   Activity onPause/onResume 不做判定，防守战实例在内存中继续。
+ * - 兽潮进行时切后台/进程被杀（v2.0 容错）：暂停存档保留、恢复时该场兽潮
+ *   重新发动（断点保护限 3 次，[PlayerState.defenseBreakpointsUsed]），
+ *   只有大殿真实血量归零才触发重开惩罚；断点保护用尽后再中断才判负重开。
+ *   注：断点保留的是「该场兽潮未结算」状态，恢复后整场重打，
+ *   不是逐单位血量/位置的精确快照（已部署守卫在中断时已从兽营扣除的，
+ *   重打时按兽营现存重新部署）。
  */
 object DefenseFlow {
 
@@ -71,13 +72,23 @@ object DefenseFlow {
         val key = state.defenseInProgressKey
         if (key == 0) return null
         val festivalName = DefenseClock.instanceOfKey(key)?.festival?.name
+        // v2.0 断点保护：前 3 次中断暂停保留——该场兽潮重新排队发动，
+        // 不判负、不重开；只有大殿真实血量归零才走重开惩罚。
+        if (state.defenseBreakpointsUsed < DefenseConfig.DEFENSE_BREAKPOINT_LIMIT) {
+            state.defenseBreakpointsUsed += 1
+            state.defenseInProgressKey = 0
+            if (key !in state.pendingDefenseKeys) state.pendingDefenseKeys.add(0, key)
+            val left = DefenseConfig.DEFENSE_BREAKPOINT_LIMIT - state.defenseBreakpointsUsed
+            val message = "${festivalName ?: "兽潮"}进行时中断，已暂停保留（断点保护剩余 $left 次）。\n" +
+                "该场兽潮将重新发动，请重新部署守卫迎战；只有大殿被摧毁才会重开。"
+            return AbandonedDefense(key, state, message)
+        }
         val restart = buildRestartState(state, seed)
-        // 重开新局标记恒为 0（buildRestartState 显式清除），落盘后下次启动不再判负
         val message = if (festivalName != null) {
-            "兽潮未退便离场，部落已陷落。\n${festivalName}兽潮进行时退出，防守判定失败——" +
+            "兽潮未退便离场，部落已陷落。\n${festivalName}兽潮进行时退出且断点保护已用尽，防守判定失败——" +
                 "已按保留上一局 20% 资源、随机 20% 建筑、兵种等级 20% 重开新局。"
         } else {
-            "兽潮未退便离场，部落已陷落。\n兽潮进行时退出，防守判定失败——" +
+            "兽潮未退便离场，部落已陷落。\n兽潮进行时退出且断点保护已用尽，防守判定失败——" +
                 "已按保留上一局 20% 资源、随机 20% 建筑、兵种等级 20% 重开新局。"
         }
         return AbandonedDefense(key, restart, message)
