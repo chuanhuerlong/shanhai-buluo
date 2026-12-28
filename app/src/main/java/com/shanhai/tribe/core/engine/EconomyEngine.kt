@@ -6,6 +6,7 @@ import com.shanhai.tribe.core.model.BeastType
 import com.shanhai.tribe.core.model.BuildingState
 import com.shanhai.tribe.core.model.BuildingType
 import com.shanhai.tribe.core.model.PlayerState
+import com.shanhai.tribe.core.model.ResourceType
 import com.shanhai.tribe.core.model.Resources
 import com.shanhai.tribe.core.model.TrainingItem
 import java.text.SimpleDateFormat
@@ -294,6 +295,64 @@ object EconomyEngine {
                 kotlin.math.hypot(center(o).first - cx, center(o).second - cy) <= 4.5f
         }
         return if (inAura) base * 0.88f else base
+    }
+
+    /**
+     * 建造面板条目（fix13）：新建（upgradeUid=null）或某座已放置建筑的升级。
+     * cost/timeSec 为该条目实际耗材与耗时（升级含灵韵光环折扣，与扣费一致）。
+     */
+    data class BuildPanelEntry(
+        val type: BuildingType,
+        /** 升级条目对应的建筑 uid；新建条目为 null */
+        val upgradeUid: Int?,
+        /** 升级前等级（新建为 0，建成 Lv.1） */
+        val fromLevel: Int,
+        val cost: Resources,
+        val timeSec: Int,
+        val owned: Int,
+        val maxCount: Int
+    ) {
+        val isUpgrade: Boolean get() = upgradeUid != null
+    }
+
+    /**
+     * 建造页条目口径（fix13，用户定）：只显示当前能新建的与能升级的，
+     * 新建与升级都在本页进行。
+     * - 新建：未达数量上限（owned < buildingMaxCount）的建筑类型；
+     * - 升级：每个已放置、未施工、level>=1 且 level < min(maxLevel, 大殿门控 maxLevelFor)
+     *   的建筑实例（已达上限/满级/施工中/被大殿等级卡住的不显示）；
+     * - 资源/匠人不足不排除（条目置灰，点击走 toast 提示）；
+     * - filter 按条目耗材分类（耗材含该资源），同时作用于新建与升级。
+     * 顺序：按 BuildingType 顺序，每类先新建条目、再该类各实例升级条目。
+     */
+    fun buildPanelEntries(state: PlayerState, filter: ResourceType? = null): List<BuildPanelEntry> {
+        val hallLv = GameConfig.townHallLevel(state)
+        val out = mutableListOf<BuildPanelEntry>()
+        for (type in BuildingType.entries) {
+            val cfg = GameConfig.buildingConfig(type)
+            val owned = state.buildings.count { it.type == type }
+            val maxCount = GameConfig.buildingMaxCount(type, hallLv)
+            if (owned < maxCount) {
+                val cost = buildCost(type)
+                if (filter == null || cost.get(filter) > 0) {
+                    out.add(BuildPanelEntry(type, null, 0, cost, cfg.timeSec[0], owned, maxCount))
+                }
+            }
+            val levelCap = minOf(cfg.maxLevel, GameConfig.maxLevelFor(state, type))
+            for (b in state.buildings) {
+                if (b.type != type || !b.placed() || b.buildStartAt != 0L) continue
+                if (b.level < 1 || b.level >= levelCap) continue
+                val cost = upgradeCost(state, b)
+                if (filter != null && cost.get(filter) <= 0) continue
+                out.add(
+                    BuildPanelEntry(
+                        type, b.uid, b.level, cost,
+                        cfg.timeSec[b.level.coerceIn(0, cfg.timeSec.lastIndex)], owned, maxCount
+                    )
+                )
+            }
+        }
+        return out
     }
 
     fun canUpgrade(state: PlayerState, b: BuildingState): Boolean {
