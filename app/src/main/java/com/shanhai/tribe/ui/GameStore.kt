@@ -469,8 +469,17 @@ class GameStore(private val context: Context) {
             saveNow()
             Audio.manager.play(SoundId.BUILD)
             showToast("${GameConfig.buildingConfig(pb.type).name} Lv.${pb.level} 已放置")
-        } else {
-            build(p.type, p.gx, p.gy)
+        } else if (build(p.type, p.gx, p.gy) && p.type == BuildingType.WALL) {
+            // fix15 城墙连续新建：放下一段直接进下一段放置（预览自动落到
+            // 相邻可放格），资源不足/到达上限/无处可放才退出；✕/取消手动退出
+            val stop = EconomyEngine.wallContinueStopReason(state)
+            val next = if (stop == null) EconomyEngine.nextWallSpot(state, p.gx, p.gy) else null
+            if (stop == null && next != null) {
+                place = PlaceState(BuildingType.WALL, next.first, next.second)
+            } else {
+                place = null
+                showToast(stop ?: "附近没有可放城墙的位置，连续放置结束")
+            }
         }
     }
 
@@ -520,14 +529,19 @@ class GameStore(private val context: Context) {
         }
     }
 
-    fun build(type: BuildingType, gx: Int, gy: Int) {
+    /** 放置确认建造；成功返回 true。城墙连续放置时不退出放置模式（confirmPlace 接管） */
+    fun build(type: BuildingType, gx: Int, gy: Int): Boolean {
         val cfg = GameConfig.buildingConfig(type)
-        if (EconomyEngine.startBuild(state, type, gx, gy, System.currentTimeMillis())) {
-            place = null
+        return if (EconomyEngine.startBuild(state, type, gx, gy, System.currentTimeMillis())) {
+            if (type != BuildingType.WALL) {
+                place = null
+                showToast("开始建造${cfg.name}")
+            }
             Audio.manager.play(SoundId.BUILD)
-            showToast("开始建造${cfg.name}")
+            true
         } else {
-            showToast(if (!GameConfig.workerAvailable(state)) "匠人都在施工（${GameConfig.workersBusy(state)}/${GameConfig.workerCap(state)}），等一处完工或升级大殿增员" else "无法建造：资源不足或位置不可用")
+            showToast(if (type != BuildingType.WALL && !GameConfig.workerAvailable(state)) "匠人都在施工（${GameConfig.workersBusy(state)}/${GameConfig.workerCap(state)}），等一处完工或升级大殿增员" else "无法建造：资源不足或位置不可用")
+            false
         }
     }
 

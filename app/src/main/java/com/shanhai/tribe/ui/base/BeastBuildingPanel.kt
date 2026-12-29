@@ -69,7 +69,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 点卡选中，功能区底部为选中异兽的操作行。
  */
 @Composable
-fun BeastBuildingPanel(store: GameStore, b: BuildingState, onClose: () -> Unit) {
+fun BeastBuildingPanel(store: GameStore, b: BuildingState, onClose: () -> Unit, onUpgradeRequest: (Int) -> Unit) {
     store.frame
     val s = store.state
     var selected by remember(b.uid) {
@@ -135,7 +135,7 @@ fun BeastBuildingPanel(store: GameStore, b: BuildingState, onClose: () -> Unit) 
                 5f + 118f + 5f + 44f + 5f + 44f
         else -> 118f // 兽营缩略图网格 / 空状态
     }
-    BuildingDetailScaffold(store, b, onClose, contentDesignHeightDp = contentDesignHeight) {
+    BuildingDetailScaffold(store, b, onClose, onUpgradeRequest, contentDesignHeightDp = contentDesignHeight) {
         when (b.type) {
             BuildingType.BEAST_NEST -> {
                 TrainingQueueRow(store)

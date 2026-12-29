@@ -99,6 +99,69 @@ object GameConfig {
         return TILE_W * (fw + fh) / 4f to TILE_H * (fw + fh) / 4f
     }
 
+    // ---------------- 建筑建模对齐占地（fix15） ----------------
+    /**
+     * iso 素材底座菱形在图内的实测几何（512×512 透明底，alpha 最宽行=底座
+     * 左右角所在行，即底座菱形中心行；fix15 逐件量测）：
+     * - baseWidthFrac：底座菱形宽 / 图宽；
+     * - baseCenterFrac：底座菱形中心 y / 图高（自上而下）。
+     * 旧绘制把图底边锚到占地前角、图宽=占地宽，等于假设底座中心在
+     * 图高 75% 处；实测中心在 55%~70%，故建模整体上移、与占地菱形
+     * 错位（用户截图：占地菱形在建模下方）。修正：按实测几何缩放使
+     * 底座宽=占地菱形宽，并下移使底座中心与占地中心重合；底座石质
+     * 侧壁厚度自然垂在占地前缘下方。
+     */
+    data class ArtAlign(val baseWidthFrac: Float, val baseCenterFrac: Float)
+
+    private val ART_ALIGN: Map<String, ArtAlign> = mapOf(
+        "cangyuge" to ArtAlign(504f / 512f, 349f / 512f),
+        "chengqiang" to ArtAlign(494f / 512f, 307f / 512f),
+        "chizhangding" to ArtAlign(494f / 512f, 354f / 512f),
+        "chumufang" to ArtAlign(504f / 512f, 305f / 512f),
+        "dadian" to ArtAlign(512f / 512f, 353f / 512f),
+        "hanyuchi" to ArtAlign(504f / 512f, 283f / 512f),
+        "hanyuliantai" to ArtAlign(493f / 512f, 354f / 512f),
+        "jiangren" to ArtAlign(494f / 512f, 308f / 512f),
+        "jiguanyongying" to ArtAlign(494f / 512f, 354f / 512f),
+        "jitan" to ArtAlign(512f / 512f, 357f / 512f),
+        "leigutai" to ArtAlign(510f / 512f, 358f / 512f),
+        "lingquan" to ArtAlign(512f / 512f, 333f / 512f),
+        "lingshikuang" to ArtAlign(512f / 512f, 354f / 512f),
+        "lingyunxingpan" to ArtAlign(494f / 512f, 351f / 512f),
+        "qingluanta" to ArtAlign(512f / 512f, 359f / 512f),
+        "shenglingtai" to ArtAlign(504f / 512f, 328f / 512f),
+        "shenmulin" to ArtAlign(512f / 512f, 351f / 512f),
+        "shouying" to ArtAlign(504f / 512f, 308f / 512f),
+        "xuangui" to ArtAlign(512f / 512f, 356f / 512f),
+        "yishouchao" to ArtAlign(512f / 512f, 356f / 512f),
+        // fix15 施工建模（效果图1：竹脚手架+半成品屋顶，去白底 512×512）
+        CONSTRUCTION_ART to ArtAlign(498f / 512f, 337f / 512f)
+    )
+
+    /** 施工中统一建模素材 id（新建/升级中，fix15） */
+    const val CONSTRUCTION_ART = "construction"
+
+    fun artAlign(art: String): ArtAlign = ART_ALIGN[art] ?: ArtAlign(0.98f, 0.66f)
+
+    /**
+     * 建筑贴图绘制参数（fix15 对齐占地）：给定占地菱形宽 slabW
+     * （= TILE_W×(fw+fh)/2，异兽巢 4×3 同样按菱形宽，不再按 fw），
+     * 返回 (贴图宽 artW, 锚点下移 dy)。锚点为贴图底边中心，落在
+     * 占地前角 (cx, cy+hh) 再下移 dy 处；贴图为正方形时底座菱形
+     * 宽恰为 slabW、中心恰与占地中心 (cx, cy) 重合。
+     */
+    fun buildingArtDraw(art: String, slabW: Float): Pair<Float, Float> {
+        val a = artAlign(art)
+        val scale = 1f / a.baseWidthFrac
+        val artW = slabW * scale
+        val dy = slabW * ((1f - a.baseCenterFrac) * scale - 0.25f)
+        return artW to dy
+    }
+
+    /** 施工中（新建未建成/升级中）显示统一施工建模，完工恢复本体（fix15） */
+    fun displayArt(b: BuildingState): String =
+        if (b.buildStartAt > 0L) CONSTRUCTION_ART else buildingConfig(b.type).art
+
     fun rectsOverlap(ax: Int, ay: Int, aw: Int, ah: Int, bx: Int, by: Int, bw: Int, bh: Int): Boolean =
         ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
 

@@ -132,6 +132,8 @@ fun BuildingDetailScaffold(
     store: GameStore,
     b: BuildingState,
     onClose: () -> Unit,
+    /** fix15：点升级先弹二次确认（由 BaseScreen 统一弹窗），不直接升级 */
+    onUpgradeRequest: (Int) -> Unit,
     /** 功能区内容设计高（设计 dp），调用方按实际行数申报，见模版说明 */
     contentDesignHeightDp: Float = BuildingDetailTemplate.GENERIC_CONTENT_DP,
     content: @Composable ColumnScope.() -> Unit
@@ -188,7 +190,7 @@ fun BuildingDetailScaffold(
             Column(Modifier.weight(1f).fillMaxWidth()) { content() }
             Spacer(Modifier.height(ds(3f)))
             // 底部：左下升级费用 / 右下升级按钮
-            BuildingUpgradeFooter(store, b)
+            BuildingUpgradeFooter(store, b, onUpgradeRequest)
         }
         }
     }
@@ -196,7 +198,7 @@ fun BuildingDetailScaffold(
 
 /** 模版底部：升级费用（左）+ 升级按钮（右）；施工中显示进度与加速 */
 @Composable
-private fun BuildingUpgradeFooter(store: GameStore, b: BuildingState) {
+private fun BuildingUpgradeFooter(store: GameStore, b: BuildingState, onUpgradeRequest: (Int) -> Unit) {
     store.frame
     val cfg = GameConfig.buildingConfig(b.type)
     val now = System.currentTimeMillis()
@@ -222,20 +224,21 @@ private fun BuildingUpgradeFooter(store: GameStore, b: BuildingState) {
         }
     } else if (b.level < cfg.maxLevel) {
         // fix8 语义：cost[level]=升到 level+1 造价、timeSec[level]=升到 level+1 耗时；
-        // 灵韵 15B 光环内塔造价 -12%（upgradeCost(state,b) 重载，与扣费一致）
+        // 灵韵 15B 全局减费 -8%（upgradeCost(state,b) 重载，与扣费一致）
         val cost = EconomyEngine.upgradeCost(store.state, b)
         val discounted = cost != EconomyEngine.upgradeCost(b.type, b.level)
         val affordable = TestMode.canAfford(store.state, cost)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("升级费用${if (discounted) "（灵韵光环 -12%）" else ""} · 耗时 ${cfg.timeSec.getOrNull(b.level) ?: 0}s",
+                Text("升级费用${if (discounted) "（灵韵减费 -8%）" else ""} · 耗时 ${cfg.timeSec.getOrNull(b.level) ?: 0}s",
                     color = C.TEXT_DIM, fontSize = fs(11f), lineHeight = fs(13f), maxLines = 1)
                 CostRow(cost, affordable, iconSize = ds(14f), textSize = fs(12f))
             }
             UiButton(
                 "升级", UiBtnStyle.PRIMARY,
                 onClick = {
-                    if (affordable) store.upgradeBuilding(b.uid)
+                    // fix15：二次确认弹窗，确认后才真正升级
+                    if (affordable) onUpgradeRequest(b.uid)
                     else store.showToast("资源不足：还差${gapStr(store.state.resources, cost)}")
                 },
                 width = ds(150f), height = ds(40f), exactHeight = true, fontSize = fs(16f)

@@ -390,6 +390,89 @@ object EconomyEngine {
         return true
     }
 
+    // ---------------- 升级二次确认（fix15） ----------------
+
+    /**
+     * 升级确认弹窗信息（fix15）：详情页与建造页内升级统一先弹确认，
+     * 不再点按钮直接升级。cost 为实际扣费口径（upgradeCost(state,b)，
+     * 含灵韵折扣）；timeSec 为升到下一级耗时（城墙 0 秒）。
+     */
+    data class UpgradeConfirm(
+        val uid: Int,
+        val type: BuildingType,
+        val fromLevel: Int,
+        val toLevel: Int,
+        val cost: Resources,
+        val timeSec: Int
+    )
+
+    /**
+     * 可弹升级确认的建筑才返回信息：已放置、未施工、level>=1 且未达
+     * min(满级, 大殿门控)；施工中/满级/被门控卡住/未放置返回 null。
+     * 资源/匠人不足不排除（UI 先 toast 提示，不弹确认）。
+     */
+    fun upgradeConfirm(state: PlayerState, uid: Int): UpgradeConfirm? {
+        val b = state.buildings.firstOrNull { it.uid == uid } ?: return null
+        val cfg = GameConfig.buildingConfig(b.type)
+        val levelCap = minOf(cfg.maxLevel, GameConfig.maxLevelFor(state, b.type))
+        if (!b.placed() || b.buildStartAt != 0L || b.level < 1 || b.level >= levelCap) return null
+        return UpgradeConfirm(
+            uid = b.uid, type = b.type,
+            fromLevel = b.level, toLevel = b.level + 1,
+            cost = upgradeCost(state, b),
+            timeSec = cfg.timeSec[b.level.coerceIn(0, cfg.timeSec.lastIndex)]
+        )
+    }
+
+    // ---------------- 城墙连续新建（fix15） ----------------
+
+    /**
+     * 城墙连续放置判定：放下一段后还能否直接放下一段。
+     * 资源不足或到达上限（大殿表城墙上限）即停；城墙不占匠人。
+     * 返回 null 表示可继续，否则为停止原因文案。
+     */
+    fun wallContinueStopReason(state: PlayerState): String? {
+        val owned = state.buildings.count { it.type == BuildingType.WALL }
+        val cap = GameConfig.buildingMaxCount(
+            BuildingType.WALL, GameConfig.townHallLevel(state)
+        )
+        if (owned >= cap) return "城墙已达上限（$owned/$cap），连续放置结束"
+        if (!TestMode.canAfford(state, buildCost(BuildingType.WALL))) {
+            return "灵木不足，城墙连续放置结束（已建 $owned/$cap）"
+        }
+        return null
+    }
+
+    fun canContinueWall(state: PlayerState): Boolean = wallContinueStopReason(state) == null
+
+    /**
+     * 连续放置的下一段预览落点：以刚放下的城墙为中心向外找最近可放格，
+     * 优先四邻（东→南→西→北，顺着墙线续放），再按距离扩圈；
+     * 全图无可放格返回 null（UI 退出放置模式）。
+     */
+    fun nextWallSpot(state: PlayerState, gx: Int, gy: Int): Pair<Int, Int>? {
+        val dirs = listOf(1 to 0, 0 to 1, -1 to 0, 0 to -1)
+        for ((dx, dy) in dirs) {
+            if (canPlaceAt(state, BuildingType.WALL, gx + dx, gy + dy)) {
+                return (gx + dx) to (gy + dy)
+            }
+        }
+        for (r in 1..GameConfig.GRID_N) { // r=1 含对角（四邻已在上面优先）
+            val ring = mutableListOf<Pair<Int, Int>>()
+            for (dy in -r..r) for (dx in -r..r) {
+                if (maxOf(kotlin.math.abs(dx), kotlin.math.abs(dy)) != r) continue
+                ring.add(dx to dy)
+            }
+            ring.sortBy { it.first * it.first + it.second * it.second }
+            for ((dx, dy) in ring) {
+                if (canPlaceAt(state, BuildingType.WALL, gx + dx, gy + dy)) {
+                    return (gx + dx) to (gy + dy)
+                }
+            }
+        }
+        return null
+    }
+
     // ---------------- 训练 / 养成 ----------------
 
     /** 麒麟限带校验：营中 + 队列 + 新增麒麟数 ≤ maxQilin（升灵台 15 级为 2） */

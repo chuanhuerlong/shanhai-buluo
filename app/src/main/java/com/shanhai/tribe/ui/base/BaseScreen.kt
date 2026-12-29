@@ -98,6 +98,7 @@ import com.shanhai.tribe.ui.MoveState
 import com.shanhai.tribe.ui.PlaceState
 import com.shanhai.tribe.ui.Screen
 import com.shanhai.tribe.ui.component.CostRow
+import com.shanhai.tribe.ui.component.costStr
 import com.shanhai.tribe.ui.component.ResIcon
 import com.shanhai.tribe.ui.component.RoundButton
 import com.shanhai.tribe.ui.component.RoundIconButton
@@ -133,6 +134,17 @@ fun BaseScreen(store: GameStore) {
     /** 筛选浮窗开关（fix13 点空白关闭：浮窗开时先关浮窗，再点空白关面板） */
     var buildFilterOpen by remember { mutableStateOf(false) }
     var chiefOpen by remember { mutableStateOf(false) }
+    /** fix15 升级二次确认：待确认建筑 uid（详情页与建造页内升级统一弹窗） */
+    var pendingUpgradeUid by remember { mutableStateOf<Int?>(null) }
+    val requestUpgrade: (Int) -> Unit = { uid ->
+        val info = EconomyEngine.upgradeConfirm(store.state, uid)
+        when {
+            info == null -> store.showToast("无法升级：正在施工/已达上限")
+            info.type != BuildingType.WALL && !GameConfig.workerAvailable(store.state) ->
+                store.showToast("匠人都在施工（${GameConfig.workersBusy(store.state)}/${GameConfig.workerCap(store.state)}），等一处完工或升级大殿增员")
+            else -> pendingUpgradeUid = uid
+        }
+    }
     /** 选中/详情状态机：点建筑只选中，点「详情」按钮才打开二级页，点空白一并清除 */
     val selection = remember { BuildingSelection() }
     val selUid = store.selectedBuildingUid
@@ -232,21 +244,37 @@ fun BaseScreen(store: GameStore) {
                 onFilterOpenChange = { buildFilterOpen = it },
                 onPick = { type -> store.startPlace(type); buildPanelOpen = false; buildFilterOpen = false },
                 onPickPending = { index -> store.startPlacePending(index); buildPanelOpen = false; buildFilterOpen = false },
+                onUpgradeRequest = requestUpgrade,
                 onClose = { buildPanelOpen = false; buildFilterOpen = false }
             )
         }
         // 异兽建筑二级页（异兽巢训练 / 升灵台升级 / 兽营存放）
         if (beastBuilding != null && store.place == null && store.move == null) {
-            BeastBuildingPanel(store, beastBuilding) { selection.closeDetail(); store.selectedBuildingUid = null }
+            BeastBuildingPanel(store, beastBuilding, { selection.closeDetail(); store.selectedBuildingUid = null }, requestUpgrade)
         }
         // 通用建筑详情页（统一模版居中面板）
         if (sel != null && selection.detailOpen && beastBuilding == null &&
             store.place == null && store.move == null && !buildPanelOpen
         ) {
-            BuildingInfoPanel(store, sel) { selection.closeDetail(); store.selectedBuildingUid = null }
+            BuildingInfoPanel(store, sel, { selection.closeDetail(); store.selectedBuildingUid = null }, requestUpgrade)
         }
         if (chiefOpen) ChiefPanel(store) { chiefOpen = false }
+        // fix15 升级二次确认弹窗（最上层；点空白/取消不升级）
+        pendingUpgradeUid?.let { uid ->
+            val info = EconomyEngine.upgradeConfirm(store.state, uid)
+            if (info == null) {
+                pendingUpgradeUid = null
+            } else {
+                UpgradeConfirmDialog(
+                    store, info,
+                    onCancel = { pendingUpgradeUid = null },
+                    onConfirm = { pendingUpgradeUid = null; store.upgradeBuilding(uid) }
+                )
+            }
+        }
         val hint = when {
+            store.place?.type == BuildingType.WALL && store.place?.pendingIndex == -1 ->
+                "城墙连续放置：点 ✓ 放下并继续下一段 · 点 ✕ 退出"
             store.place != null -> "按住建筑拖动 · 拖空白移镜头 · 点 ✓ 确认 / ✕ 取消"
             store.move != null -> "移动中：松手落位 · 点空白处或「取消」退出"
             else -> null
@@ -876,14 +904,13 @@ private fun DrawScope.drawBuildingIso(
     val (hw, hh) = GameConfig.buildingSlabHalf(b)
     val t = now / 1000f
 
-    // 施工生长：按进度 0.6→1
+    // 施工进度（头顶进度条用）；fix15 施工中改统一施工建模，不再缩放生长
     val pct = if (b.buildStartAt > 0) ((now - b.buildStartAt).toFloat() / b.buildDurationMs).coerceIn(0f, 1f) else 1f
-    val growth = if (b.buildStartAt > 0) 0.6f + 0.4f * pct else 1f
     // 建造/升级完成 pop：400ms 正弦脉冲 1→1.1→1
     val pop = if (b.popStartAt > 0L) {
         1f + 0.1f * sin((PI * (now - b.popStartAt).coerceIn(0L, 400L) / 400f).toFloat()).toFloat()
     } else 1f
-    val total = growth * pop * (if (lifted) GameConfig.MOVE_LIFT_SCALE else 1f)
+    val total = pop * (if (lifted) GameConfig.MOVE_LIFT_SCALE else 1f)
     // 待机光效：alpha 微脉冲 ≤±5%，uid 相位错开各栋
     val glow = 1f + 0.05f * sin(t * 1.2f + b.uid * 0.7f)
 
@@ -911,13 +938,20 @@ private fun DrawScope.drawBuildingIso(
     })
     drawPath(slab, if (selected && !lifted) C.GOLD else Color(0x66352818), style = Stroke(2f))
 
-    // 等距贴图：底边对齐到底座前角（建筑脚底锚点），宽度按占位宽
-    val artW = GameConfig.TILE_W * fw * total
-    val img = ArtAssets.buildingIso(context, cfg.art)
+    // 等距贴图（fix15 对齐占地）：施工中统一施工建模；按素材实测底座几何
+    // 缩放+下移，使底座菱形宽=占地菱形宽、底座中心与占地中心重合
+    // （旧锚点把图底边贴占地前角，建模整体上移错位）。施工素材缺失时
+    // 回退本体建模，缺图不崩。
+    val artId = GameConfig.displayArt(b)
+    val (baseArtW, baseDy) = GameConfig.buildingArtDraw(artId, hw * 2f)
+    val artW = baseArtW * total
+    val dy = baseDy * total
+    val img = ArtAssets.buildingIso(context, artId)
+        ?: if (artId != cfg.art) ArtAssets.buildingIso(context, cfg.art) else null
     val artH = if (img != null) artW * img.height / img.width else artW * 0.62f
     if (img != null) {
         withTransform({
-            translate(cx, cy + hh)
+            translate(cx, cy + hh + dy)
             scale(artW / img.width, artH / img.height, Offset.Zero)
             translate(-img.width / 2f, -img.height.toFloat())
         }) {
@@ -927,12 +961,12 @@ private fun DrawScope.drawBuildingIso(
         // 新建筑无美术素材：色块+首字兜底，缺图不崩
         drawRoundRect(
             buildingColor(b.type),
-            topLeft = Offset(cx - artW / 2f, cy + hh - artH),
+            topLeft = Offset(cx - artW / 2f, cy + hh + dy - artH),
             size = Size(artW, artH),
             cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f),
             alpha = glow * alpha
         )
-        drawWorldText(tm, cfg.name.take(1), cx, cy + hh - artH / 2f, 28.sp, Color.White, true)
+        drawWorldText(tm, cfg.name.take(1), cx, cy + hh + dy - artH / 2f, 28.sp, Color.White, true)
     }
 
     // 施工/升级进行中：头顶进度条 + 倒计时
@@ -1032,11 +1066,86 @@ private fun DrawScope.drawPlaceBtn(c: Offset, isConfirm: Boolean) {
     }
 }
 
+/**
+ * 升级二次确认弹窗（fix15）：详情页与建造页内升级统一口径。
+ * 显示建筑名、Lv.x→Lv.y、实际耗材（含灵韵折扣）、耗时与匠人占用；
+ * 点空白/「取消」不升级，「确认升级」才真正扣费施工。
+ */
+@Composable
+private fun UpgradeConfirmDialog(
+    store: GameStore,
+    info: EconomyEngine.UpgradeConfirm,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    store.frame
+    val cfg = GameConfig.buildingConfig(info.type)
+    val affordable = TestMode.canAfford(store.state, info.cost)
+    Box(
+        Modifier.fillMaxSize().background(Color(0x99000000))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() }, indication = null
+            ) { onCancel() },
+        contentAlignment = Alignment.Center
+    ) {
+        UiPanel(
+            Modifier.width(420.dp).clickable(enabled = false) {},
+            paddingH = 24.dp, paddingV = 18.dp
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Text("确认升级？", style = uiTextStyle(20.sp, C.GOLD, true))
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "${cfg.name}　Lv.${info.fromLevel} → Lv.${info.toLevel}",
+                    style = uiTextStyle(16.sp, C.TEXT, true), maxLines = 1
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("耗材 ", color = C.TEXT_DIM, fontSize = 13.sp)
+                    CostRow(info.cost, affordable, iconSize = 16.dp, textSize = 14.sp)
+                    Text(
+                        "　耗时 ${fmtBuildDuration(info.timeSec)}",
+                        color = C.TEXT_DIM, fontSize = 13.sp, maxLines = 1
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (info.type == BuildingType.WALL) "城墙升级瞬时完成，不占匠人"
+                    else "施工占用 1 名匠人（当前 ${GameConfig.workersBusy(store.state)}/${GameConfig.workerCap(store.state)}）",
+                    color = C.TEXT_DIM, fontSize = 12.sp, maxLines = 1
+                )
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    UiButton(
+                        "取消", UiBtnStyle.SECONDARY, onClick = onCancel,
+                        width = 110.dp, height = 48.dp, fontSize = 15.sp
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    UiButton(
+                        "确认升级", UiBtnStyle.PRIMARY, onClick = onConfirm,
+                        width = 140.dp, height = 48.dp, fontSize = 15.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun PlaceModeBar(store: GameStore) {
+    store.frame
+    val place = store.place
+    val label = if (place?.type == BuildingType.WALL && place.pendingIndex == -1) {
+        val owned = store.state.buildings.count { it.type == BuildingType.WALL }
+        val cap = GameConfig.buildingMaxCount(BuildingType.WALL, GameConfig.townHallLevel(store.state))
+        val cost = EconomyEngine.buildCost(BuildingType.WALL)
+        "城墙连续放置中（已建 $owned/$cap · 单段${costStr(cost)}）：点 ✓ 放下并继续，点 ✕/取消退出"
+    } else {
+        "放置模式：按住建筑拖动，拖空白移镜头，点 ✓ 确认"
+    }
     Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
         UiPanel(Modifier.weight(1f).fillMaxSize(), paddingH = 16.dp, paddingV = 12.dp) {
-            Text("放置模式：按住建筑拖动，拖空白移镜头，点 ✓ 确认", style = uiTextStyle(14.sp, C.GOLD, true))
+            Text(label, style = uiTextStyle(14.sp, C.GOLD, true), maxLines = 1)
         }
         Spacer(Modifier.width(8.dp))
         UiButton("确认", UiBtnStyle.PRIMARY, onClick = { store.confirmPlace() }, width = 88.dp, height = 48.dp, fontSize = 14.sp)
@@ -1063,7 +1172,7 @@ private fun MoveModeBar(store: GameStore) {
  * - 面板固定宽度（屏宽 24%，208~320dp），筛选浮窗 Box overlay 悬浮在面板左侧，
  *   打开/关闭浮窗不改变面板位置与宽度（fix13 修筛选挤压详情页）；
  * - 只显示当前能新建的与能升级的（EconomyEngine.buildPanelEntries 口径），
- *   新建点选进放置流程，升级点选直接 store.upgradeBuilding；
+ *   新建点选进放置流程，升级点选先弹二次确认（fix15，与详情页一致）；
  * - 筛选按条目耗材分类，同时作用于新建与升级，状态跨开关保留；
  * - 重开保留建筑置顶免费放置，不受筛选。
  */
@@ -1076,6 +1185,8 @@ private fun BuildSidePanel(
     onFilterOpenChange: (Boolean) -> Unit,
     onPick: (BuildingType) -> Unit,
     onPickPending: (Int) -> Unit,
+    /** fix15：建造页内升级同样先弹二次确认，与详情页一致 */
+    onUpgradeRequest: (Int) -> Unit,
     onClose: () -> Unit
 ) {
     // 订阅帧计数：资源随产出变化，条目可负担状态需刷新；升级施工后条目即时消失
@@ -1163,9 +1274,10 @@ private fun BuildSidePanel(
                                 // 资源不足置灰但可点：走 toast 提示，不禁用到无反馈
                                 val uid = entry.upgradeUid
                                 if (uid != null) {
-                                    // 升级直接在本页进行；匠人/资源不足走现有 toast，
-                                    // 施工后该条目即时从列表消失（buildPanelEntries 口径）
-                                    store.upgradeBuilding(uid)
+                                    // fix15：页内升级先弹二次确认（与详情页一致），
+                                    // 确认后施工、条目即时从列表消失；资源不足 toast 缺口
+                                    if (affordable) onUpgradeRequest(uid)
+                                    else store.showToast("资源不足，无法升级${cfg.name}：还差${gapStr(s.resources, entry.cost)}")
                                 } else if (affordable) {
                                     onPick(entry.type)
                                 } else {
@@ -1336,11 +1448,13 @@ private fun BuildListEntry(
 // ---------------- 建筑信息面板 ----------------
 
 @Composable
-private fun BuildingInfoPanel(store: GameStore, b: BuildingState, onClose: () -> Unit) {
+private fun BuildingInfoPanel(
+    store: GameStore, b: BuildingState, onClose: () -> Unit, onUpgradeRequest: (Int) -> Unit
+) {
     // 通用建筑详情页：套统一模版，功能区=简介+数值
     store.frame
     val cfg = GameConfig.buildingConfig(b.type)
-    BuildingDetailScaffold(store, b, onClose) {
+    BuildingDetailScaffold(store, b, onClose, onUpgradeRequest) {
         Text(cfg.desc, color = C.TEXT_DIM, fontSize = fs(13f), lineHeight = fs(16f))
         Spacer(Modifier.height(ds(8f)))
         when {

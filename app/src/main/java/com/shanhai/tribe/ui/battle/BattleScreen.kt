@@ -428,12 +428,13 @@ private fun DrawScope.drawBattleBuilding(
     drawPath(slab, if (selected) Color(0x66D9B36A) else Color(0x50443626))
     drawPath(slab, if (selected) C.GOLD else Color(0x66352818), style = Stroke(2f))
 
-    val artW = GameConfig.BATTLE_TILE_W * b.fw * 1.08f
+    // fix15 对齐占地：底座菱形宽=占地宽、中心重合（同基地页口径，去旧 1.08 放大）
+    val (artW, dy) = GameConfig.buildingArtDraw(cfg.art, hw * 2f)
     val img = ArtAssets.buildingIso(context, cfg.art)
     val artH = if (img != null) artW * img.height / img.width else artW * 0.62f
     if (img != null) {
         withTransform({
-            translate(cx + jx, cy + hh + jy)
+            translate(cx + jx, cy + hh + dy + jy)
             scale(artW / img.width, artH / img.height, Offset.Zero)
             translate(-img.width / 2f, -img.height.toFloat())
         }) {
@@ -442,7 +443,7 @@ private fun DrawScope.drawBattleBuilding(
     } else {
         drawRoundRect(
             buildingColor(b.type),
-            topLeft = Offset(cx + jx - artW / 2f, cy + hh + jy - artH),
+            topLeft = Offset(cx + jx - artW / 2f, cy + hh + dy + jy - artH),
             size = Size(artW, artH),
             cornerRadius = CornerRadius(8f)
         )

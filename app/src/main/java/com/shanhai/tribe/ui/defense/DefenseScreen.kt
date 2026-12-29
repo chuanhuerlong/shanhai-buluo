@@ -331,12 +331,13 @@ private fun DrawScope.drawDefenseBuilding(
         val rh = GameConfig.TILE_H * GameConfig.SQRT2 * cfg.rangeCells
         drawOval(Color(0x14FF9A3C), topLeft = Offset(cx - rw / 2f, cy - rh / 2f), size = Size(rw, rh))
     }
-    val artW = GameConfig.TILE_W * b.fw
+    // fix15 对齐占地：底座菱形宽=占地宽、中心重合（同基地页口径）
+    val (artW, dy) = GameConfig.buildingArtDraw(cfg.art, hw * 2f)
     val img = ArtAssets.buildingIso(context, cfg.art)
     val artH = if (img != null) artW * img.height / img.width else artW * 0.62f
     if (img != null) {
         withTransform({
-            translate(cx, cy + hh)
+            translate(cx, cy + hh + dy)
             scale(artW / img.width, artH / img.height, Offset.Zero)
             translate(-img.width / 2f, -img.height.toFloat())
         }) {
@@ -345,7 +346,7 @@ private fun DrawScope.drawDefenseBuilding(
     } else {
         drawRoundRect(
             buildingColor(b.type),
-            topLeft = Offset(cx - artW / 2f, cy + hh - artH),
+            topLeft = Offset(cx - artW / 2f, cy + hh + dy - artH),
             size = Size(artW, artH),
             cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f)
         )
