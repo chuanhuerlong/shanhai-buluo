@@ -201,7 +201,15 @@ fun BaseScreen(store: GameStore) {
                 }
                 if (sel != null && store.place == null && store.move == null && !buildPanelOpen) {
                     val selCfg = GameConfig.buildingConfig(sel.type)
-                    val selLabel = if (sel.level > 0) "${selCfg.name}\nLv.${sel.level}" else "${selCfg.name}\n施工中"
+                    // fix16 城墙合并计数：选中钮直接显示同等级段数
+                    val selLabel = when {
+                        sel.level <= 0 -> "${selCfg.name}\n施工中"
+                        sel.type == BuildingType.WALL -> {
+                            val same = EconomyEngine.wallLevelCounts(store.state)[sel.level] ?: 1
+                            "${selCfg.name}\nLv.${sel.level} ×$same"
+                        }
+                        else -> "${selCfg.name}\nLv.${sel.level}"
+                    }
                     BigSquareButton(selLabel, Modifier) { selection.openDetail() }
                 }
                 BigSquareButton("建造", Modifier) { buildPanelOpen = true }
@@ -274,7 +282,7 @@ fun BaseScreen(store: GameStore) {
         }
         val hint = when {
             store.place?.type == BuildingType.WALL && store.place?.pendingIndex == -1 ->
-                "城墙连续放置：点 ✓ 放下并继续下一段 · 点 ✕ 退出"
+                "城墙连续放置：按住预览拖到任意方向拐弯 · 点 ✓ 放下沿该方向继续 · ✕ 退出"
             store.place != null -> "按住建筑拖动 · 拖空白移镜头 · 点 ✓ 确认 / ✕ 取消"
             store.move != null -> "移动中：松手落位 · 点空白处或「取消」退出"
             else -> null
@@ -595,9 +603,14 @@ private fun BaseCanvas(store: GameStore, tm: TextMeasurer, context: Context, sel
 }
 
 /**
- * 放置模式手势（fix13）：按下点命中待放建筑占地（含图腾范围放宽/✓✕按钮）才拖建筑；
- * 拖空白处单指平移镜头（同普通状态 panDeltaForScreenDrag+clampedToBounds，1:1 跟手）；
- * 双指缩放+平移保持。点选 ✓/✕ 与点空白移预览由 tap 块处理，不变。
+ * 放置模式手势（fix13 + fix16 跟手）：按下点命中待放建筑占地（含图腾
+ * 范围放宽/✓✕按钮）才拖建筑；拖空白处单指平移镜头（同普通状态
+ * panDeltaForScreenDrag+clampedToBounds，1:1 跟手）；双指缩放+平移
+ * 保持。点选 ✓/✕ 与点空白移预览由 tap 块处理，不变。
+ * fix16：拖建筑时记录按下点抓取偏移，预览按偏移实时跟手吸附到任意
+ * 方向格（手指到哪预览到哪、拐弯自然），不再把预览中心跳到手指格；
+ * 建筑拖动启动阈值降到 2px（近乎按下即跟手），镜头拖动仍用 touchSlop
+ * 防误触点选。
  */
 private suspend fun PointerInputScope.placeModeGestures(store: GameStore) {
     awaitEachGesture {
@@ -605,6 +618,10 @@ private suspend fun PointerInputScope.placeModeGestures(store: GameStore) {
         val startPos = down.position
         // 按下点决定本手势拖建筑还是移镜头（中途不切换，避免镜头/建筑跳变）
         val dragBuilding = hitPlacePreview(store, startPos, size)
+        // fix16 抓取点网格浮点坐标（拖动中保持与预览中心的偏移）
+        val grabWorld = canvasToWorld(startPos, size, store)
+        val grabGrid = GameConfig.worldToGridF(grabWorld.x, grabWorld.y)
+        val grabPlace = store.place
         var dragStarted = false
         var lastPos = startPos
         while (true) {
@@ -633,12 +650,14 @@ private suspend fun PointerInputScope.placeModeGestures(store: GameStore) {
             } else {
                 val c = pressed.first()
                 if (!dragStarted) {
-                    dragStarted = (c.position - startPos).getDistance() > viewConfiguration.touchSlop
-                    lastPos = c.position
+                    // fix16：拖建筑 2px 即启动实时跟手；拖镜头保持 touchSlop
+                    val threshold = if (dragBuilding) 2f else viewConfiguration.touchSlop
+                    dragStarted = (c.position - startPos).getDistance() > threshold
+                    if (!dragStarted) lastPos = c.position
                 }
                 if (dragStarted) {
                     if (dragBuilding) {
-                        onPlaceDrag(store, c.position, size)
+                        onPlaceDrag(store, c.position, size, grabPlace, grabGrid)
                     } else {
                         // 拖空白：单指平移镜头，建筑预览留在原地
                         val delta = c.position - lastPos
@@ -757,12 +776,30 @@ private fun hitMovingPreview(store: GameStore, off: Offset, canvasSize: IntSize)
         gyf >= m.curGY - 0.5f && gyf <= m.curGY + fh - 0.5f
 }
 
-private fun onPlaceDrag(store: GameStore, off: Offset, canvasSize: IntSize) {
+/**
+ * 放置拖动（fix16 跟手吸附）：以按下时的预览格与抓取点为基准，
+ * 预览保持抓取偏移实时跟随手指、吸附到任意方向最近格；城墙拖动
+ * 换格同时更新放置方向（GameStore.movePlaceTo），拐弯后放下沿
+ * 新方向连续续放。grabPlace 为按下时预览快照（拖动中预览格变化
+ * 不影响偏移基准）。
+ */
+private fun onPlaceDrag(
+    store: GameStore,
+    off: Offset,
+    canvasSize: IntSize,
+    grabPlace: PlaceState?,
+    grabGrid: Pair<Float, Float>
+) {
     val place = store.place ?: return
+    val base = grabPlace ?: place
     val p = canvasToWorld(off, canvasSize, store)
+    val (fingerGxF, fingerGyF) = GameConfig.worldToGridF(p.x, p.y)
     val (fw, fh) = GameConfig.footprint(place.type)
-    val (gx, gy) = snapToGrid(p, fw, fh)
-    store.movePlaceTo(gx, gy)
+    val (gx, gy) = EconomyEngine.placeDragTarget(
+        base.gx, base.gy, grabGrid.first, grabGrid.second,
+        fingerGxF, fingerGyF, fw, fh
+    )
+    if (gx != place.gx || gy != place.gy) store.movePlaceTo(gx, gy)
 }
 
 /** 放置模式点选：命中跟随预览的 ✓/✕ 按钮则确认/取消，否则预览移到该格 */
@@ -814,9 +851,19 @@ private fun DrawScope.drawScene(store: GameStore, tm: TextMeasurer, context: Con
     store.state.obstacles.forEach { ob ->
         drawables.add((ob.gridX + ob.gridY) to { drawObstacle(store, context, ob) })
     }
+    // fix16 城墙朝向：沿 gx 相接的墙段水平镜像绘制（素材长轴沿 gy）
+    val wallCells = store.state.buildings
+        .filter { it.type == BuildingType.WALL && it.placed() }
+        .map { it.gridX to it.gridY }.toSet()
     store.state.buildings
         .filter { it.placed() && it.uid != moving?.uid }
-        .forEach { b -> drawables.add((b.gridX + b.gridY) to { drawBuildingIso(b, now, tm, context, b.uid == selUid) }) }
+        .forEach { b ->
+            val flip = b.type == BuildingType.WALL &&
+                GameConfig.wallFlipX(wallCells, b.gridX, b.gridY)
+            drawables.add((b.gridX + b.gridY) to {
+                drawBuildingIso(b, now, tm, context, b.uid == selUid, flipX = flip)
+            })
+        }
     drawables.sortedBy { it.first }.forEach { it.second() }
     // 地形前层：南侧前排树遮挡建筑脚（部落冲突式遮边）
     with(TerrainRenderer) { drawTerrainFront(context, TerrainRenderer.BASE, visible, store.camZoom) }
@@ -896,7 +943,9 @@ private fun DrawScope.drawBuildingIso(
     context: Context,
     selected: Boolean = false,
     lifted: Boolean = false,
-    alpha: Float = 1f
+    alpha: Float = 1f,
+    /** fix16 城墙沿 gx 相接时水平镜像（素材长轴沿 gy） */
+    flipX: Boolean = false
 ) {
     val cfg = GameConfig.buildingConfig(b.type)
     val (fw, fh) = GameConfig.footprintOf(b)
@@ -923,12 +972,14 @@ private fun DrawScope.drawBuildingIso(
         )
     }
 
-    // 占位底座（平行四边形平台，超出占地半格作视觉外沿）
+    // 占位底座（菱形平台，fix16 外沿按占地比例：旧固定 +7 对 1×1
+    // 城墙宽出占地 29%，是墙段与占地菱形错位的一大来源）
+    val (overX, overY) = GameConfig.slabOverhang(hw)
     val slab = Path().apply {
-        moveTo(cx, cy - hh - 7f)
-        lineTo(cx + hw + 7f, cy)
-        lineTo(cx, cy + hh + 7f)
-        lineTo(cx - hw - 7f, cy)
+        moveTo(cx, cy - hh - overY)
+        lineTo(cx + hw + overX, cy)
+        lineTo(cx, cy + hh + overY)
+        lineTo(cx - hw - overX, cy)
         close()
     }
     drawPath(slab, when {
@@ -938,21 +989,25 @@ private fun DrawScope.drawBuildingIso(
     })
     drawPath(slab, if (selected && !lifted) C.GOLD else Color(0x66352818), style = Stroke(2f))
 
-    // 等距贴图（fix15 对齐占地）：施工中统一施工建模；按素材实测底座几何
-    // 缩放+下移，使底座菱形宽=占地菱形宽、底座中心与占地中心重合
-    // （旧锚点把图底边贴占地前角，建模整体上移错位）。施工素材缺失时
-    // 回退本体建模，缺图不崩。
+    // 等距贴图（fix15 对齐占地 + fix16 城墙墙体锚点）：施工中统一施工
+    // 建模；按素材实测几何缩放+平移，使底座宽=占地宽、对齐锚点与占地
+    // 中心重合（城墙锚点为墙体底面中心，整图东南移使墙体居中格内；
+    // 镜像时横向平移取反）。施工素材缺失时回退本体建模，缺图不崩。
     val artId = GameConfig.displayArt(b)
-    val (baseArtW, baseDy) = GameConfig.buildingArtDraw(artId, hw * 2f)
-    val artW = baseArtW * total
-    val dy = baseDy * total
+    val draw = GameConfig.buildingArtDraw(artId, hw * 2f)
+    val artW = draw.artW * total
+    val dx = (if (flipX) -draw.dx else draw.dx) * total
+    val dy = draw.dy * total
     val img = ArtAssets.buildingIso(context, artId)
         ?: if (artId != cfg.art) ArtAssets.buildingIso(context, cfg.art) else null
     val artH = if (img != null) artW * img.height / img.width else artW * 0.62f
     if (img != null) {
         withTransform({
-            translate(cx, cy + hh + dy)
-            scale(artW / img.width, artH / img.height, Offset.Zero)
+            translate(cx + dx, cy + hh + dy)
+            scale(
+                (if (flipX) -artW else artW) / img.width,
+                artH / img.height, Offset.Zero
+            )
             translate(-img.width / 2f, -img.height.toFloat())
         }) {
             drawImage(img, alpha = glow * alpha, filterQuality = FilterQuality.High)
@@ -961,7 +1016,7 @@ private fun DrawScope.drawBuildingIso(
         // 新建筑无美术素材：色块+首字兜底，缺图不崩
         drawRoundRect(
             buildingColor(b.type),
-            topLeft = Offset(cx - artW / 2f, cy + hh + dy - artH),
+            topLeft = Offset(cx + dx - artW / 2f, cy + hh + dy - artH),
             size = Size(artW, artH),
             cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f),
             alpha = glow * alpha
@@ -1016,7 +1071,20 @@ private fun DrawScope.drawPlacePreview(
         uid = -1, type = p.type, level = 1,
         gridX = p.gx, gridY = p.gy, footprintW = fw, footprintH = fh
     )
-    drawBuildingIso(ghost, now, tm, context, selected = false, lifted = true, alpha = 0.8f)
+    // fix16 预览朝向：连续放置按当前方向（gx 向镜像），拐弯拖动时
+    // 预览段实时转向；重开保留段按相邻墙段判定
+    val flip = p.type == BuildingType.WALL && if (p.pendingIndex == -1) {
+        p.dirX != 0
+    } else {
+        val cells = store.state.buildings
+            .filter { it.type == BuildingType.WALL && it.placed() }
+            .map { it.gridX to it.gridY }.toSet()
+        GameConfig.wallFlipX(cells, p.gx, p.gy)
+    }
+    drawBuildingIso(
+        ghost, now, tm, context, selected = false, lifted = true, alpha = 0.8f,
+        flipX = flip
+    )
     drawFootprintStroke(p.gx, p.gy, fw, fh, ok)
     // 确认/取消按钮（跟随预览）
     val (cc, cd) = placeButtonsWorld(p)
@@ -1046,7 +1114,17 @@ private fun DrawScope.drawMovePreview(
     }
     val ok = EconomyEngine.canPlaceAt(store.state, b.type, m.curGX, m.curGY, ignoreUid = b.uid)
     drawFootprint(m.curGX, m.curGY, fw, fh, ok)
-    drawBuildingIso(b.copy(gridX = m.curGX, gridY = m.curGY), now, tm, context, lifted = true)
+    // fix16 移动中的墙段按目标格相邻墙段判定朝向
+    val flip = b.type == BuildingType.WALL && GameConfig.wallFlipX(
+        store.state.buildings
+            .filter { it.type == BuildingType.WALL && it.placed() && it.uid != b.uid }
+            .map { it.gridX to it.gridY }.toSet(),
+        m.curGX, m.curGY
+    )
+    drawBuildingIso(
+        b.copy(gridX = m.curGX, gridY = m.curGY), now, tm, context,
+        lifted = true, flipX = flip
+    )
     drawFootprintStroke(m.curGX, m.curGY, fw, fh, ok)
 }
 
@@ -1110,7 +1188,11 @@ private fun UpgradeConfirmDialog(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (info.type == BuildingType.WALL) "城墙升级瞬时完成，不占匠人"
+                    // fix16 合并条目点击只升其中一段，确认弹窗明示同级段数
+                    if (info.type == BuildingType.WALL) {
+                        val same = EconomyEngine.wallLevelCounts(store.state)[info.fromLevel] ?: 1
+                        "城墙升级瞬时完成，不占匠人；同为 Lv.${info.fromLevel} 共 $same 段，本次只升级其中一段"
+                    }
                     else "施工占用 1 名匠人（当前 ${GameConfig.workersBusy(store.state)}/${GameConfig.workerCap(store.state)}）",
                     color = C.TEXT_DIM, fontSize = 12.sp, maxLines = 1
                 )
@@ -1139,7 +1221,7 @@ private fun PlaceModeBar(store: GameStore) {
         val owned = store.state.buildings.count { it.type == BuildingType.WALL }
         val cap = GameConfig.buildingMaxCount(BuildingType.WALL, GameConfig.townHallLevel(store.state))
         val cost = EconomyEngine.buildCost(BuildingType.WALL)
-        "城墙连续放置中（已建 $owned/$cap · 单段${costStr(cost)}）：点 ✓ 放下并继续，点 ✕/取消退出"
+        "城墙连续放置中（已建 $owned/$cap · 单段${costStr(cost)}）：按住预览拖动拐弯，点 ✓ 放下沿该方向继续，✕ 退出"
     } else {
         "放置模式：按住建筑拖动，拖空白移镜头，点 ✓ 确认"
     }
@@ -1246,27 +1328,45 @@ private fun BuildSidePanel(
                         // 重开保留建筑（免费放置，等级保留）：始终置顶，不受筛选影响
                         if (s.pendingBuildings.isNotEmpty()) {
                             Text("重开保留建筑（免费放置）", color = C.GOLD, fontSize = 11.sp, maxLines = 1)
-                            s.pendingBuildings.forEachIndexed { index, pb ->
-                                val cfg = GameConfig.buildingConfig(pb.type)
+                            // fix16：同等级保留城墙合并一条计数，点击放置其中一段
+                            for (group in EconomyEngine.pendingBuildGroups(s)) {
+                                val cfg = GameConfig.buildingConfig(group.type)
                                 BuildListEntry(
-                                    type = pb.type, name = cfg.name, art = cfg.art,
-                                    badgeText = null, badgeUpgrade = false,
-                                    countText = "Lv.${pb.level}", cost = Resources.ZERO,
+                                    type = group.type, name = cfg.name, art = cfg.art,
+                                    badgeText = if (group.count > 1) "×${group.count} 段" else null,
+                                    badgeUpgrade = false,
+                                    countText = if (group.count > 1) {
+                                        "Lv.${group.level} · 同级 ${group.count} 段合并"
+                                    } else {
+                                        "Lv.${group.level}"
+                                    },
+                                    cost = Resources.ZERO,
                                     freeText = "免费", timeText = null, dim = false, affordable = true
-                                ) { onPickPending(index) }
+                                ) { onPickPending(group.index) }
                             }
                         }
-                        // fix13：只显示能新建（未达上限）与能升级（实例）的条目
+                        // fix13 只显示能新建/能升级；fix16 同等级城墙升级合并
+                        // 一条并计数（徽标 ×N 段），点击只升其中一段
                         for (entry in entries) {
                             val cfg = GameConfig.buildingConfig(entry.type)
                             val affordable = TestMode.canAfford(s, entry.cost)
                             val (fw, fh) = GameConfig.footprint(entry.type)
                             BuildListEntry(
                                 type = entry.type, name = cfg.name, art = cfg.art,
-                                badgeText = if (entry.isUpgrade) "升级 Lv.${entry.fromLevel}→Lv.${entry.fromLevel + 1}" else "新建",
+                                badgeText = when {
+                                    entry.isUpgrade && entry.count > 1 ->
+                                        "升级 Lv.${entry.fromLevel}→Lv.${entry.fromLevel + 1} ×${entry.count}段"
+                                    entry.isUpgrade ->
+                                        "升级 Lv.${entry.fromLevel}→Lv.${entry.fromLevel + 1}"
+                                    else -> "新建"
+                                },
                                 badgeUpgrade = entry.isUpgrade,
-                                countText = if (entry.isUpgrade) "数量 ${entry.owned}/${entry.maxCount}"
-                                    else "数量 ${entry.owned}/${entry.maxCount} · $fw×$fh",
+                                countText = when {
+                                    entry.isUpgrade && entry.count > 1 ->
+                                        "同级 ${entry.count} 段合并 · 总量 ${entry.owned}/${entry.maxCount}"
+                                    entry.isUpgrade -> "数量 ${entry.owned}/${entry.maxCount}"
+                                    else -> "数量 ${entry.owned}/${entry.maxCount} · $fw×$fh"
+                                },
                                 cost = entry.cost, freeText = null,
                                 timeText = fmtBuildDuration(entry.timeSec),
                                 dim = !affordable, affordable = affordable
@@ -1521,6 +1621,31 @@ private fun BuildingInfoPanel(
                 } else {
                     Text("Lv.15 解锁分支选择（A/B 二选一）", color = C.TEXT_DIM, fontSize = fs(12f), lineHeight = fs(15f))
                 }
+            }
+            b.type == BuildingType.WALL -> {
+                // fix16 详情页城墙合并计数：总量 + 各等级段数分布，
+                // 不再一段一栏；底部升级只升当前选中这一段（二次确认）
+                val counts = EconomyEngine.wallLevelCounts(store.state)
+                val total = counts.values.sum()
+                val cap = GameConfig.buildingMaxCount(
+                    BuildingType.WALL, GameConfig.townHallLevel(store.state)
+                )
+                Text(
+                    "生命 ${cfg.hp.getOrNull(b.level - 1) ?: 0}　城墙总计 $total/$cap 段",
+                    color = C.TEXT, fontSize = fs(14f), lineHeight = fs(17f)
+                )
+                Spacer(Modifier.height(ds(6f)))
+                Text(
+                    counts.entries.joinToString("　") { (lv, n) ->
+                        if (lv == b.level) "Lv.$lv ×$n（当前）" else "Lv.$lv ×$n"
+                    },
+                    color = C.GOLD, fontSize = fs(13f), lineHeight = fs(16f)
+                )
+                Spacer(Modifier.height(ds(6f)))
+                Text(
+                    "同等级城墙合并显示；升级只升当前这一段，瞬时完成不占匠人",
+                    color = C.TEXT_DIM, fontSize = fs(12f), lineHeight = fs(15f)
+                )
             }
             else -> {
                 Text("生命 ${cfg.hp.getOrNull(b.level - 1) ?: 0}", color = C.TEXT, fontSize = fs(14f), lineHeight = fs(17f))

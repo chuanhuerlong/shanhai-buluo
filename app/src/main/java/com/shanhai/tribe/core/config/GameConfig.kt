@@ -99,23 +99,39 @@ object GameConfig {
         return TILE_W * (fw + fh) / 4f to TILE_H * (fw + fh) / 4f
     }
 
-    // ---------------- 建筑建模对齐占地（fix15） ----------------
+    // ---------------- 建筑建模对齐占地（fix15，城墙 fix16 单独实测） ----------------
     /**
      * iso 素材底座菱形在图内的实测几何（512×512 透明底，alpha 最宽行=底座
      * 左右角所在行，即底座菱形中心行；fix15 逐件量测）：
      * - baseWidthFrac：底座菱形宽 / 图宽；
-     * - baseCenterFrac：底座菱形中心 y / 图高（自上而下）。
+     * - baseCenterFrac：对齐锚点 y / 图高（自上而下，一般为底座菱形中心）；
+     * - centerXFrac：对齐锚点 x / 图宽（一般为图中心 0.5）。
      * 旧绘制把图底边锚到占地前角、图宽=占地宽，等于假设底座中心在
      * 图高 75% 处；实测中心在 55%~70%，故建模整体上移、与占地菱形
      * 错位（用户截图：占地菱形在建模下方）。修正：按实测几何缩放使
-     * 底座宽=占地菱形宽，并下移使底座中心与占地中心重合；底座石质
+     * 底座宽=占地菱形宽，并下移使锚点与占地中心重合；底座石质
      * 侧壁厚度自然垂在占地前缘下方。
+     *
+     * 城墙（fix16 单独实测，用户录屏反馈仍错位）：素材是一段墙体压在
+     * 大石板底座的西北半边，底板菱形中心 (256,304)/宽约 488 对齐占地时，
+     * 墙体本身偏在占地菱形西北角、东南半格是空石板，看起来整段墙与
+     * 占地错位且相邻段接不上。实测墙体底面：前脸底边 (112,340)→(365,213)、
+     * 厚度向量约 (-48,-26)，墙体底面中心约 (214,264)。故城墙锚点改
+     * 墙体底面中心（centerXFrac=214/512、baseCenterFrac=264/512），
+     * 绘制时整图向东南平移使墙体居中占地格、相邻段端对端相接，
+     * 石板自然成为墙前铺地向东南伸出。墙体长轴沿 gy 方向，沿 gx
+     * 方向的墙段绘制时水平镜像（见 [wallFlipX]），否则段与段平行错开。
      */
-    data class ArtAlign(val baseWidthFrac: Float, val baseCenterFrac: Float)
+    data class ArtAlign(
+        val baseWidthFrac: Float,
+        val baseCenterFrac: Float,
+        val centerXFrac: Float = 0.5f
+    )
 
     private val ART_ALIGN: Map<String, ArtAlign> = mapOf(
         "cangyuge" to ArtAlign(504f / 512f, 349f / 512f),
-        "chengqiang" to ArtAlign(494f / 512f, 307f / 512f),
+        // fix16 城墙：石板宽 488、锚点=墙体底面中心 (214,264)，见上
+        "chengqiang" to ArtAlign(488f / 512f, 264f / 512f, 214f / 512f),
         "chizhangding" to ArtAlign(494f / 512f, 354f / 512f),
         "chumufang" to ArtAlign(504f / 512f, 305f / 512f),
         "dadian" to ArtAlign(512f / 512f, 353f / 512f),
@@ -143,19 +159,49 @@ object GameConfig {
 
     fun artAlign(art: String): ArtAlign = ART_ALIGN[art] ?: ArtAlign(0.98f, 0.66f)
 
+    /** 建筑贴图绘制参数：贴图宽 + 锚点相对占地中心的平移 (dx, dy) */
+    data class ArtDraw(val artW: Float, val dx: Float, val dy: Float)
+
     /**
-     * 建筑贴图绘制参数（fix15 对齐占地）：给定占地菱形宽 slabW
-     * （= TILE_W×(fw+fh)/2，异兽巢 4×3 同样按菱形宽，不再按 fw），
-     * 返回 (贴图宽 artW, 锚点下移 dy)。锚点为贴图底边中心，落在
-     * 占地前角 (cx, cy+hh) 再下移 dy 处；贴图为正方形时底座菱形
-     * 宽恰为 slabW、中心恰与占地中心 (cx, cy) 重合。
+     * 建筑贴图绘制参数（fix15 对齐占地，fix16 加横向平移）：给定占地
+     * 菱形宽 slabW（= TILE_W×(fw+fh)/2，异兽巢 4×3 同样按菱形宽，
+     * 不再按 fw）。绘制锚点为贴图底边中心，落在占地前角
+     * (cx+dx, cy+hh+dy) 处；贴图为正方形时底座菱形宽恰为 slabW、
+     * 对齐锚点（底座中心，城墙为墙体底面中心）恰与占地中心
+     * (cx, cy) 重合。dx 一般为 0，城墙为正（整图东移使墙体居中）；
+     * 水平镜像绘制时 dx 取反。
      */
-    fun buildingArtDraw(art: String, slabW: Float): Pair<Float, Float> {
+    fun buildingArtDraw(art: String, slabW: Float): ArtDraw {
         val a = artAlign(art)
         val scale = 1f / a.baseWidthFrac
         val artW = slabW * scale
+        val dx = (0.5f - a.centerXFrac) * artW
         val dy = slabW * ((1f - a.baseCenterFrac) * scale - 0.25f)
-        return artW to dy
+        return ArtDraw(artW, dx, dy)
+    }
+
+    /**
+     * 城墙段是否水平镜像绘制（fix16）：素材墙体长轴沿 gy 方向，
+     * 沿 gx 方向相接的墙段须镜像才端对端相连。判定：有 gx 方向
+     * 相邻墙段且无 gy 方向相邻墙段时镜像；拐角段（两向都有邻居）
+     * 用原方向，下一段再镜像；孤段用原方向。
+     */
+    fun wallFlipX(wallCells: Collection<Pair<Int, Int>>, gx: Int, gy: Int): Boolean {
+        val cells = if (wallCells is Set) wallCells else wallCells.toSet()
+        val hasGx = (gx - 1 to gy) in cells || (gx + 1 to gy) in cells
+        val hasGy = (gx to gy - 1) in cells || (gx to gy + 1) in cells
+        return hasGx && !hasGy
+    }
+
+    /**
+     * 占地平台外沿（世界单位，fix16）：旧版固定 +7，对 1×1 城墙
+     * （半宽 24）等于平台宽出占地 29%，是城墙与占地菱形错位的
+     * 一大来源。改为按占地比例外扩 7%、上限 7：城墙约 1.7，
+     * 大建筑保持 7。返回 (x 向外沿, y 向外沿)，y 为 x 的一半保菱形比。
+     */
+    fun slabOverhang(hw: Float): Pair<Float, Float> {
+        val ox = minOf(7f, hw * 0.07f)
+        return ox to ox / 2f
     }
 
     /** 施工中（新建未建成/升级中）显示统一施工建模，完工恢复本体（fix15） */

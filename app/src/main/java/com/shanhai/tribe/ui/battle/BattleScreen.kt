@@ -321,8 +321,11 @@ private fun DrawScope.drawBattleScene(
         if (b.rangeCells > 0f) drawRangeCells(b)
     }
 
+    val wallCells = battle.buildings
+        .filter { it.type == BuildingType.WALL && !it.dead }
+        .map { it.gx to it.gy }.toSet()
     for (b in battle.buildings.filter { !it.dead }.sortedBy { it.gy + it.gx }) {
-        drawBattleBuilding(b, battleT, tm, context, b.id == selectedBuildingId)
+        drawBattleBuilding(b, battleT, tm, context, b.id == selectedBuildingId, wallCells)
     }
     for (u in battle.units.sortedBy { it.gy + it.gx }) {
         drawBattleUnit(u, battleT, tm, context)
@@ -410,7 +413,8 @@ private fun DrawScope.drawBattleBuilding(
     battleT: Float,
     tm: TextMeasurer,
     context: Context,
-    selected: Boolean
+    selected: Boolean,
+    wallCells: Set<Pair<Int, Int>> = emptySet()
 ) {
     val cfg = GameConfig.buildingConfig(b.type)
     val (cx, cy) = b.x to b.y
@@ -418,24 +422,30 @@ private fun DrawScope.drawBattleBuilding(
     val hh = GameConfig.BATTLE_TILE_H * (b.fw + b.fh) / 4f
     val jx = if (b.hitFlash > 0f) 3f * b.hitFlash * sin(battleT * 45f + b.id * 2.17f) else 0f
     val jy = if (b.hitFlash > 0f) 3f * b.hitFlash * cos(battleT * 38f + b.id * 1.61f) else 0f
+    val (overX, overY) = GameConfig.slabOverhang(hw)
     val slab = Path().apply {
-        moveTo(cx, cy - hh - 6f)
-        lineTo(cx + hw + 6f, cy)
-        lineTo(cx, cy + hh + 6f)
-        lineTo(cx - hw - 6f, cy)
+        moveTo(cx, cy - hh - overY)
+        lineTo(cx + hw + overX, cy)
+        lineTo(cx, cy + hh + overY)
+        lineTo(cx - hw - overX, cy)
         close()
     }
     drawPath(slab, if (selected) Color(0x66D9B36A) else Color(0x50443626))
     drawPath(slab, if (selected) C.GOLD else Color(0x66352818), style = Stroke(2f))
 
-    // fix15 对齐占地：底座菱形宽=占地宽、中心重合（同基地页口径，去旧 1.08 放大）
-    val (artW, dy) = GameConfig.buildingArtDraw(cfg.art, hw * 2f)
+    // fix15 对齐占地 + fix16 城墙墙体锚点/朝向镜像（同基地页口径）
+    val draw = GameConfig.buildingArtDraw(cfg.art, hw * 2f)
+    val artW = draw.artW
+    val flip = b.type == BuildingType.WALL &&
+        GameConfig.wallFlipX(wallCells, b.gx, b.gy)
+    val dx = if (flip) -draw.dx else draw.dx
+    val dy = draw.dy
     val img = ArtAssets.buildingIso(context, cfg.art)
     val artH = if (img != null) artW * img.height / img.width else artW * 0.62f
     if (img != null) {
         withTransform({
-            translate(cx + jx, cy + hh + dy + jy)
-            scale(artW / img.width, artH / img.height, Offset.Zero)
+            translate(cx + dx + jx, cy + hh + dy + jy)
+            scale((if (flip) -artW else artW) / img.width, artH / img.height, Offset.Zero)
             translate(-img.width / 2f, -img.height.toFloat())
         }) {
             drawImage(img)
@@ -443,7 +453,7 @@ private fun DrawScope.drawBattleBuilding(
     } else {
         drawRoundRect(
             buildingColor(b.type),
-            topLeft = Offset(cx + jx - artW / 2f, cy + hh + dy + jy - artH),
+            topLeft = Offset(cx + dx + jx - artW / 2f, cy + hh + dy + jy - artH),
             size = Size(artW, artH),
             cornerRadius = CornerRadius(8f)
         )

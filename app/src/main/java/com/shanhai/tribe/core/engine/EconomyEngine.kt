@@ -305,14 +305,16 @@ object EconomyEngine {
      */
     data class BuildPanelEntry(
         val type: BuildingType,
-        /** 升级条目对应的建筑 uid；新建条目为 null */
+        /** 升级条目对应的建筑 uid；新建条目为 null。城墙合并条目为其中一段的 uid，点击只升这一段 */
         val upgradeUid: Int?,
         /** 升级前等级（新建为 0，建成 Lv.1） */
         val fromLevel: Int,
         val cost: Resources,
         val timeSec: Int,
         val owned: Int,
-        val maxCount: Int
+        val maxCount: Int,
+        /** 合并计数（fix16）：城墙同等级可升级段数合并为一条，其余建筑恒为 1 */
+        val count: Int = 1
     ) {
         val isUpgrade: Boolean get() = upgradeUid != null
     }
@@ -344,21 +346,79 @@ object EconomyEngine {
                 }
             }
             val levelCap = minOf(cfg.maxLevel, GameConfig.maxLevelFor(state, type))
-            for (b in state.buildings) {
-                if (b.type != type || !b.placed() || b.buildStartAt != 0L) continue
-                if (b.level < 1 || b.level >= levelCap) continue
-                val cost = upgradeCost(state, b)
-                if (filter != null && cost.get(filter) <= 0) continue
-                out.add(
-                    BuildPanelEntry(
-                        type, b.uid, b.level, cost,
-                        cfg.timeSec[b.level.coerceIn(0, cfg.timeSec.lastIndex)], owned, maxCount
+            val upgradeable = state.buildings.filter {
+                it.type == type && it.placed() && it.buildStartAt == 0L &&
+                    it.level >= 1 && it.level < levelCap
+            }
+            if (type == BuildingType.WALL) {
+                // fix16：同等级城墙合并为一条升级条目并计数，不再一段占一栏；
+                // 代表 uid 取该等级最小 uid，点击只升其中一段（二次确认口径不变），
+                // 升完后该等级计数减一、下一等级计数加一，条目即时刷新。
+                for ((level, group) in upgradeable.groupBy { it.level }.toSortedMap()) {
+                    val rep = group.minByOrNull { it.uid } ?: continue
+                    val cost = upgradeCost(state, rep)
+                    if (filter != null && cost.get(filter) <= 0) continue
+                    out.add(
+                        BuildPanelEntry(
+                            type, rep.uid, level, cost,
+                            cfg.timeSec[level.coerceIn(0, cfg.timeSec.lastIndex)],
+                            owned, maxCount, count = group.size
+                        )
                     )
-                )
+                }
+            } else {
+                for (b in upgradeable) {
+                    val cost = upgradeCost(state, b)
+                    if (filter != null && cost.get(filter) <= 0) continue
+                    out.add(
+                        BuildPanelEntry(
+                            type, b.uid, b.level, cost,
+                            cfg.timeSec[b.level.coerceIn(0, cfg.timeSec.lastIndex)], owned, maxCount
+                        )
+                    )
+                }
             }
         }
         return out
     }
+
+    /**
+     * 重开保留待放置建筑的建造页分组（fix16）：同等级城墙合并为一条并
+     * 计数（代表下标取该组第一个，点击放置其中一段），其余建筑逐座一条；
+     * 顺序按首次出现。index 为 pendingBuildings 下标（放置流程不变）。
+     */
+    data class PendingBuildGroup(
+        val index: Int,
+        val type: BuildingType,
+        val level: Int,
+        val count: Int
+    )
+
+    fun pendingBuildGroups(state: PlayerState): List<PendingBuildGroup> {
+        val out = mutableListOf<PendingBuildGroup>()
+        val wallGroupAt = mutableMapOf<Int, Int>() // 城墙等级 -> out 下标
+        state.pendingBuildings.forEachIndexed { index, pb ->
+            if (pb.type == BuildingType.WALL) {
+                val at = wallGroupAt[pb.level]
+                if (at != null) {
+                    out[at] = out[at].copy(count = out[at].count + 1)
+                    return@forEachIndexed
+                }
+                wallGroupAt[pb.level] = out.size
+            }
+            out.add(PendingBuildGroup(index, pb.type, pb.level, 1))
+        }
+        return out
+    }
+
+    /**
+     * 已放置城墙按等级合并计数（fix16，建筑详情页用）：等级升序，
+     * 只含已放置段（待放置保留段另见 [pendingBuildGroups]）。
+     */
+    fun wallLevelCounts(state: PlayerState): Map<Int, Int> =
+        state.buildings
+            .filter { it.type == BuildingType.WALL && it.placed() && it.level >= 1 }
+            .groupingBy { it.level }.eachCount().toSortedMap()
 
     fun canUpgrade(state: PlayerState, b: BuildingState): Boolean {
         val cfg = GameConfig.buildingConfig(b.type)
@@ -447,11 +507,33 @@ object EconomyEngine {
 
     /**
      * 连续放置的下一段预览落点：以刚放下的城墙为中心向外找最近可放格，
-     * 优先四邻（东→南→西→北，顺着墙线续放），再按距离扩圈；
-     * 全图无可放格返回 null（UI 退出放置模式）。
+     * 优先四邻，再按距离扩圈；全图无可放格返回 null（UI 退出放置模式）。
+     * 无方向时四邻顺序东→南→西→北（fix15 口径）。
      */
-    fun nextWallSpot(state: PlayerState, gx: Int, gy: Int): Pair<Int, Int>? {
-        val dirs = listOf(1 to 0, 0 to 1, -1 to 0, 0 to -1)
+    fun nextWallSpot(state: PlayerState, gx: Int, gy: Int): Pair<Int, Int>? =
+        nextWallSpot(state, gx, gy, 1, 0)
+
+    /**
+     * 带方向记忆的下一段落点（fix16）：优先沿当前放置方向 (dirX, dirY)
+     * 续放——用户拖预览拐弯后，连续放置顺着新方向走，不再每段都回
+     * 东向、换方向要重新拖动定位。方向格被占时依次试右转、左转、
+     * 回头四邻，再扩圈找最近可放格。
+     */
+    fun nextWallSpot(
+        state: PlayerState, gx: Int, gy: Int, dirX: Int, dirY: Int
+    ): Pair<Int, Int>? {
+        val dirs = if (dirX == 0 && dirY == 0) {
+            listOf(1 to 0, 0 to 1, -1 to 0, 0 to -1)
+        } else {
+            // 当前方向起顺时针四邻（东向时即 fix15 的东→南→西→北）：
+            // 方向格被占先拐弯、最后才回头
+            listOf(
+                dirX to dirY,
+                -dirY to dirX,
+                -dirX to -dirY,
+                dirY to -dirX
+            )
+        }
         for ((dx, dy) in dirs) {
             if (canPlaceAt(state, BuildingType.WALL, gx + dx, gy + dy)) {
                 return (gx + dx) to (gy + dy)
@@ -471,6 +553,47 @@ object EconomyEngine {
             }
         }
         return null
+    }
+
+    /**
+     * 放置拖动跟手吸附（fix16）：按下时记录手指网格浮点坐标与预览
+     * 中心的偏移（抓取偏移），拖动中预览中心 = 手指位置 - 抓取偏移，
+     * 再吸附到最近格。旧口径把预览中心直接吸附到手指所在格，按住
+     * 建筑边缘拖时预览先跳一截、手指与预览错位，城墙 1×1 尤其明显
+     * （录屏反馈「不跟手」）。保留偏移后手指到哪预览跟到哪、任意
+     * 方向拐弯自然。fw/fh 为占地格数，返回预览左上格。
+     */
+    fun placeDragTarget(
+        placeGx: Int, placeGy: Int,
+        grabGxF: Float, grabGyF: Float,
+        fingerGxF: Float, fingerGyF: Float,
+        fw: Int, fh: Int
+    ): Pair<Int, Int> {
+        val centerOffX = (fw - 1) / 2f
+        val centerOffY = (fh - 1) / 2f
+        val grabOffX = grabGxF - (placeGx + centerOffX)
+        val grabOffY = grabGyF - (placeGy + centerOffY)
+        val gx = kotlin.math.round(fingerGxF - grabOffX - centerOffX).toInt()
+        val gy = kotlin.math.round(fingerGyF - grabOffY - centerOffY).toInt()
+        return gx to gy
+    }
+
+    /**
+     * 城墙放置方向判定（fix16）：预览从 (fromGx, fromGy) 移到
+     * (toGx, toGy) 时，取位移主轴方向为当前放置方向（拐弯即更新）；
+     * 未移动或位移为零时保持 fallback。返回单位方向 (dx, dy)。
+     */
+    fun wallDirection(
+        fromGx: Int, fromGy: Int, toGx: Int, toGy: Int,
+        fallbackX: Int, fallbackY: Int
+    ): Pair<Int, Int> {
+        val dx = toGx - fromGx
+        val dy = toGy - fromGy
+        return when {
+            dx == 0 && dy == 0 -> fallbackX to fallbackY
+            kotlin.math.abs(dx) >= kotlin.math.abs(dy) -> (if (dx > 0) 1 else -1) to 0
+            else -> 0 to (if (dy > 0) 1 else -1)
+        }
     }
 
     // ---------------- 训练 / 养成 ----------------

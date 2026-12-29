@@ -163,7 +163,15 @@ class Fix15Test {
             assertTrue("$art baseWidthFrac", align.baseWidthFrac in 0.9f..1.0f)
             assertTrue("$art baseCenterFrac", align.baseCenterFrac in 0.5f..0.75f)
             for (slabW in listOf(48f, 96f, 144f, 168f, 192f)) {
-                val (artW, dy) = GameConfig.buildingArtDraw(art, slabW)
+                // fix16：buildingArtDraw 返回 ArtDraw(artW, dx, dy)
+                val draw = GameConfig.buildingArtDraw(art, slabW)
+                val artW = draw.artW
+                val dy = draw.dy
+                // 横向平移使锚点 x 与占地中心重合（城墙 dx>0，其余为 0）
+                assertEquals(
+                    "$art slabW=$slabW 锚点横向对齐",
+                    0.5f, align.centerXFrac + draw.dx / artW, 0.001f
+                )
                 // 底座宽 = artW × baseWidthFrac = slabW
                 assertEquals("$art slabW=$slabW 底座宽", slabW, artW * align.baseWidthFrac, 0.01f)
                 // 锚点在占地前角下方 dy，底座中心距锚点 (1-centerFrac)×artH（正方形图）
@@ -182,9 +190,10 @@ class Fix15Test {
     @Test
     fun art_align_correction_magnitude_shouying() {
         // 截图建筑兽营 4×4：占地菱形宽 192，建模下移约 30 世界单位、放大 ~1.6%
-        val (artW, dy) = GameConfig.buildingArtDraw("shouying", 192f)
-        assertEquals(195.05f, artW, 0.1f)
-        assertEquals(29.6f, dy, 0.5f)
+        val draw = GameConfig.buildingArtDraw("shouying", 192f)
+        assertEquals(195.05f, draw.artW, 0.1f)
+        assertEquals(29.6f, draw.dy, 0.5f)
+        assertEquals(0f, draw.dx, 0.001f)
         // 异兽巢 4×3 占地菱形宽 = 48×7/2=168（旧按 fw 算 192，过宽）
         val (fw, fh) = GameConfig.footprint(BuildingType.BEAST_NEST)
         assertEquals(168f, GameConfig.TILE_W * (fw + fh) / 2f, 0.01f)

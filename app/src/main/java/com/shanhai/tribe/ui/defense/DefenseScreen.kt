@@ -48,6 +48,7 @@ import com.shanhai.tribe.core.config.DefenseConfig
 import com.shanhai.tribe.core.config.GameConfig
 import com.shanhai.tribe.core.engine.DefenseEngine
 import com.shanhai.tribe.core.model.BeastType
+import com.shanhai.tribe.core.model.BuildingType
 import com.shanhai.tribe.core.render.Camera
 import com.shanhai.tribe.core.render.Viewport
 import com.shanhai.tribe.core.render.visibleDesignRect
@@ -309,12 +310,13 @@ private fun DrawScope.drawDefenseBuilding(
     val (cx, cy) = GameConfig.gridToWorld(b.centerX, b.centerY)
     val hw = GameConfig.TILE_W * (b.fw + b.fh) / 4f
     val hh = GameConfig.TILE_H * (b.fw + b.fh) / 4f
-    // 占位底座
+    // 占位底座（fix16 外沿按占地比例，同基地页）
+    val (overX, overY) = GameConfig.slabOverhang(hw)
     val slab = Path().apply {
-        moveTo(cx, cy - hh - 7f)
-        lineTo(cx + hw + 7f, cy)
-        lineTo(cx, cy + hh + 7f)
-        lineTo(cx - hw - 7f, cy)
+        moveTo(cx, cy - hh - overY)
+        lineTo(cx + hw + overX, cy)
+        lineTo(cx, cy + hh + overY)
+        lineTo(cx - hw - overX, cy)
         close()
     }
     drawPath(slab, if (b.dead) Color(0xFF2A2A2A) else Color(0x50443626))
@@ -331,14 +333,21 @@ private fun DrawScope.drawDefenseBuilding(
         val rh = GameConfig.TILE_H * GameConfig.SQRT2 * cfg.rangeCells
         drawOval(Color(0x14FF9A3C), topLeft = Offset(cx - rw / 2f, cy - rh / 2f), size = Size(rw, rh))
     }
-    // fix15 对齐占地：底座菱形宽=占地宽、中心重合（同基地页口径）
-    val (artW, dy) = GameConfig.buildingArtDraw(cfg.art, hw * 2f)
+    // fix15 对齐占地 + fix16 城墙墙体锚点/朝向镜像（同基地页口径）
+    val draw = GameConfig.buildingArtDraw(cfg.art, hw * 2f)
+    val artW = draw.artW
+    val flip = b.type == BuildingType.WALL && GameConfig.wallFlipX(
+        engine.buildings.filter { it.type == BuildingType.WALL && !it.dead }
+            .map { it.gx to it.gy }.toSet(), b.gx, b.gy
+    )
+    val dx = if (flip) -draw.dx else draw.dx
+    val dy = draw.dy
     val img = ArtAssets.buildingIso(context, cfg.art)
     val artH = if (img != null) artW * img.height / img.width else artW * 0.62f
     if (img != null) {
         withTransform({
-            translate(cx, cy + hh + dy)
-            scale(artW / img.width, artH / img.height, Offset.Zero)
+            translate(cx + dx, cy + hh + dy)
+            scale((if (flip) -artW else artW) / img.width, artH / img.height, Offset.Zero)
             translate(-img.width / 2f, -img.height.toFloat())
         }) {
             drawImage(img, alpha = if (b.hitFlash > 0f) 0.6f else 1f, filterQuality = androidx.compose.ui.graphics.FilterQuality.High)
@@ -346,7 +355,7 @@ private fun DrawScope.drawDefenseBuilding(
     } else {
         drawRoundRect(
             buildingColor(b.type),
-            topLeft = Offset(cx - artW / 2f, cy + hh + dy - artH),
+            topLeft = Offset(cx + dx - artW / 2f, cy + hh + dy - artH),
             size = Size(artW, artH),
             cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f)
         )

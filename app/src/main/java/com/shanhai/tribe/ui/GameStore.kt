@@ -29,8 +29,19 @@ import com.shanhai.tribe.ui.component.gapStr
 
 enum class Screen { BASE, CAMPAIGN, TASKS, BATTLE, DEFENSE }
 
-/** 建造放置模式：选中建筑类型 + 预览格位（左上格）；pendingIndex>=0 表示放置重开保留建筑 */
-data class PlaceState(val type: BuildingType, val gx: Int, val gy: Int, val pendingIndex: Int = -1)
+/**
+ * 建造放置模式：选中建筑类型 + 预览格位（左上格）；pendingIndex>=0 表示
+ * 放置重开保留建筑。dirX/dirY 为城墙连续放置方向记忆（fix16）：拖预览
+ * 拐弯即更新，放下一段后下一段沿该方向续放，不再固定东向。
+ */
+data class PlaceState(
+    val type: BuildingType,
+    val gx: Int,
+    val gy: Int,
+    val pendingIndex: Int = -1,
+    val dirX: Int = 1,
+    val dirY: Int = 0
+)
 
 /** 长按移动模式：uid + 原位 + 当前预览位；revertAt>0 表示回弹动画中 */
 data class MoveState(
@@ -436,7 +447,15 @@ class GameStore(private val context: Context) {
     }
 
     fun movePlaceTo(gx: Int, gy: Int) {
-        place = place?.copy(gx = gx, gy = gy)
+        val p = place ?: return
+        // fix16 城墙方向记忆：拖/点预览换格时按位移主轴更新放置方向，
+        // 拐弯后连续放置顺着新方向续放（见 confirmPlace）
+        val (dirX, dirY) = if (p.type == BuildingType.WALL && p.pendingIndex == -1) {
+            EconomyEngine.wallDirection(p.gx, p.gy, gx, gy, p.dirX, p.dirY)
+        } else {
+            p.dirX to p.dirY
+        }
+        place = p.copy(gx = gx, gy = gy, dirX = dirX, dirY = dirY)
     }
 
     /** 放置重开保留建筑：免费、等级保留、立即建成 */
@@ -470,12 +489,19 @@ class GameStore(private val context: Context) {
             Audio.manager.play(SoundId.BUILD)
             showToast("${GameConfig.buildingConfig(pb.type).name} Lv.${pb.level} 已放置")
         } else if (build(p.type, p.gx, p.gy) && p.type == BuildingType.WALL) {
-            // fix15 城墙连续新建：放下一段直接进下一段放置（预览自动落到
-            // 相邻可放格），资源不足/到达上限/无处可放才退出；✕/取消手动退出
+            // fix15 城墙连续新建 + fix16 方向记忆：放下一段直接进下一段
+            // 放置，预览沿当前放置方向落到相邻可放格（拖预览拐弯后顺
+            // 新方向续放，不再固定东向）；资源不足/到达上限/无处可放
+            // 才退出并 toast，✕/取消手动退出
             val stop = EconomyEngine.wallContinueStopReason(state)
-            val next = if (stop == null) EconomyEngine.nextWallSpot(state, p.gx, p.gy) else null
+            val next = if (stop == null) {
+                EconomyEngine.nextWallSpot(state, p.gx, p.gy, p.dirX, p.dirY)
+            } else null
             if (stop == null && next != null) {
-                place = PlaceState(BuildingType.WALL, next.first, next.second)
+                place = PlaceState(
+                    BuildingType.WALL, next.first, next.second,
+                    dirX = p.dirX, dirY = p.dirY
+                )
             } else {
                 place = null
                 showToast(stop ?: "附近没有可放城墙的位置，连续放置结束")
