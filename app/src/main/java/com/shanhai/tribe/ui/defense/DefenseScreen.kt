@@ -53,6 +53,10 @@ import com.shanhai.tribe.core.render.Camera
 import com.shanhai.tribe.core.render.Viewport
 import com.shanhai.tribe.core.render.visibleDesignRect
 import com.shanhai.tribe.core.render.visibleDesignSize
+import com.shanhai.tribe.core.render.SpriteDraw.drawBeast
+import com.shanhai.tribe.ui.animation.AnimationStateMapper
+import com.shanhai.tribe.ui.animation.BuildingAnimation
+import com.shanhai.tribe.ui.animation.CreaturePoseSolver
 import com.shanhai.tribe.ui.base.TerrainRenderer
 import com.shanhai.tribe.core.render.panDeltaForScreenDrag
 import com.shanhai.tribe.core.render.unapplyCamera
@@ -289,7 +293,7 @@ private fun DefenseCanvas(
                 drawables.add((b.gx + b.gy).toFloat() to { drawDefenseBuilding(engine, b, context) })
             }
             for (u in engine.enemies + engine.guards) {
-                if (!u.dead) drawables.add((u.gx + u.gy + 0.5f) to { drawUnit(u, context) })
+                if (!u.dead) drawables.add((u.gx + u.gy + 0.5f) to { drawUnit(u, context, engine.elapsed) })
             }
             drawables.sortedBy { it.first }.forEach { it.second() }
             with(TerrainRenderer) { drawTerrainFront(context, TerrainRenderer.BASE, visible, camZoom) }
@@ -360,12 +364,27 @@ private fun DrawScope.drawDefenseBuilding(
             cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f)
         )
     }
+    // S4 建筑受损表现：按血量阶段叠加烟雾（主体 PNG 不变）
+    val smoke = BuildingAnimation.smokeIntensity(
+        BuildingAnimation.damageState(if (b.maxHp > 0f) b.hp / b.maxHp else 0f, b.dead)
+    )
+    if (smoke > 0f) {
+        val t = engine.elapsed
+        for (i in 0 until 3) {
+            val phase = ((t * 0.35f + i / 3f) % 1f)
+            drawCircle(
+                Color(0xFF3A3A3A).copy(alpha = smoke * 0.4f * (1f - phase)),
+                radius = 8f + 16f * phase,
+                center = Offset(cx + (i - 1) * 14f, cy - artH * 0.55f - 34f * phase)
+            )
+        }
+    }
     if (b.hp < b.maxHp) {
         drawHpBar(cx, cy + hh - artH - 14f, 64f, (b.hp / b.maxHp).coerceIn(0f, 1f), C.GREEN)
     }
 }
 
-private fun DrawScope.drawUnit(u: DefenseEngine.Unit, context: android.content.Context) {
+private fun DrawScope.drawUnit(u: DefenseEngine.Unit, context: android.content.Context, elapsed: Float) {
     val (cx, cy) = GameConfig.gridToWorld(u.gx, u.gy)
     val lift = if (u.flying) 34f else 0f
     // 阵营标记圈：敌方红、守卫绿
@@ -379,14 +398,19 @@ private fun DrawScope.drawUnit(u: DefenseEngine.Unit, context: android.content.C
     val img = ArtAssets.beast(context, cfg.art)
     val size = if (u.boss) 110f else 58f
     if (img != null) {
-        val flip = (u.facing > 0) == cfg.artFacesRight
-        withTransform({
-            translate(cx, cy - lift)
-            scale((if (flip) -1f else 1f) * size / img.width, size / img.height, Offset.Zero)
-            translate(-img.width / 2f, -img.height.toFloat())
-        }) {
-            drawImage(img, alpha = if (u.hitFlash > 0.5f) 0.55f else 1f)
-        }
+        // S2 统一动画：防守单位补呼吸/起伏/受击姿态（此前静态贴图）
+        val moving = u.path.isNotEmpty()
+        val animState = AnimationStateMapper.fromDefense(u.dead, u.hitFlash, moving, u.cooldown <= 0f && !moving)
+        val pose = CreaturePoseSolver.solve(
+            animState, elapsed + u.id * 0.41f, elapsed,
+            hitFlash = u.hitFlash, flying = u.flying
+        )
+        drawBeast(
+            img, cx, cy - lift, size, elapsed + u.id * 0.41f,
+            facing = if (cfg.artFacesRight) -u.facing else u.facing,
+            breathAmp = pose.breathAmp, bobAmp = pose.bobAmp, bobHz = pose.bobHz,
+            leanDeg = pose.leanDeg, flashAlpha = pose.flashAlpha, alpha = pose.alpha
+        )
     } else {
         drawCircle(
             if (u.isGuard) C.GREEN else C.HP,

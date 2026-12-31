@@ -72,6 +72,8 @@ import com.shanhai.tribe.core.render.unapplyCamera
 import com.shanhai.tribe.core.render.withWorldCamera
 import com.shanhai.tribe.core.render.visibleDesignRect
 import com.shanhai.tribe.core.render.visibleDesignSize
+import com.shanhai.tribe.ui.animation.AnimationStateMapper
+import com.shanhai.tribe.ui.animation.CreaturePoseSolver
 import com.shanhai.tribe.ui.base.TerrainRenderer
 import com.shanhai.tribe.core.render.drawWorldText
 import com.shanhai.tribe.core.render.drawWorldTextBacked
@@ -478,26 +480,23 @@ private fun DrawScope.drawBattleUnit(u: BattleEngine.Unit, battleT: Float, tm: T
     val img = ArtAssets.beast(context, cfg.art)
     if (img != null) {
         val w = 82f
-        val march = u.state == BattleEngine.UnitState.March
+        // S2 统一动画：逻辑状态→动画状态→程序化姿态（Spine 资源就绪后同映射切骨骼）
+        val animState = AnimationStateMapper.fromBattle(u.state, u.dead, u.hitFlash)
+        val pose = CreaturePoseSolver.solve(
+            animState, battleT + u.id * 0.37f, u.stateTime,
+            attackPhase = (u.attackAnimT / 1.0f).coerceIn(0f, 1f),
+            hitFlash = u.hitFlash, flying = u.flying
+        )
         val pop = if (u.state == BattleEngine.UnitState.Spawn) {
             0.3f + 0.7f * (u.stateTime / 0.25f).coerceIn(0f, 1f)
-        } else 1f
-        val lean = if (u.state == BattleEngine.UnitState.Windup) {
-            8f * (u.attackAnimT / 0.3f).coerceIn(0f, 1f)
-        } else 0f
-        val lunge = when {
-            u.state == BattleEngine.UnitState.Hit && u.attackAnimT >= 0.3f ->
-                14f * ((u.attackAnimT - 0.3f) / 0.2f).coerceIn(0f, 1f)
-            u.state == BattleEngine.UnitState.Recover ->
-                14f * (1f - (u.attackAnimT - 0.5f) / 0.5f).coerceIn(0f, 1f)
-            else -> 0f
-        }
+        } else pose.pop
         drawBeast(
-            img, u.x, u.y - lift, w, battleT,
+            img, u.x, u.y - lift, w, battleT + u.id * 0.37f,
             facing = if (cfg.artFacesRight) -u.facing else u.facing,
-            bobAmp = if (march) 2.5f else 0f,
-            pop = pop, leanDeg = lean, lunge = lunge,
-            flashAlpha = u.hitFlash * 0.7f
+            breathAmp = pose.breathAmp,
+            bobAmp = pose.bobAmp, bobHz = pose.bobHz,
+            pop = pop, leanDeg = pose.leanDeg, lunge = pose.lunge,
+            flashAlpha = pose.flashAlpha, alpha = pose.alpha
         )
     } else {
         drawCircle(beastColor(u.type), radius = 17f, center = Offset(u.x, u.y - lift))
