@@ -71,6 +71,19 @@ object FestivalEnvironment {
 
     fun configFor(festivalId: String): FestivalEnvConfig? = REGISTRY[festivalId]
 
+    /** 征兆表现模式：动态环境层 / 全屏视频 / 仅地震等待 */
+    enum class OmenMode { DYNAMIC_ENV, VIDEO, QUAKE_ONLY }
+
+    /**
+     * 入口统一判定（手动触发/日历触发/断点恢复共用）：已注册动态层节日
+     * 永远 DYNAMIC_ENV，即使视频映射残留也不播视频；其余有视频映射走 VIDEO。
+     */
+    fun resolveMode(festivalId: String, videoAssets: Map<String, String>): OmenMode = when {
+        configFor(festivalId) != null -> OmenMode.DYNAMIC_ENV
+        videoAssets.containsKey(festivalId) -> OmenMode.VIDEO
+        else -> OmenMode.QUAKE_ONLY
+    }
+
     private fun smoothstep(a: Float, b: Float, x: Float): Float {
         if (b <= a) return if (x >= b) 1f else 0f
         val t = ((x - a) / (b - a)).coerceIn(0f, 1f)

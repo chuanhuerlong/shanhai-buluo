@@ -225,7 +225,7 @@ class DefenseClockTest {
         assertEquals(2_000L, DefenseConfig.OMEN_QUAKE_MS)
         assertEquals(4_000L, DefenseConfig.OMEN_VIDEO_MS)
         assertTrue(DefenseConfig.OMEN_QUAKE_MS + DefenseConfig.OMEN_VIDEO_MS < DefenseConfig.FINAL_OMEN_MS)
-        // 九节日全视频映射；普通兽潮无视频（仅地震）
+        // 八节日视频映射；中元动态环境层、普通兽潮仅地震，均无视频
         assertEquals(
             DefenseConfig.FESTIVALS.filter { it.hasOmenVideo }.map { it.id }.toSet(),
             DefenseConfig.OMEN_VIDEO_ASSETS.keys

@@ -224,7 +224,7 @@ class GameStore(private val context: Context) {
         ) goto(Screen.BASE)
         finalOmenInst = inst
         finalOmenLeftSec = DefenseConfig.FINAL_OMEN_MS / 1000f
-        showToast("${inst.festival.name}兽潮将至！")
+        showToast(if (com.shanhai.tribe.ui.defense.FestivalEnvironment.configFor(inst.festival.id) != null) "${inst.festival.name}兽潮将至 · 动态地图异象" else "${inst.festival.name}兽潮将至！")
         Audio.manager.play(SoundId.CLICK)
     }
 

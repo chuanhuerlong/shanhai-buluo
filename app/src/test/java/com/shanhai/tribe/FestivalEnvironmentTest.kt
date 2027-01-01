@@ -1,5 +1,7 @@
 package com.shanhai.tribe
 
+import com.shanhai.tribe.core.config.DefenseConfig
+import com.shanhai.tribe.core.engine.DefenseClock
 import com.shanhai.tribe.ui.defense.FestivalEnvironment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -65,6 +67,35 @@ class FestivalEnvironmentTest {
         assertTrue(cap in 100..200)
         assertEquals(16, FestivalEnvironment.DECOR_CELLS.size)
         assertTrue(FestivalEnvironment.DECOR_CELLS.all { (x, y) -> x in 0..59 && y in 0..59 })
+    }
+
+    /** 集成链路：手动触发入口 festivalById→FestivalInstance→模式判定，中元必须动态层且无视频可播 */
+    @Test fun manualTriggerChainZhongyuanDynamicNoVideo() {
+        val f = DefenseConfig.festivalById("zhongyuan")!!
+        val inst = DefenseClock.FestivalInstance(f, 1, DefenseClock.defendedKey(1, f.day),
+            DefenseClock.dayIndexOf(1, f.day), 0L)
+        assertEquals(FestivalEnvironment.OmenMode.DYNAMIC_ENV,
+            FestivalEnvironment.resolveMode(inst.festival.id, DefenseConfig.OMEN_VIDEO_ASSETS))
+        assertNull(DefenseConfig.OMEN_VIDEO_ASSETS["zhongyuan"])
+        assertNotNull(FestivalEnvironment.configFor(inst.festival.id))
+    }
+
+    /** 日历/断点恢复入口：instanceOfKey(day31)→中元动态层；其余节日模式不变 */
+    @Test fun calendarAndRestoreChainModes() {
+        val zy = DefenseClock.instanceOfKey(DefenseClock.defendedKey(2, 31))!!
+        assertEquals("zhongyuan", zy.festival.id)
+        assertEquals(FestivalEnvironment.OmenMode.DYNAMIC_ENV,
+            FestivalEnvironment.resolveMode(zy.festival.id, DefenseConfig.OMEN_VIDEO_ASSETS))
+        for (id in listOf("yuanxiao","qingming","duanwu","qixi","zhongqiu","chongyang","dongzhi","chuxi")) {
+            assertEquals(id, FestivalEnvironment.OmenMode.VIDEO,
+                FestivalEnvironment.resolveMode(id, DefenseConfig.OMEN_VIDEO_ASSETS))
+            assertNotNull(id, DefenseConfig.OMEN_VIDEO_ASSETS[id])
+        }
+        assertEquals(FestivalEnvironment.OmenMode.QUAKE_ONLY,
+            FestivalEnvironment.resolveMode("putong", DefenseConfig.OMEN_VIDEO_ASSETS))
+        // 即使视频映射残留中元，动态层优先（防回退）
+        assertEquals(FestivalEnvironment.OmenMode.DYNAMIC_ENV,
+            FestivalEnvironment.resolveMode("zhongyuan", mapOf("zhongyuan" to "video/zhongyuan_omen.mp4")))
     }
 
     @Test fun climaxShakeOnlyAtEnd() {

@@ -462,7 +462,7 @@ private fun ChiefPanel(store: GameStore, onClose: () -> Unit) {
             }
             if (TestMode.enabled) {
                 Spacer(Modifier.height(14.dp))
-                Text("【测试版】资源无限 · 手动触发兽潮", style = uiTextStyle(15.sp, C.GOLD, true))
+                Text("【测试版 v1.0.1】资源无限 · 手动触发兽潮（中元=动态地图）", style = uiTextStyle(15.sp, C.GOLD, true))
                 Spacer(Modifier.height(8.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     DefenseConfig.FESTIVALS.chunked(3).forEach { row ->

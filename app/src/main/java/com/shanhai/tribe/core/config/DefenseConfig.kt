@@ -49,7 +49,7 @@ object DefenseConfig {
     /** 过场视频时长（放在征兆最后一段，播完直接开打） */
     const val OMEN_VIDEO_MS = 4_000L
     /**
-     * 九节日过场视频映射：festivalId → assets 路径（4 秒横版，征兆最后 4 秒全屏播放）。
+     * 八节日过场视频映射（中元 S15 起走动态环境层，已从映射与包内素材移除，防回退播视频）：festivalId → assets 路径（4 秒横版，征兆最后 4 秒全屏播放）。
      * 视频文件缺失/播放失败时保持正常基地画面等待开打，不阻塞流程。
      */
     val OMEN_VIDEO_ASSETS: Map<String, String> = mapOf(
@@ -57,7 +57,6 @@ object DefenseConfig {
         "qingming" to "video/qingming_omen.mp4",
         "duanwu" to "video/duanwu_omen.mp4",
         "qixi" to "video/qixi_omen.mp4",
-        "zhongyuan" to "video/zhongyuan_omen.mp4",
         "zhongqiu" to "video/zhongqiu_omen.mp4",
         "chongyang" to "video/chongyang_omen.mp4",
         "dongzhi" to "video/dongzhi_omen.mp4",
@@ -169,7 +168,7 @@ object DefenseConfig {
                 EnemyKind.SHAMAN to 7
             ),
             bossKind = EnemyKind.BOSS_GHOST_KING, bossShare = 0.25f, bossTier = 1.25f,
-            quakeAmplitudeDp = 9f,
+            quakeAmplitudeDp = 9f, hasOmenVideo = false, // S15 中元走动态环境层
         ),
         Festival(
             "zhongqiu", "中秋", 35, 1.24f, "月华大盛，飞兽借月光夜袭",

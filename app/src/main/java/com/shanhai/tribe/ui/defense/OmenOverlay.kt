@@ -38,8 +38,10 @@ fun OmenOverlay(store: GameStore) {
     val inst = store.finalOmenInst ?: return
     store.frame // 逐帧重组驱动时序判定
     val elapsedMs = DefenseConfig.FINAL_OMEN_MS - (store.finalOmenLeftSec * 1000f).toLong()
-    FestivalEnvironment.configFor(inst.festival.id)?.let { cfg ->
-        FestivalEnvOverlay(cfg, elapsedMs / 1000f)
+    if (FestivalEnvironment.resolveMode(inst.festival.id, DefenseConfig.OMEN_VIDEO_ASSETS) ==
+        FestivalEnvironment.OmenMode.DYNAMIC_ENV
+    ) {
+        FestivalEnvOverlay(FestivalEnvironment.configFor(inst.festival.id)!!, elapsedMs / 1000f)
         return
     }
     val videoPath = DefenseConfig.OMEN_VIDEO_ASSETS[inst.festival.id] ?: return
