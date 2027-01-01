@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
@@ -462,7 +463,7 @@ private fun ChiefPanel(store: GameStore, onClose: () -> Unit) {
             }
             if (TestMode.enabled) {
                 Spacer(Modifier.height(14.dp))
-                Text("【测试版 v1.0.1】资源无限 · 手动触发兽潮（中元=动态地图）", style = uiTextStyle(15.sp, C.GOLD, true))
+                Text("【测试版 v1.0.2】资源无限 · 手动触发兽潮（中元=动态地图·美术升级）", style = uiTextStyle(15.sp, C.GOLD, true))
                 Spacer(Modifier.height(8.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     DefenseConfig.FESTIVALS.chunked(3).forEach { row ->
@@ -855,11 +856,12 @@ private fun DrawScope.drawScene(store: GameStore, tm: TextMeasurer, context: Con
         com.shanhai.tribe.ui.defense.FestivalEnvironment.phase(envElapsed) else null
     if (envCfg != null && envPhase != null) {
         with(com.shanhai.tribe.ui.defense.FestivalEnvironment) {
-            drawBackdrop(envCfg, envPhase.backdrop, envElapsed)
+            drawBackdrop(envCfg, envPhase.backdrop, envElapsed, context, visible)
             drawGround(
                 envCfg, envPhase.ground, envElapsed, visible,
                 pulse = envPhase.pulse,
-                quakeWave = if (envElapsed < 2f) envElapsed / 2f else 0f
+                quakeWave = if (envElapsed < 2f) envElapsed / 2f else 0f,
+                context = context
             )
         }
     }
@@ -880,17 +882,19 @@ private fun DrawScope.drawScene(store: GameStore, tm: TextMeasurer, context: Con
             val flip = b.type == BuildingType.WALL &&
                 GameConfig.wallFlipX(wallCells, b.gridX, b.gridY)
             drawables.add((b.gridX + b.gridY) to {
-                drawBuildingIso(b, now, tm, context, b.uid == selUid, flipX = flip)
+                drawBuildingIso(b, now, tm, context, b.uid == selUid, flipX = flip,
+                    envRim = envPhase?.decor ?: 0f)
             })
         }
     if (envCfg != null && envPhase != null && envPhase.decor > 0.01f) {
-        com.shanhai.tribe.ui.defense.FestivalEnvironment.DECOR_CELLS.forEach { (gx, gy) ->
-            drawables.add((gx + gy) to {
-                with(com.shanhai.tribe.ui.defense.FestivalEnvironment) {
-                    drawLantern(envCfg, gx, gy, envPhase.decor, envElapsed)
-                }
-            })
-        }
+        com.shanhai.tribe.ui.defense.FestivalEnvironment.DECOR_CELLS
+            .forEachIndexed { idx, (gx, gy) ->
+                drawables.add((gx + gy) to {
+                    with(com.shanhai.tribe.ui.defense.FestivalEnvironment) {
+                        drawDecor(envCfg, idx, gx, gy, envPhase.decor, envElapsed, context)
+                    }
+                })
+            }
     }
     drawables.sortedBy { it.first }.forEach { it.second() }
     // 地形前层：南侧前排树遮挡建筑脚（部落冲突式遮边）
@@ -973,7 +977,9 @@ private fun DrawScope.drawBuildingIso(
     lifted: Boolean = false,
     alpha: Float = 1f,
     /** fix16 城墙沿 gx 相接时水平镜像（素材长轴沿 gy） */
-    flipX: Boolean = false
+    flipX: Boolean = false,
+    /** S16 节日环境层强度 0..1：建筑幽蓝光晕 rim（与暗色异象分离） */
+    envRim: Float = 0f
 ) {
     val cfg = GameConfig.buildingConfig(b.type)
     val (fw, fh) = GameConfig.footprintOf(b)
@@ -1029,6 +1035,25 @@ private fun DrawScope.drawBuildingIso(
     val img = ArtAssets.buildingIso(context, artId)
         ?: if (artId != cfg.art) ArtAssets.buildingIso(context, cfg.art) else null
     val artH = if (img != null) artW * img.height / img.width else artW * 0.62f
+    if (envRim > 0.01f && !lifted) {
+        // S16 幽蓝 rim：贴图后光晕 + 底座地面光，让建筑从暗色异象中浮起
+        val haloC = Offset(cx + dx, cy + hh + dy - artH * 0.52f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                listOf(Color(0xFF5FD4FF).copy(alpha = 0.16f * envRim), Color.Transparent),
+                center = haloC, radius = artW * 0.66f
+            ),
+            radius = artW * 0.66f, center = haloC
+        )
+        drawOval(
+            brush = Brush.radialGradient(
+                listOf(Color(0xFF5FD4FF).copy(alpha = 0.20f * envRim), Color.Transparent),
+                center = Offset(cx, cy), radius = hw * 1.25f
+            ),
+            topLeft = Offset(cx - hw * 1.25f, cy - hh * 1.25f),
+            size = Size(hw * 2.5f, hh * 2.5f)
+        )
+    }
     if (img != null) {
         withTransform({
             translate(cx + dx, cy + hh + dy)

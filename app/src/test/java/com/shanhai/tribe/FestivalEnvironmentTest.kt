@@ -98,6 +98,41 @@ class FestivalEnvironmentTest {
             FestivalEnvironment.resolveMode("zhongyuan", mapOf("zhongyuan" to "video/zhongyuan_omen.mp4")))
     }
 
+    /** S16 素材清单：8 件分层素材齐全且命名唯一（文件存在性由构建/验收核对） */
+    @Test fun s16AssetManifestComplete() {
+        assertEquals(8, FestivalEnvironment.ALL_ASSETS.size)
+        assertEquals(FestivalEnvironment.ALL_ASSETS.size,
+            FestivalEnvironment.ALL_ASSETS.toSet().size)
+        for (name in listOf("zhongyuan_backdrop", "zhongyuan_ground", "zhongyuan_fog",
+            "paper_sheet", "decor_lantern_ghost", "decor_brazier",
+            "decor_stele", "decor_paper")) {
+            assertTrue(name, name in FestivalEnvironment.ALL_ASSETS)
+        }
+        // 装饰种类与位置一一对应，四种齐全
+        assertEquals(FestivalEnvironment.DECOR_CELLS.size,
+            FestivalEnvironment.DECOR_KINDS.size)
+        assertEquals(4, FestivalEnvironment.DECOR_KINDS.toSet().size)
+        assertTrue(FestivalEnvironment.DECOR_KINDS.all {
+            it.asset in FestivalEnvironment.ALL_ASSETS && it.heightWorld > 0f
+        })
+    }
+
+    /** S16 布局：远景鬼门在基地北侧、地面纹理覆盖中心且等距压扁 */
+    @Test fun s16LayerLayoutSanity() {
+        val bd = FestivalEnvironment.backdropRect()
+        val gr = FestivalEnvironment.groundRect()
+        assertTrue(bd.width > 2000f && bd.height > 1000f)
+        assertTrue(gr.width / gr.height in 1.9f..2.1f)
+        // 地面纹理中心与基地中心重合（gridToWorld 29.5,29.5 = 1800,1008）
+        assertEquals(1800f, gr.center.x, 1f)
+        assertEquals(1008f, gr.center.y, 1f)
+        // 远景底边压入基地南侧（百鬼涌入），顶边在北侧之外（血月可见）
+        assertTrue(bd.bottom > gr.center.y)
+        assertTrue(bd.top < 120f) // 牌坊顶/血月完整入画
+        // 鬼火上限加密但仍在过度绘制预算内
+        assertTrue(FestivalEnvironment.ZHONGYUAN.particleCap in 160..220)
+    }
+
     @Test fun climaxShakeOnlyAtEnd() {
         assertEquals(0f, FestivalEnvironment.climaxShake(11f), 0.001f)
         assertEquals(0f, FestivalEnvironment.climaxShake(13.5f), 0.001f)

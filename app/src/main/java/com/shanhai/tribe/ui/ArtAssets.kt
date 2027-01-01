@@ -66,4 +66,6 @@ object ArtAssets {
     fun mapArt(context: Context, id: String) = load(context, "map", id)
     /** 地形边缘大块素材（assets/art/terrain/，效果图裁切羽化） */
     fun terrain(context: Context, id: String) = load(context, "terrain", id)
+    /** 节日动态环境层分层素材（assets/art/festival/，S16 中元） */
+    fun festival(context: Context, id: String) = load(context, "festival", id)
 }
