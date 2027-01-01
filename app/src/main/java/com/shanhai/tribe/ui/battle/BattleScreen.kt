@@ -73,7 +73,10 @@ import com.shanhai.tribe.core.render.withWorldCamera
 import com.shanhai.tribe.core.render.visibleDesignRect
 import com.shanhai.tribe.core.render.visibleDesignSize
 import com.shanhai.tribe.ui.animation.AnimationStateMapper
+import com.shanhai.tribe.ui.animation.CreatureAnimationState
 import com.shanhai.tribe.ui.animation.CreaturePoseSolver
+import com.shanhai.tribe.ui.animation.CreatureRigs
+import com.shanhai.tribe.ui.animation.drawBeastRig
 import com.shanhai.tribe.ui.base.TerrainRenderer
 import com.shanhai.tribe.core.render.drawWorldText
 import com.shanhai.tribe.core.render.drawWorldTextBacked
@@ -480,7 +483,7 @@ private fun DrawScope.drawBattleUnit(u: BattleEngine.Unit, battleT: Float, tm: T
     val img = ArtAssets.beast(context, cfg.art)
     if (img != null) {
         val w = 82f
-        // S2 统一动画：逻辑状态→动画状态→程序化姿态（Spine 资源就绪后同映射切骨骼）
+        // S12 免费动画：逻辑状态→动画状态→自研骨骼切片绘制（失败回退整图精灵）
         val animState = AnimationStateMapper.fromBattle(u.state, u.dead, u.hitFlash)
         val pose = CreaturePoseSolver.solve(
             animState, battleT + u.id * 0.37f, u.stateTime,
@@ -490,14 +493,30 @@ private fun DrawScope.drawBattleUnit(u: BattleEngine.Unit, battleT: Float, tm: T
         val pop = if (u.state == BattleEngine.UnitState.Spawn) {
             0.3f + 0.7f * (u.stateTime / 0.25f).coerceIn(0f, 1f)
         } else pose.pop
-        drawBeast(
+        val rig = CreatureRigs.of(u.type)
+        // 攻击片段与 attackAnimT（0..1 攻击周期）对齐，命中帧落在片段打击点
+        val clipTime = when (animState) {
+            CreatureAnimationState.ATTACK, CreatureAnimationState.SKILL ->
+                u.attackAnimT.coerceIn(0f, 1f) * rig.clipFor(animState).duration
+            else -> u.stateTime
+        }
+        val drawn = drawBeastRig(
             img, u.x, u.y - lift, w, battleT + u.id * 0.37f,
             facing = if (cfg.artFacesRight) -u.facing else u.facing,
-            breathAmp = pose.breathAmp,
-            bobAmp = pose.bobAmp, bobHz = pose.bobHz,
-            pop = pop, leanDeg = pose.leanDeg, lunge = pose.lunge,
-            flashAlpha = pose.flashAlpha, alpha = pose.alpha
+            state = animState, stateTime = u.stateTime, rig = rig,
+            alpha = if (animState == CreatureAnimationState.DEATH) 1f else pose.alpha,
+            flash = pose.flashAlpha, pop = pop, clipTime = clipTime
         )
+        if (!drawn) {
+            drawBeast(
+                img, u.x, u.y - lift, w, battleT + u.id * 0.37f,
+                facing = if (cfg.artFacesRight) -u.facing else u.facing,
+                breathAmp = pose.breathAmp,
+                bobAmp = pose.bobAmp, bobHz = pose.bobHz,
+                pop = pop, leanDeg = pose.leanDeg, lunge = pose.lunge,
+                flashAlpha = pose.flashAlpha, alpha = pose.alpha
+            )
+        }
     } else {
         drawCircle(beastColor(u.type), radius = 17f, center = Offset(u.x, u.y - lift))
         drawWorldText(tm, beastChar(u.type), u.x, u.y - lift - 10f, 14.sp, Color.White, true)

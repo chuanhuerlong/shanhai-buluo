@@ -69,9 +69,9 @@ class ArtUpgradeTest {
 
     @Test fun artConfigsCoverAllBeasts() {
         assertEquals(BeastType.entries.size, CreatureArtConfigs.all().size)
-        // 当前无骨骼资源：全部精灵兜底，动画名齐全
+        // S9-S13 免费路线：全部自研骨骼切片，动画名齐全
         for (cfg in CreatureArtConfigs.all()) {
-            assertEquals(CreatureRendererKind.SPRITE, cfg.renderer)
+            assertEquals(CreatureRendererKind.SKELETON, cfg.renderer)
             assertEquals(CreatureAnimationState.entries.size, cfg.animations.size)
         }
     }

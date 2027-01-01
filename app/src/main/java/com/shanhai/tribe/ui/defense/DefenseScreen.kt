@@ -56,7 +56,10 @@ import com.shanhai.tribe.core.render.visibleDesignSize
 import com.shanhai.tribe.core.render.SpriteDraw.drawBeast
 import com.shanhai.tribe.ui.animation.AnimationStateMapper
 import com.shanhai.tribe.ui.animation.BuildingAnimation
+import com.shanhai.tribe.ui.animation.CreatureAnimationState
 import com.shanhai.tribe.ui.animation.CreaturePoseSolver
+import com.shanhai.tribe.ui.animation.CreatureRigs
+import com.shanhai.tribe.ui.animation.drawBeastRig
 import com.shanhai.tribe.ui.base.TerrainRenderer
 import com.shanhai.tribe.core.render.panDeltaForScreenDrag
 import com.shanhai.tribe.core.render.unapplyCamera
@@ -398,19 +401,36 @@ private fun DrawScope.drawUnit(u: DefenseEngine.Unit, context: android.content.C
     val img = ArtAssets.beast(context, cfg.art)
     val size = if (u.boss) 110f else 58f
     if (img != null) {
-        // S2 统一动画：防守单位补呼吸/起伏/受击姿态（此前静态贴图）
+        // S12 免费动画：防守单位自研骨骼切片绘制（失败回退整图精灵）
         val moving = u.path.isNotEmpty()
         val animState = AnimationStateMapper.fromDefense(u.dead, u.hitFlash, moving, u.cooldown <= 0f && !moving)
         val pose = CreaturePoseSolver.solve(
             animState, elapsed + u.id * 0.41f, elapsed,
             hitFlash = u.hitFlash, flying = u.flying
         )
-        drawBeast(
+        val rig = CreatureRigs.of(u.beastType)
+        // 防守无显式状态计时：攻击按片段时长循环，受击按 hitFlash 衰减反推，死亡已淡出
+        val clipTime = when (animState) {
+            CreatureAnimationState.ATTACK ->
+                (elapsed + u.id * 0.41f) % rig.clipFor(animState).duration
+            CreatureAnimationState.HIT ->
+                (1f - u.hitFlash.coerceIn(0f, 1f)) * rig.clipFor(animState).duration
+            else -> elapsed
+        }
+        val drawn = drawBeastRig(
             img, cx, cy - lift, size, elapsed + u.id * 0.41f,
             facing = if (cfg.artFacesRight) -u.facing else u.facing,
-            breathAmp = pose.breathAmp, bobAmp = pose.bobAmp, bobHz = pose.bobHz,
-            leanDeg = pose.leanDeg, flashAlpha = pose.flashAlpha, alpha = pose.alpha
+            state = animState, stateTime = elapsed, rig = rig,
+            alpha = pose.alpha, flash = pose.flashAlpha, clipTime = clipTime
         )
+        if (!drawn) {
+            drawBeast(
+                img, cx, cy - lift, size, elapsed + u.id * 0.41f,
+                facing = if (cfg.artFacesRight) -u.facing else u.facing,
+                breathAmp = pose.breathAmp, bobAmp = pose.bobAmp, bobHz = pose.bobHz,
+                leanDeg = pose.leanDeg, flashAlpha = pose.flashAlpha, alpha = pose.alpha
+            )
+        }
     } else {
         drawCircle(
             if (u.isGuard) C.GREEN else C.HP,

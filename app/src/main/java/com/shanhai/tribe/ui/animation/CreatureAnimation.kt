@@ -6,28 +6,26 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * 美术升级 S2：统一异兽动画系统（表现层）。
- * 战斗逻辑决定命中/伤害/生死；本层只把逻辑状态映射为动画状态与程序化姿态，
- * Spine 资源就绪的异兽走骨骼动画，其余走 PNG 精灵+程序化姿态（呼吸/起伏/前冲/闪白）。
+ * 美术升级 S2/S9-S13：统一异兽动画系统（表现层，免费路线）。
+ * 战斗逻辑决定命中/伤害/生死；本层只把逻辑状态映射为动画状态。
+ * 渲染走自研程序化骨骼（BoneSolver 求解 + CreatureRigs 配置 + 精灵图区域切片绘制，
+ * 九尾狐另有序列帧步进对照路径），无第三方动画 runtime；整图精灵绘制保留为回退。
  */
 
 enum class CreatureAnimationState { IDLE, MOVE, ATTACK, SKILL, HIT, DEATH }
 
-enum class CreatureRendererKind { SPINE, SPRITE }
+/** SKELETON=自研程序化骨骼切片（默认）；SPRITE=整图精灵+程序化姿态（回退） */
+enum class CreatureRendererKind { SKELETON, SPRITE }
 
 /** 每种异兽的美术配置（配置驱动，新旧资源可切换，PNG 兜底永不删除） */
 data class CreatureArtConfig(
     val beast: BeastType,
-    val renderer: CreatureRendererKind = CreatureRendererKind.SPRITE,
-    /** Spine 资源目录名 assets/creatures/<dir>/（skeleton.skel/.atlas/.png），null=无骨骼资源 */
-    val spineDir: String? = null,
+    val renderer: CreatureRendererKind = CreatureRendererKind.SKELETON,
     val animations: Map<CreatureAnimationState, String> = DEFAULT_ANIMATIONS,
     /** 脚底锚点（相对精灵宽高 0..1） */
     val anchorX: Float = 0.5f,
     val anchorY: Float = 0.92f,
-    val shadowScale: Float = 1f,
-    /** Spine 骨骼单位→世界单位缩放（导出像素口径时约 0.16，S3 逐只标定） */
-    val spineScale: Float = 0.16f
+    val shadowScale: Float = 1f
 ) {
     companion object {
         val DEFAULT_ANIMATIONS = mapOf(
@@ -42,8 +40,8 @@ data class CreatureArtConfig(
 }
 
 object CreatureArtConfigs {
-    // S3：10 种异兽清单。当前无 Spine 编辑器导出资源，全部 SPRITE 程序化动画；
-    // 任一异兽骨骼资源入 assets/creatures/<dir>/ 后把 renderer 改 SPINE 并填 spineDir 即切换。
+    // S10/S13：10 种异兽全部有自研骨骼配置（CreatureRigs），默认 SKELETON 切片绘制；
+    // 某只切片效果不佳时把 renderer 改 SPRITE 即可单只回退整图绘制。
     private val configs: Map<BeastType, CreatureArtConfig> =
         BeastType.entries.associateWith { CreatureArtConfig(it) }
 
@@ -97,7 +95,7 @@ object AnimationStateMapper {
 
 /**
  * 程序化姿态参数（PNG 精灵动画）：由动画状态+时间推导，
- * 供 SpriteDraw.drawBeast 消费；Spine 路径不使用。
+ * 供 SpriteDraw.drawBeast（回退路径）消费；骨骼路径只取 flashAlpha/pop/alpha。
  */
 data class CreaturePose(
     val bobAmp: Float = 0f,
@@ -175,8 +173,7 @@ data class RenderDepth(val layer: Int, val worldY: Float, val stableId: Int) : C
 }
 
 /**
- * 统一异兽渲染接口（S2）。实现：SpriteCreatureRenderer（PNG+程序化姿态）、
- * SpineCreatureRenderer（骨骼，资源缺失时自动回退精灵）。
+ * 统一异兽渲染接口（S2）。实现：骨骼切片绘制（drawBeastRig，失败回退整图精灵）。
  * update 由 GameLoop deltaTime 驱动，不由 Compose 重组驱动。
  */
 interface CreatureRenderer {

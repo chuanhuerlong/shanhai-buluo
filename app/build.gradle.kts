@@ -62,10 +62,8 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    // 美术升级 S1：Spine 官方 Android runtime（Canvas 直绘，不用 SpineView/libGDX 框架）。
-    // 版本与编辑器导出 major.minor 强绑定，锁定 4.2；分发须持有 Spine Editor 许可证，
-    // 购证前含 runtime 的包只本地验证不外发（docs/art_upgrade/S0_SPINE_COMPATIBILITY.md）。
-    implementation("com.esotericsoftware.spine:spine-android:4.2.12")
+    // 美术升级 S9：免费动画路线（自研程序化骨骼+精灵切片+序列帧），无第三方动画 runtime 依赖，
+    // 无许可证负担（docs/art_upgrade/S9_S13_FREE_ANIMATION_REPORT.md）。
     testImplementation("junit:junit:4.13.2")
 }
 
