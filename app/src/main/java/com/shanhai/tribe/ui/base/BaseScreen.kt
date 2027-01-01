@@ -463,7 +463,7 @@ private fun ChiefPanel(store: GameStore, onClose: () -> Unit) {
             }
             if (TestMode.enabled) {
                 Spacer(Modifier.height(14.dp))
-                Text("【测试版 v1.0.4】资源无限 · 手动触发兽潮（中元=全屏视频转场）", style = uiTextStyle(15.sp, C.GOLD, true))
+                Text("【测试版 v1.0.5】资源无限 · 手动触发兽潮（中元=地图内生鬼+视频高潮）", style = uiTextStyle(15.sp, C.GOLD, true))
                 Spacer(Modifier.height(8.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     DefenseConfig.FESTIVALS.chunked(3).forEach { row ->
@@ -873,6 +873,17 @@ private fun DrawScope.drawScene(store: GameStore, tm: TextMeasurer, context: Con
             )
         }
     }
+    // S19 地图事件：锚点（坟地/裂隙/池边/建筑阴影）地面层在建筑之前；
+    // 鬼影/村民/锚点粒子进下方同一 Y 排序队列（世界坐标，能被建筑遮挡）。
+    val ambientSec = now / 1000f
+    val mapAnchors = if (envCfg != null) com.shanhai.tribe.ui.defense.ZhongyuanMapEvent.anchors(
+        store.state.buildings.filter { it.placed() }.map { it.gridX to it.gridY }
+    ) else emptyList()
+    if (envCfg != null) {
+        with(com.shanhai.tribe.ui.defense.ZhongyuanMapEvent) {
+            drawAnchorGround(envCfg, mapAnchors, envElapsed)
+        }
+    }
     // 建筑与障碍物实体同深度排序绘制（后 → 前）；移动中的建筑跳过原位
     val selUid = store.selectedBuildingUid
     val moving = store.move
@@ -900,6 +911,38 @@ private fun DrawScope.drawScene(store: GameStore, tm: TextMeasurer, context: Con
                 drawables.add((gx + gy) to {
                     with(com.shanhai.tribe.ui.defense.FestivalEnvironment) {
                         drawDecor(envCfg, idx, gx, gy, envPhase.decor, envElapsed, context)
+                    }
+                })
+            }
+    }
+    // S19 村民：平时游走（无征兆也存在），中元征兆中回头/突变/惊逃
+    for (vi in 0 until com.shanhai.tribe.ui.defense.ZhongyuanMapEvent.VILLAGER_COUNT) {
+        val vs = com.shanhai.tribe.ui.defense.ZhongyuanMapEvent.villager(
+            vi, ambientSec, if (envCfg != null) envElapsed else null
+        )
+        drawables.add(vs.depth.roundToInt() to {
+            with(com.shanhai.tribe.ui.defense.ZhongyuanMapEvent) {
+                drawVillager(vs, if (envCfg != null) envElapsed else ambientSec, context)
+            }
+        })
+    }
+    if (envCfg != null) {
+        // 鬼影实体三来源（钻地/飞入/突变），深度进同一排序
+        com.shanhai.tribe.ui.defense.ZhongyuanMapEvent.ghostsAt(envElapsed, ambientSec)
+            .forEach { g ->
+                drawables.add(g.depth.roundToInt() to {
+                    with(com.shanhai.tribe.ui.defense.ZhongyuanMapEvent) {
+                        drawGhost(g, envElapsed, context)
+                    }
+                })
+            }
+        // 锚点鬼火/纸钱：从锚点冒出，按锚点深度排序
+        com.shanhai.tribe.ui.defense.ZhongyuanMapEvent
+            .anchoredParticles(mapAnchors, envElapsed)
+            .forEach { p ->
+                drawables.add(p.anchor.depth.roundToInt() to {
+                    with(com.shanhai.tribe.ui.defense.ZhongyuanMapEvent) {
+                        drawAnchoredParticle(envCfg, p, envElapsed, context)
                     }
                 })
             }

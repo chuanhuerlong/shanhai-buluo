@@ -14,8 +14,8 @@ android {
         applicationId = "com.shanhai.tribe"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.0.4"
+        versionCode = 6
+        versionName = "1.0.5"
     }
 
     // 测试版与正式版并存：test flavor 包名加 .test 后缀、独立存档，

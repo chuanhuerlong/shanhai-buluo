@@ -16,19 +16,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import com.shanhai.tribe.core.config.DefenseConfig
-import com.shanhai.tribe.ui.ArtAssets
 import com.shanhai.tribe.ui.GameStore
-import com.shanhai.tribe.ui.animation.ParticleSystem
-import kotlin.random.Random
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -113,104 +105,16 @@ private fun ZhongyuanTransitionOverlay(cfg: FestivalEnvConfig, videoPath: String
     }
 }
 
-private class PaperP(var x: Float, var y: Float, val vy: Float, val phase: Float,
-                     val size: Float, val spin: Float)
-
+/**
+ * S19：屏幕层只保留色调/水墨雾（全局氛围）；鬼火/纸钱改由地图锚点
+ * 发射（ZhongyuanMapEvent 世界坐标，进 Y 排序），不再屏幕随机生成。
+ */
 @Composable
 private fun FestivalEnvOverlay(cfg: FestivalEnvConfig, elapsedSec: Float) {
     val context = LocalContext.current
-    val particles = remember(cfg.festivalId) { ParticleSystem(cfg.particleCap) }
-    val papers = remember(cfg.festivalId) { mutableListOf<PaperP>() }
-    var lastElapsed by remember(cfg.festivalId) { mutableStateOf(elapsedSec) }
-    var spawnAcc by remember(cfg.festivalId) { mutableStateOf(0f) }
-    var paperAcc by remember(cfg.festivalId) { mutableStateOf(0f) }
     val phase = FestivalEnvironment.phase(elapsedSec)
     Canvas(Modifier.fillMaxSize()) {
-        val dt = (elapsedSec - lastElapsed).coerceIn(0f, 0.05f)
-        lastElapsed = elapsedSec
-        // 目标同屏数 → 出生率（平均寿命约 3.2 秒）
-        val target = phase.particle * cfg.particleCap
-        spawnAcc += dt * target / 3.2f
-        val rnd = Random(1234567 + (elapsedSec * 60).toInt())
-        while (spawnAcc >= 1f) {
-            spawnAcc -= 1f
-            if (particles.active.size < cfg.particleCap) {
-                // 分层：60% 远层（小、慢、偏上）、40% 近层（大、快、偏下）
-                val far = rnd.nextFloat() < 0.6f
-                particles.burst(
-                    x = rnd.nextFloat() * size.width,
-                    y = size.height * (if (far) 0.35f + rnd.nextFloat() * 0.5f
-                                       else 0.6f + rnd.nextFloat() * 0.4f),
-                    count = 1, color = cfg.particleColor,
-                    speed = if (far) 16f else 34f, lifeSec = 3.2f,
-                    size = if (far) 3.0f else 5.5f,
-                    gravity = if (far) -20f else -42f, random = rnd
-                )
-            }
-        }
-        particles.update(dt)
-        // 纸钱飘落：decor 阶段后增密（目标同屏 8→52），自上而下摇曳旋转
-        val paperTarget = 6f + 46f * phase.decor
-        paperAcc += dt * paperTarget / 6f
-        while (paperAcc >= 1f) {
-            paperAcc -= 1f
-            if (papers.size < 60) {
-                papers.add(PaperP(
-                    x = rnd.nextFloat() * size.width, y = -30f,
-                    vy = 34f + rnd.nextFloat() * 38f,
-                    phase = rnd.nextFloat() * 6.28f,
-                    size = 20f + rnd.nextFloat() * 22f,
-                    spin = (rnd.nextFloat() - 0.5f) * 90f
-                ))
-            }
-        }
-        val pit = papers.iterator()
-        while (pit.hasNext()) {
-            val pp = pit.next()
-            pp.y += pp.vy * dt
-            pp.x += 26f * sin(elapsedSec * 1.6f + pp.phase) * dt
-            if (pp.y > size.height + 40f) pit.remove()
-        }
         with(FestivalEnvironment) { drawScreenOverlay(cfg, phase, elapsedSec, context) }
-        // 鬼火：外晕 + 火焰泪滴 + 白芯（数量受池上限约束）
-        for (p in particles.active) {
-            val wob = 14f * sin(elapsedSec * 2.1f + p.y * 0.02f)
-            val cx = p.x + wob
-            val flick = 0.85f + 0.15f * sin(elapsedSec * 9f + p.x * 0.05f)
-            drawCircle(p.color.copy(alpha = p.alpha * 0.14f), radius = p.size * 3.4f * flick,
-                center = Offset(cx, p.y))
-            val fh = p.size * 3.0f * flick
-            val flame = Path().apply {
-                moveTo(cx, p.y - fh)
-                quadraticBezierTo(cx + p.size * 1.1f, p.y - fh * 0.25f, cx + p.size * 0.55f, p.y + p.size * 0.5f)
-                quadraticBezierTo(cx, p.y + p.size * 0.9f, cx - p.size * 0.55f, p.y + p.size * 0.5f)
-                quadraticBezierTo(cx - p.size * 1.1f, p.y - fh * 0.25f, cx, p.y - fh)
-                close()
-            }
-            drawPath(flame, p.color.copy(alpha = p.alpha * 0.75f))
-            drawCircle(Color.White.copy(alpha = p.alpha * 0.9f), radius = p.size * 0.42f,
-                center = Offset(cx, p.y))
-        }
-        // 纸钱：素材单张（缺失回退淡黄小片），旋转+摇曳，近底渐隐
-        val sheet = ArtAssets.festival(context, FestivalEnvironment.ASSET_PAPER_SHEET)
-        for (pp in papers) {
-            val fade = (1f - (pp.y / size.height).coerceIn(0f, 1f) * 0.35f) *
-                (0.35f + 0.65f * phase.decor)
-            val sway = 18f * sin(elapsedSec * 1.9f + pp.phase)
-            rotate(degrees = pp.spin * sin(elapsedSec * 0.9f + pp.phase) + sway * 0.4f,
-                pivot = Offset(pp.x, pp.y)) {
-                if (sheet != null) {
-                    drawImage(sheet,
-                        dstOffset = IntOffset((pp.x - pp.size / 2f).toInt(), (pp.y - pp.size / 2f).toInt()),
-                        dstSize = IntSize(pp.size.toInt(), pp.size.toInt()),
-                        alpha = 0.92f * fade, filterQuality = FilterQuality.Medium)
-                } else {
-                    drawRect(Color(0xFFE8D9A8).copy(alpha = 0.9f * fade),
-                        topLeft = Offset(pp.x - pp.size / 2f, pp.y - pp.size * 0.32f),
-                        size = Size(pp.size, pp.size * 0.64f))
-                }
-            }
-        }
     }
 }
 
