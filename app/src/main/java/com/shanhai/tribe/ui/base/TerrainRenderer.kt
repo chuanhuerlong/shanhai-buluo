@@ -77,8 +77,15 @@ object TerrainRenderer {
     private const val HD_FULL = 3.0f
     private const val HD_MAX_ALPHA = 215
 
-    /** 后层：整张世界底图 + 高倍率菱形内高清棋盘格草地（建筑/单位之前） */
-    fun DrawScope.drawTerrainBack(context: Context, spec: Spec, visible: Rect, zoom: Float) {
+    /**
+     * 后层：整张世界底图 + 高倍率菱形内高清棋盘格草地（建筑/单位之前）。
+     * S21 hellAlpha>0 时叠加「刀山火海/森罗地狱」地狱底图（与世界底图
+     * 同画布同标定，菱形焦黑、山变刀山、海变火海），随征兆溶解渐入、
+     * 防守全程保持、成功后渐退；高清草地同步黑化为焦土棋盘格。
+     */
+    fun DrawScope.drawTerrainBack(
+        context: Context, spec: Spec, visible: Rect, zoom: Float, hellAlpha: Float = 0f
+    ) {
         val plate = spec.plateRect
         // 底图外兜底：深绿填满可见区（正常钳制下不应露出）
         drawRect(
@@ -95,7 +102,27 @@ object TerrainRenderer {
                 filterQuality = FilterQuality.High
             )
         }
-        if (zoom > HD_FADE_IN) drawHdGrass(spec, visible, zoom)
+        if (hellAlpha > 0.01f) {
+            val hell = ArtAssets.festival(context, "zhongyuan_hell_plate")
+            if (hell != null) {
+                drawImage(
+                    hell,
+                    dstOffset = IntOffset(plate.left.roundToInt(), plate.top.roundToInt()),
+                    dstSize = IntSize(plate.width.roundToInt(), plate.height.roundToInt()),
+                    alpha = hellAlpha.coerceIn(0f, 1f),
+                    filterQuality = FilterQuality.High
+                )
+            } else {
+                // 素材缺失兜底：血色暗幕压暗山海（不硬切，alpha 渐进）
+                drawRect(
+                    color = androidx.compose.ui.graphics.Color(0xFF2A0605)
+                        .copy(alpha = 0.72f * hellAlpha),
+                    topLeft = androidx.compose.ui.geometry.Offset(visible.left, visible.top),
+                    size = androidx.compose.ui.geometry.Size(visible.width, visible.height)
+                )
+            }
+        }
+        if (zoom > HD_FADE_IN) drawHdGrass(spec, visible, zoom, hellAlpha)
     }
 
     /** 前层：底图南侧林带已在底图内，无需前景遮边层（保留入口兼容三画面） */
@@ -107,7 +134,7 @@ object TerrainRenderer {
      * 菱形内高清棋盘格草地：随 zoom 淡入，边缘 2 格羽化（逐格 alpha 递减），
      * 颜色取底图草地明暗两档，放大时替代发糊的底图草地。
      */
-    private fun DrawScope.drawHdGrass(spec: Spec, visible: Rect, zoom: Float) {
+    private fun DrawScope.drawHdGrass(spec: Spec, visible: Rect, zoom: Float, hellAlpha: Float = 0f) {
         val t = ((zoom - HD_FADE_IN) / (HD_FULL - HD_FADE_IN)).coerceIn(0f, 1f)
         val baseAlpha = (HD_MAX_ALPHA * t).roundToInt()
         if (baseAlpha <= 0) return
@@ -126,8 +153,22 @@ object TerrainRenderer {
         clip.lineTo(left.first, left.second)
         clip.close()
         cv.clipPath(clip)
-        val light = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF93D354.toInt() }
-        val dark = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF7FC244.toInt() }
+        // S21：暗黑期草地黑化为焦土（绿→焦黑褐，随 hellAlpha 插值不跳变）
+        fun lerpColor(a: Int, b: Int, t: Float): Int {
+            fun ch(c: Int, sh: Int) = (c shr sh) and 0xFF
+            var out = 0xFF shl 24
+            for (sh in listOf(16, 8, 0)) {
+                out = out or ((ch(a, sh) + (ch(b, sh) - ch(a, sh)) * t).toInt() shl sh)
+            }
+            return out
+        }
+        val hk = hellAlpha.coerceIn(0f, 1f)
+        val light = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = lerpColor(0xFF93D354.toInt(), 0xFF4A3A30.toInt(), hk)
+        }
+        val dark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = lerpColor(0xFF7FC244.toInt(), 0xFF382A24.toInt(), hk)
+        }
         val path = AndroidPath()
         // 视口内格范围（世界矩形四角逆变换）
         fun worldToGrid(wx: Float, wy: Float): Pair<Float, Float> {

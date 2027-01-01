@@ -3,6 +3,7 @@ package com.shanhai.tribe
 import com.shanhai.tribe.core.config.DefenseConfig
 import com.shanhai.tribe.core.engine.DefenseClock
 import com.shanhai.tribe.ui.defense.FestivalEnvironment
+import com.shanhai.tribe.ui.defense.ZhongyuanMapEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -118,7 +119,7 @@ class FestivalEnvironmentTest {
 
     /** S16 素材清单：8 件分层素材齐全且命名唯一（文件存在性由构建/验收核对） */
     @Test fun s16AssetManifestComplete() {
-        assertEquals(34, FestivalEnvironment.ALL_ASSETS.size) // 8 分层素材 + 16 视频远景帧 + 10 扑镜帧
+        assertEquals(35, FestivalEnvironment.ALL_ASSETS.size) // 9 分层素材（含S21地狱底图） + 16 视频远景帧 + 10 扑镜帧
         assertEquals(FestivalEnvironment.ALL_ASSETS.size,
             FestivalEnvironment.ALL_ASSETS.toSet().size)
         for (name in listOf("zhongyuan_backdrop", "zhongyuan_ground", "zhongyuan_fog",
@@ -216,5 +217,85 @@ class FestivalEnvironmentTest {
         assertEquals(1f, FestivalEnvironment.transition(9f).pushZoom, 0.001f)
         assertTrue(FestivalEnvironment.transition(12.5f).pushZoom in 1.03f..1.05f)
         assertEquals(1f, FestivalEnvironment.transition(15f).pushZoom, 0.001f)
+    }
+
+    // ---------------- S21 边界钳制 / 刀山火海 / 防守全程暗黑 ----------------
+
+    @Test fun s21EntitiesClampedInsideDiamond() {
+        // 全时序扫描：鬼影/村民/锚点粒子/锚点恒在菱形安全区内，不穿背景
+        val anchors = ZhongyuanMapEvent.anchors(
+            listOf(28 to 28, 20 to 24, 36 to 32, 24 to 36, 40 to 20, 16 to 40, 44 to 44, 8 to 8)
+        )
+        for (a in anchors) assertTrue("anchor $a",
+            ZhongyuanMapEvent.insideDiamond(a.gx, a.gy))
+        var t = 0f
+        while (t <= 15f) {
+            for (g in ZhongyuanMapEvent.ghostsAt(t, 1000f)) {
+                assertTrue("ghost t=$t ${g.gx},${g.gy}",
+                    ZhongyuanMapEvent.insideDiamond(g.gx, g.gy))
+            }
+            for (vi in 0 until ZhongyuanMapEvent.VILLAGER_COUNT) {
+                val v = ZhongyuanMapEvent.villager(vi, 1000f, t)
+                assertTrue("villager t=$t", ZhongyuanMapEvent.insideDiamond(v.gx, v.gy))
+                val amb = ZhongyuanMapEvent.villager(vi, 1000f + t * 7f, null)
+                assertTrue("villagerAmbient", ZhongyuanMapEvent.insideDiamond(amb.gx, amb.gy))
+            }
+            for (pt in ZhongyuanMapEvent.anchoredParticles(anchors, t)) {
+                assertTrue("particle t=$t ${pt.gx},${pt.gy}",
+                    ZhongyuanMapEvent.insideDiamond(pt.gx, pt.gy))
+            }
+            t += 0.25f
+        }
+        // 边缘飞入自菱形边缘进入：出生点贴边（距边 <=1 格内侧）
+        val edge = ZhongyuanMapEvent.SPAWNS.filter {
+            it.source == ZhongyuanMapEvent.GhostSource.EDGE
+        }
+        assertEquals(3, edge.size)
+        for (e in edge) {
+            assertTrue("edge spawn $e", ZhongyuanMapEvent.insideDiamond(e.gx, e.gy))
+            assertTrue("edge贴边 $e",
+                e.gx <= ZhongyuanMapEvent.BOUND_MIN + 0.01f ||
+                e.gy <= ZhongyuanMapEvent.BOUND_MIN + 0.01f ||
+                e.gx >= ZhongyuanMapEvent.BOUND_MAX - 0.01f ||
+                e.gy >= ZhongyuanMapEvent.BOUND_MAX - 0.01f)
+        }
+        // clamp 纯函数极值
+        val (cx, cy) = ZhongyuanMapEvent.clampToDiamond(-50f, 200f)
+        assertTrue(ZhongyuanMapEvent.insideDiamond(cx, cy))
+    }
+
+    @Test fun s21HellAlphaOmenDefenseRetreat() {
+        val omen = FestivalEnvironment.DarkStage.OMEN
+        val def = FestivalEnvironment.DarkStage.DEFENSE
+        val ret = FestivalEnvironment.DarkStage.RETREAT
+        // 征兆渐进黑化不硬切：0 起、单调、11 秒全黑保持到开打
+        assertEquals(0f, FestivalEnvironment.hellAlpha(omen, 0f), 0.001f)
+        assertEquals(0f, FestivalEnvironment.hellAlpha(omen, 2f), 0.001f)
+        var prev = 0f; var t = 2f
+        while (t <= 15f) {
+            val a = FestivalEnvironment.hellAlpha(omen, t)
+            assertTrue("hell monotonic t=$t", a >= prev - 0.001f)
+            assertTrue("hell no hard cut t=$t", a - prev < 0.08f)
+            prev = a; t += 0.25f
+        }
+        assertEquals(1f, FestivalEnvironment.hellAlpha(omen, 15f), 0.001f)
+        // 防守全程恒全黑（任意时长不消退）
+        for (dt in listOf(0f, 30f, 120f, 600f)) {
+            assertEquals(1f, FestivalEnvironment.hellAlpha(def, dt), 0.001f)
+            val ph = FestivalEnvironment.darkPhase(def, dt)
+            assertTrue(ph.tone > 0.8f && ph.ground > 0.8f && ph.particle > 0.5f)
+        }
+        // 成功后渐退：4 秒溶解至 0，中途单调递减
+        assertEquals(1f, FestivalEnvironment.hellAlpha(ret, 0f), 0.001f)
+        assertTrue(FestivalEnvironment.hellAlpha(ret, 2f) in 0.3f..0.7f)
+        assertEquals(0f, FestivalEnvironment.hellAlpha(ret,
+            FestivalEnvironment.RETREAT_SEC), 0.001f)
+        assertEquals(0f, FestivalEnvironment.darkPhase(ret,
+            FestivalEnvironment.RETREAT_SEC).tone, 0.001f)
+        assertEquals(0f, FestivalEnvironment.hellAlpha(
+            FestivalEnvironment.DarkStage.NONE, 10f), 0.001f)
+        // 地狱底图素材已注册清单
+        assertTrue(FestivalEnvironment.ALL_ASSETS.contains(
+            FestivalEnvironment.ASSET_HELL_PLATE))
     }
 }

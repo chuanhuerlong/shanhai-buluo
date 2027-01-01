@@ -34,6 +34,9 @@ import kotlin.math.sin
  * 符文脉冲、镜头轻震）→T-1.5~0 黑雾稍退、鬼影散入基地周围→自动开打。
  * 素材：生成图抠图 assets/art/festival/ghost_*.webp、villager_*.webp，
  * 缺失回退程序化幽影/村民色块。
+ * S21 效果边界：全部实体/粒子位置经 [clampToDiamond] 钳制在基地菱形
+ * 内（边缘飞入自菱形边缘进入、路径/散场不越界），不穿到背景山海去；
+ * 背景本身另行黑化为刀山火海（FestivalEnvironment.hellAlpha）。
  */
 object ZhongyuanMapEvent {
 
@@ -52,6 +55,37 @@ object ZhongyuanMapEvent {
         val t = ((x - a) / (b - a)).coerceIn(0f, 1f)
         return t * t * (3f - 2f * t)
     }
+
+
+    // ---------------- S21 效果边界：钳制在基地菱形内 ----------------
+
+    /** 菱形内安全边距（格）：实体脚底距菱形四边至少 3 格 */
+    const val BOUND_MIN = 3f
+    const val BOUND_MAX = 56f
+    /** 深度（gx+gy）下限：北侧留足精灵高度，鬼影头顶不探出菱形北边 */
+    const val BOUND_DEPTH_MIN = 14f
+    const val BOUND_DEPTH_MAX = 104f
+
+    /**
+     * 位置钳制进基地菱形（纯函数）：gx/gy 各钳 [BOUND_MIN, BOUND_MAX]，
+     * 再钳深度和——动画只在菱形场景内活动，绝不穿到背景山海。
+     */
+    fun clampToDiamond(gx: Float, gy: Float): Pair<Float, Float> {
+        var x = gx.coerceIn(BOUND_MIN, BOUND_MAX)
+        var y = gy.coerceIn(BOUND_MIN, BOUND_MAX)
+        val sum = x + y
+        if (sum < BOUND_DEPTH_MIN) {
+            val d = (BOUND_DEPTH_MIN - sum) / 2f; x += d; y += d
+        } else if (sum > BOUND_DEPTH_MAX) {
+            val d = (sum - BOUND_DEPTH_MAX) / 2f; x -= d; y -= d
+        }
+        return x.coerceIn(BOUND_MIN, BOUND_MAX) to y.coerceIn(BOUND_MIN, BOUND_MAX)
+    }
+
+    /** 位置是否在菱形安全区内（单测断言用） */
+    fun insideDiamond(gx: Float, gy: Float): Boolean =
+        gx in BOUND_MIN..BOUND_MAX && gy in BOUND_MIN..BOUND_MAX &&
+            (gx + gy) in BOUND_DEPTH_MIN..BOUND_DEPTH_MAX
 
     // ---------------- 地图锚点：特效的来处 ----------------
 
@@ -99,11 +133,14 @@ object ZhongyuanMapEvent {
             .forEachIndexed { i, (gx, gy) ->
                 out += Anchor(
                     AnchorType.BUILDING_SHADOW,
-                    (gx - 1).coerceAtLeast(1).toFloat(), (gy - 1).coerceAtLeast(1).toFloat(),
+                    (gx - 1).toFloat(), (gy - 1).toFloat(),
                     3.6f + i * 0.7f, 100 + i
                 )
             }
-        return out
+        // S21：锚点全部钳制在菱形内，特效来处不越界
+        return out.map { a ->
+            val (cx, cy) = clampToDiamond(a.gx, a.gy); a.copy(gx = cx, gy = cy)
+        }
     }
 
     /** 锚点强度 0..1：激活后 1.6 秒爬升，高潮全开，散场（13.5s 后）稍退不消失 */
@@ -155,7 +192,8 @@ object ZhongyuanMapEvent {
         if (omenElapsed == null) {
             val (gx, gy) = villagerAmbientPos(index, ambientSec)
             val (nx, _) = villagerAmbientPos(index, ambientSec + 0.5f)
-            return VillagerState(index, gx, gy, nx < gx, true, 0f, 0f, 1f)
+            val (cx, cy) = clampToDiamond(gx, gy)
+            return VillagerState(index, cx, cy, nx < gx, true, 0f, 0f, 1f)
         }
         val t = omenElapsed
         val (fx, fy) = villagerAmbientPos(index, ambientSec - t)
@@ -171,7 +209,8 @@ object ZhongyuanMapEvent {
             gy = fy + (29.5f - fy) * flee * 0.55f
         }
         val alpha = 1f - transform // S20 无视频段，村民不退场（突变者已转鬼、惊逃者躲大殿）
-        return VillagerState(index, gx, gy, fx > 29.5f, false, transform, alert, alpha)
+        val (cx, cy) = clampToDiamond(gx, gy)
+        return VillagerState(index, cx, cy, fx > 29.5f, false, transform, alert, alpha)
     }
 
     // ---------------- 鬼影实体：三来源 ----------------
@@ -196,17 +235,17 @@ object ZhongyuanMapEvent {
         GhostSpawn(GhostSource.GROUND, 4.4f, 27f, 40f, wanderDx = 2f, wanderDy = -3f, seed = 3),
         GhostSpawn(GhostSource.MUTANT, TRANSFORM_AT[0], 0f, 0f, villagerIndex = 0,
             wanderDx = -2f, wanderDy = 3f, seed = 4),
-        GhostSpawn(GhostSource.EDGE, 6.4f, 8f, 12f, wanderDx = 14f, wanderDy = 10f, seed = 5),
+        GhostSpawn(GhostSource.EDGE, 6.4f, 3f, 24f, wanderDx = 16f, wanderDy = 5f, seed = 5), // S21 自菱形西边缘飞入,
         GhostSpawn(GhostSource.GROUND, 7.0f, 38f, 26f, wanderDx = -4f, wanderDy = 1f, seed = 6),
         GhostSpawn(GhostSource.MUTANT, TRANSFORM_AT[1], 0f, 0f, villagerIndex = 1,
             wanderDx = 3f, wanderDy = 2f, seed = 7),
-        GhostSpawn(GhostSource.EDGE, 8.4f, 52f, 10f, wanderDx = -13f, wanderDy = 11f, seed = 8),
+        GhostSpawn(GhostSource.EDGE, 8.4f, 24f, 3f, wanderDx = 5f, wanderDy = 16f, seed = 8), // S21 自菱形北边缘飞入,
         GhostSpawn(GhostSource.GROUND, 9.0f, 15f, 30f, wanderDx = 4f, wanderDy = -1f, seed = 9),
         GhostSpawn(GhostSource.MUTANT, TRANSFORM_AT[2], 0f, 0f, villagerIndex = 2,
             wanderDx = -3f, wanderDy = -2f, seed = 10),
         // S20 高潮补强：无视频段，11–12.2s 再钻出/飞入 4 只凑满百鬼围城
         GhostSpawn(GhostSource.GROUND, 10.4f, 34f, 19f, wanderDx = -2f, wanderDy = 4f, seed = 11),
-        GhostSpawn(GhostSource.EDGE, 11.0f, 10f, 48f, wanderDx = 12f, wanderDy = -9f, seed = 12),
+        GhostSpawn(GhostSource.EDGE, 11.0f, 56f, 34f, wanderDx = -16f, wanderDy = -4f, seed = 12), // S21 自菱形东边缘飞入,
         GhostSpawn(GhostSource.GROUND, 11.6f, 44f, 38f, wanderDx = -5f, wanderDy = -3f, seed = 13),
         GhostSpawn(GhostSource.GROUND, 12.2f, 18f, 20f, wanderDx = 5f, wanderDy = 4f, seed = 14)
     )
@@ -263,8 +302,10 @@ object ZhongyuanMapEvent {
             GhostSource.GROUND -> 0.35f * emerge + 0.12f * sin(age * 1.3f + spawn.seed)
             GhostSource.MUTANT -> 0.5f * emerge + 0.15f * sin(age * 1.5f + spawn.seed)
         }
+        // S21：游荡/围城/散场全程钳制菱形内，不穿背景
+        val (cgx, cgy) = clampToDiamond(gx, gy)
         return GhostState(
-            spawn, gx, gy, emerge,
+            spawn, cgx, cgy, emerge,
             alpha = emerge * fadeOut * 0.94f,
             facingLeft = spawn.wanderDx < 0,
             lift = lift
@@ -308,8 +349,9 @@ object ZhongyuanMapEvent {
                 val gy = a.gy + drift * 0.45f + if (kind == 1) cyc * 3.0f else 0f
                 val lift = if (kind == 1) cyc * 2.6f else cyc * 1.7f
                 val env = sin(PI.toFloat() * cyc.coerceIn(0f, 1f))
+                val (pgx, pgy) = clampToDiamond(gx, gy) // S21 粒子不越菱形
                 out += AnchoredParticle(
-                    a, gx, gy, lift,
+                    a, pgx, pgy, lift,
                     alpha = inten * env * if (kind == 1) 0.9f else 0.95f,
                     size = if (kind == 1) 0.55f + cyc * 1.15f else 0.5f + 0.5f * env,
                     kind = kind

@@ -37,6 +37,22 @@ import kotlin.math.sin
  */
 @Composable
 fun OmenOverlay(store: GameStore) {
+    // S21：防守全程/成功渐退期屏幕氛围层（色调+水墨雾保持暗黑）
+    if (store.finalOmenInst == null && store.zhongyuanDark != 0) {
+        store.frame
+        val stage = if (store.zhongyuanDark == 2)
+            FestivalEnvironment.DarkStage.RETREAT
+        else FestivalEnvironment.DarkStage.DEFENSE
+        val t = if (stage == FestivalEnvironment.DarkStage.RETREAT)
+            store.zhongyuanRetreatSec else 12f
+        val cfg = FestivalEnvironment.ZHONGYUAN
+        val phase = FestivalEnvironment.darkPhase(stage, t)
+        val context = LocalContext.current
+        Canvas(Modifier.fillMaxSize()) {
+            with(FestivalEnvironment) { drawScreenOverlay(cfg, phase, 12f + t, context) }
+        }
+        return
+    }
     val inst = store.finalOmenInst ?: return
     store.frame // 逐帧重组驱动时序判定
     val elapsedMs = DefenseConfig.FINAL_OMEN_MS - (store.finalOmenLeftSec * 1000f).toLong()

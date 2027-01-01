@@ -288,10 +288,60 @@ private fun DefenseCanvas(
         val cam = Camera(camZoom, camPan)
         val visible = vp.visibleDesignRect(GameConfig.BASE_W, GameConfig.BASE_H, cam, size.width, size.height)
         withWorldCamera(vp, GameConfig.BASE_W, GameConfig.BASE_H, cam) {
-            // 与基地页同一片桃花谷地形（无背景层）
-            with(TerrainRenderer) { drawTerrainBack(context, TerrainRenderer.BASE, visible, camZoom) }
+            // S21：中元防守全程暗黑——背景刀山火海保持，成功后渐退恢复
+            val darkStage = when (store.zhongyuanDark) {
+                1 -> FestivalEnvironment.DarkStage.DEFENSE
+                2 -> FestivalEnvironment.DarkStage.RETREAT
+                else -> FestivalEnvironment.DarkStage.NONE
+            }
+            val darkT = if (darkStage == FestivalEnvironment.DarkStage.RETREAT)
+                store.zhongyuanRetreatSec else engine.elapsed
+            val hellAlpha = FestivalEnvironment.hellAlpha(darkStage, darkT)
+            val darkPhase = FestivalEnvironment.darkPhase(darkStage, darkT)
+            val darkCfg = FestivalEnvironment.ZHONGYUAN
+            with(TerrainRenderer) {
+                drawTerrainBack(context, TerrainRenderer.BASE, visible, camZoom, hellAlpha)
+            }
+            val darkAnchors = if (darkStage != FestivalEnvironment.DarkStage.NONE)
+                ZhongyuanMapEvent.anchors(
+                    engine.buildings.filter { !it.dead }.map { it.gx to it.gy }
+                ) else emptyList()
+            if (darkStage != FestivalEnvironment.DarkStage.NONE) {
+                with(FestivalEnvironment) {
+                    drawGround(darkCfg, darkPhase.ground, 12f + engine.elapsed,
+                        visible, pulse = 0f, quakeWave = 0f, context = context)
+                }
+                with(ZhongyuanMapEvent) {
+                    // 锚点地面层残留（elapsed 固定高潮段，强度随渐退缩放）
+                    drawAnchorGround(darkCfg, darkAnchors, 12f + engine.elapsed)
+                }
+            }
             // 建筑与单位按 gx+gy 排序绘制（等距遮挡）
             val drawables = mutableListOf<Pair<Float, () -> Unit>>()
+            if (darkStage != FestivalEnvironment.DarkStage.NONE &&
+                darkPhase.decor > 0.01f) {
+                FestivalEnvironment.DECOR_CELLS.forEachIndexed { idx, (gx, gy) ->
+                    drawables.add((gx + gy).toFloat() to {
+                        with(FestivalEnvironment) {
+                            drawDecor(darkCfg, idx, gx, gy, darkPhase.decor,
+                                12f + engine.elapsed, context)
+                        }
+                    })
+                }
+                // 鬼火锚点残留：防守全程从锚点冒出（钳制菱形内）
+                ZhongyuanMapEvent.anchoredParticles(darkAnchors, 12f + engine.elapsed)
+                    .forEach { pt ->
+                        val pp = pt.copy(alpha = pt.alpha *
+                            (if (darkStage == FestivalEnvironment.DarkStage.RETREAT)
+                                hellAlpha else 1f))
+                        drawables.add(pp.anchor.depth to {
+                            with(ZhongyuanMapEvent) {
+                                drawAnchoredParticle(darkCfg, pp,
+                                    12f + engine.elapsed, context)
+                            }
+                        })
+                    }
+            }
             for (b in engine.buildings) {
                 drawables.add((b.gx + b.gy).toFloat() to { drawDefenseBuilding(engine, b, context) })
             }

@@ -78,6 +78,12 @@ class GameStore(private val context: Context) {
         private set
     /** 最终征兆剩余秒数（15→0，逐帧递减，overlay 按此判地震/视频段） */
     var finalOmenLeftSec by mutableStateOf(0f)
+    /**
+     * S21 中元暗黑持续：0 无 / 1 征兆+防守全程保持（刀山火海）/
+     * 2 防守成功后渐退。失败不退、重开新局清零（现有流程）。
+     */
+    var zhongyuanDark by mutableStateOf(0)
+    var zhongyuanRetreatSec by mutableStateOf(0f)
         private set
     /** 是否在前台（Activity onResume/onPause 驱动）；前台才累加在线时长 */
     private var foreground = false
@@ -224,6 +230,10 @@ class GameStore(private val context: Context) {
         ) goto(Screen.BASE)
         finalOmenInst = inst
         finalOmenLeftSec = DefenseConfig.FINAL_OMEN_MS / 1000f
+        // S21：中元征兆起背景黑化刀山火海，防守全程保持至成功后渐退
+        if (com.shanhai.tribe.ui.defense.FestivalEnvironment.configFor(inst.festival.id) != null) {
+            zhongyuanDark = 1; zhongyuanRetreatSec = 0f
+        }
         showToast(if (com.shanhai.tribe.ui.defense.FestivalEnvironment.configFor(inst.festival.id) != null) "${inst.festival.name}兽潮将至 · 鬼门将开" else "${inst.festival.name}兽潮将至！")
         Audio.manager.play(SoundId.CLICK)
     }
@@ -231,6 +241,14 @@ class GameStore(private val context: Context) {
     /** 每帧调用：战斗模拟 + 经济推进 + 定时存档 */
     fun frameTick(dtSec: Float) {
         frame += 1
+        // S21：防守成功后暗黑渐退（基地/防守结算画面同步溶解回正常山海）
+        if (zhongyuanDark == 2) {
+            zhongyuanRetreatSec += dtSec.coerceAtMost(0.1f)
+            if (zhongyuanRetreatSec >=
+                com.shanhai.tribe.ui.defense.FestivalEnvironment.RETREAT_SEC) {
+                zhongyuanDark = 0; zhongyuanRetreatSec = 0f
+            }
+        }
         // 最终征兆 15 秒（地震 2 秒 → 正常画面 → 过场视频）结束后自动开打，不得秒开
         finalOmenInst?.let { inst ->
             finalOmenLeftSec -= dtSec.coerceAtMost(0.1f) // 卡顿/切后台不跳过征兆
@@ -256,6 +274,8 @@ class GameStore(private val context: Context) {
                 // 大殿倒不在此清标记——重开新局落盘时才清除，结算画面退出仍判负。
                 DefenseFlow.applyVictory(state, r, activeDefenseKey)
                 saveNow()
+                // S21：防守成功（守住/大殿未毁）后暗黑才渐退；大殿倒不退走重开
+                if (zhongyuanDark == 1) { zhongyuanDark = 2; zhongyuanRetreatSec = 0f }
             }
         }
         if (now - lastEco >= 250) {
@@ -417,6 +437,7 @@ class GameStore(private val context: Context) {
         defenseSettled = false
         activeDefenseKey = 0
         finalOmenInst = null
+        zhongyuanDark = 0; zhongyuanRetreatSec = 0f // S21 重开新局恢复正常山海
         lastOnlineElapsedMs = SystemClock.elapsedRealtime()
         place = null
         move = null

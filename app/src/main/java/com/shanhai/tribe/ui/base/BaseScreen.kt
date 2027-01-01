@@ -852,16 +852,55 @@ private fun DrawScope.drawScene(store: GameStore, tm: TextMeasurer, context: Con
     store.frame
     val now = System.currentTimeMillis()
     // 桃花谷地形后层：地面+后排密林（建筑之前）
-    with(TerrainRenderer) { drawTerrainBack(context, TerrainRenderer.BASE, visible, store.camZoom) }
+    // S21：背景山海黑化刀山火海（征兆渐入/成功后渐退，防守画面同口径）
+    val terrainHell = when {
+        store.finalOmenInst != null &&
+            com.shanhai.tribe.ui.defense.FestivalEnvironment.configFor(
+                store.finalOmenInst!!.festival.id) != null ->
+            com.shanhai.tribe.ui.defense.FestivalEnvironment.hellAlpha(
+                com.shanhai.tribe.ui.defense.FestivalEnvironment.DarkStage.OMEN,
+                (DefenseConfig.FINAL_OMEN_MS / 1000f - store.finalOmenLeftSec).coerceIn(0f, 15f))
+        store.zhongyuanDark == 2 ->
+            com.shanhai.tribe.ui.defense.FestivalEnvironment.hellAlpha(
+                com.shanhai.tribe.ui.defense.FestivalEnvironment.DarkStage.RETREAT,
+                store.zhongyuanRetreatSec)
+        else -> 0f
+    }
+    with(TerrainRenderer) {
+        drawTerrainBack(context, TerrainRenderer.BASE, visible, store.camZoom, terrainHell)
+    }
     // S15 节日动态环境层（中元验证）：远景+地面符文在建筑之前（世界坐标），
     // 幽冥灯装饰进下方同一 Y 排序队列；屏幕色调/雾/粒子在 OmenOverlay。
-    val envCfg = store.finalOmenInst?.let {
+    val omenCfg = store.finalOmenInst?.let {
         com.shanhai.tribe.ui.defense.FestivalEnvironment.configFor(it.festival.id)
     }
-    val envElapsed = if (envCfg != null)
-        (DefenseConfig.FINAL_OMEN_MS / 1000f - store.finalOmenLeftSec).coerceIn(0f, 15f) else 0f
+    // S21 暗黑阶段：征兆渐入刀山火海；防守成功回基地后渐退恢复
+    val darkStage = when {
+        omenCfg != null -> com.shanhai.tribe.ui.defense.FestivalEnvironment.DarkStage.OMEN
+        store.zhongyuanDark == 2 -> com.shanhai.tribe.ui.defense.FestivalEnvironment.DarkStage.RETREAT
+        else -> com.shanhai.tribe.ui.defense.FestivalEnvironment.DarkStage.NONE
+    }
+    val envCfg = omenCfg ?: if (darkStage !=
+        com.shanhai.tribe.ui.defense.FestivalEnvironment.DarkStage.NONE)
+        com.shanhai.tribe.ui.defense.FestivalEnvironment.ZHONGYUAN else null
+    val envElapsed = when (darkStage) {
+        com.shanhai.tribe.ui.defense.FestivalEnvironment.DarkStage.OMEN ->
+            (DefenseConfig.FINAL_OMEN_MS / 1000f - store.finalOmenLeftSec).coerceIn(0f, 15f)
+        com.shanhai.tribe.ui.defense.FestivalEnvironment.DarkStage.RETREAT ->
+            12f + store.zhongyuanRetreatSec // 锚点鬼火残留随渐退消散
+        else -> 0f
+    }
     val envPhase = if (envCfg != null)
-        com.shanhai.tribe.ui.defense.FestivalEnvironment.phase(envElapsed) else null
+        com.shanhai.tribe.ui.defense.FestivalEnvironment.darkPhase(
+            darkStage,
+            if (darkStage == com.shanhai.tribe.ui.defense.FestivalEnvironment.DarkStage.RETREAT)
+                store.zhongyuanRetreatSec else envElapsed
+        ) else null
+    val hellAlpha = com.shanhai.tribe.ui.defense.FestivalEnvironment.hellAlpha(
+        darkStage,
+        if (darkStage == com.shanhai.tribe.ui.defense.FestivalEnvironment.DarkStage.RETREAT)
+            store.zhongyuanRetreatSec else envElapsed
+    )
     if (envCfg != null && envPhase != null) {
         with(com.shanhai.tribe.ui.defense.FestivalEnvironment) {
             drawBackdrop(envCfg, envPhase.backdrop, envElapsed, context, visible)
@@ -918,15 +957,20 @@ private fun DrawScope.drawScene(store: GameStore, tm: TextMeasurer, context: Con
     // S19 村民：平时游走（无征兆也存在），中元征兆中回头/突变/惊逃
     for (vi in 0 until com.shanhai.tribe.ui.defense.ZhongyuanMapEvent.VILLAGER_COUNT) {
         val vs = com.shanhai.tribe.ui.defense.ZhongyuanMapEvent.villager(
-            vi, ambientSec, if (envCfg != null) envElapsed else null
+            vi, ambientSec,
+            if (darkStage == com.shanhai.tribe.ui.defense.FestivalEnvironment.DarkStage.OMEN)
+                envElapsed else null
         )
         drawables.add(vs.depth.roundToInt() to {
             with(com.shanhai.tribe.ui.defense.ZhongyuanMapEvent) {
-                drawVillager(vs, if (envCfg != null) envElapsed else ambientSec, context)
+                drawVillager(vs, if (darkStage ==
+                    com.shanhai.tribe.ui.defense.FestivalEnvironment.DarkStage.OMEN)
+                    envElapsed else ambientSec, context)
             }
         })
     }
-    if (envCfg != null) {
+    if (envCfg != null &&
+        darkStage == com.shanhai.tribe.ui.defense.FestivalEnvironment.DarkStage.OMEN) {
         // 鬼影实体三来源（钻地/飞入/突变），深度进同一排序
         com.shanhai.tribe.ui.defense.ZhongyuanMapEvent.ghostsAt(envElapsed, ambientSec)
             .forEach { g ->
@@ -936,13 +980,18 @@ private fun DrawScope.drawScene(store: GameStore, tm: TextMeasurer, context: Con
                     }
                 })
             }
-        // 锚点鬼火/纸钱：从锚点冒出，按锚点深度排序
+    }
+    if (envCfg != null) {
+        // 锚点鬼火/纸钱：从锚点冒出，按锚点深度排序；渐退期随暗黑消散
         com.shanhai.tribe.ui.defense.ZhongyuanMapEvent
             .anchoredParticles(mapAnchors, envElapsed)
             .forEach { p ->
-                drawables.add(p.anchor.depth.roundToInt() to {
+                val pp = if (darkStage ==
+                    com.shanhai.tribe.ui.defense.FestivalEnvironment.DarkStage.RETREAT)
+                    p.copy(alpha = p.alpha * hellAlpha) else p
+                drawables.add(pp.anchor.depth.roundToInt() to {
                     with(com.shanhai.tribe.ui.defense.ZhongyuanMapEvent) {
-                        drawAnchoredParticle(envCfg, p, envElapsed, context)
+                        drawAnchoredParticle(envCfg, pp, envElapsed, context)
                     }
                 })
             }

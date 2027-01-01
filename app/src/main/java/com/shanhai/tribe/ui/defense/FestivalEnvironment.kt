@@ -48,6 +48,10 @@ import kotlin.math.sin
  * 不预加载、视频文件移出包；15 秒全程地图事件：地震村民回头→鬼影钻出
  * 锚点亮→突变飞入→百鬼围城逼近大殿（锚点/黑雾/纸钱峰值+符文脉冲+
  * 镜头轻震）→黑雾稍退、鬼影散入基地周围→自动开打，无吞屏硬切。
+ * S21（用户决定）：效果边界钳制在基地菱形内（鬼影/村民/锚点粒子不穿
+ * 背景，见 ZhongyuanMapEvent.clampToDiamond）；背景恢宏山海同步黑化为
+ * 「刀山火海」「森罗地狱」（生成地狱底图与世界底图同标定溶解叠加）；
+ * 整个防守过程保持暗黑风，防守成功后才渐退恢复，失败走重开流程。
  *
  * 扩展方式：[FestivalEnvConfig] 为统一配置，[REGISTRY] 注册 festivalId；
  * 本轮只注册中元，其余 8 节日暂保留原视频征兆不变。
@@ -161,6 +165,7 @@ object FestivalEnvironment {
     }
 
     // ---------------- S16 分层美术素材（assets/art/festival/<name>.webp） ----------------
+    const val ASSET_HELL_PLATE = "zhongyuan_hell_plate" // S21 刀山火海地狱底图（与世界底图同标定）
     const val ASSET_BACKDROP = "zhongyuan_backdrop"   // 鬼门牌坊+百鬼+血月+幽冥山影
     const val ASSET_GROUND = "zhongyuan_ground"       // 等距幽蓝符文/纸钱地面纹理
     const val ASSET_FOG = "zhongyuan_fog"             // 水墨黑雾（亮度转 alpha）
@@ -178,7 +183,7 @@ object FestivalEnvironment {
     val RUSH_ASSETS: List<String> = (0 until RUSH_FRAME_COUNT).map { rushAsset(it) }
 
     val ALL_ASSETS: List<String> = listOf(
-        ASSET_BACKDROP, ASSET_GROUND, ASSET_FOG, ASSET_PAPER_SHEET,
+        ASSET_HELL_PLATE, ASSET_BACKDROP, ASSET_GROUND, ASSET_FOG, ASSET_PAPER_SHEET,
         ASSET_DECOR_LANTERN, ASSET_DECOR_BRAZIER, ASSET_DECOR_STELE, ASSET_DECOR_PAPER
     ) + VID_ASSETS + RUSH_ASSETS
 
@@ -226,6 +231,44 @@ object FestivalEnvironment {
     fun climaxShake(elapsedSec: Float): Float {
         val t = elapsedSec.coerceIn(0f, 15f)
         return smoothstep(10.8f, 12f, t) * (1f - smoothstep(13.5f, 14.5f, t)) * 0.4f
+    }
+
+    // ---------------- S21 暗黑持续：征兆→防守全程，成功后渐退 ----------------
+
+    /** 暗黑阶段：无 / 征兆渐入 / 防守全程保持 / 成功后渐退恢复 */
+    enum class DarkStage { NONE, OMEN, DEFENSE, RETREAT }
+
+    /** 成功后渐退时长（秒）：刀山火海与基地暗色同步溶解回正常山海 */
+    const val RETREAT_SEC = 4f
+
+    /**
+     * 地狱底图（刀山火海）溶解强度 0..1（纯函数）：征兆期随异象 2–11 秒
+     * 渐进黑化（不硬切）、高潮全黑；防守全程恒 1 保持暗黑；成功后
+     * [RETREAT_SEC] 秒渐退至 0；失败不退（重开流程清状态）。
+     */
+    fun hellAlpha(stage: DarkStage, tSec: Float): Float = when (stage) {
+        DarkStage.NONE -> 0f
+        DarkStage.OMEN -> smoothstep(2f, 11f, tSec)
+        DarkStage.DEFENSE -> 1f
+        DarkStage.RETREAT -> 1f - smoothstep(0f, RETREAT_SEC, tSec)
+    }
+
+    /**
+     * 各阶段环境层强度：征兆用 [phase] 时序；防守全程保持高潮暗黑
+     * （色调/地面/雾/装饰/鬼火残留，不随时间消退）；渐退期整体等比
+     * 溶解至 0。纯函数可单测。
+     */
+    fun darkPhase(stage: DarkStage, tSec: Float): EnvPhase = when (stage) {
+        DarkStage.NONE -> EnvPhase(0f, 0f, 0f, 0f, 0f, 0f, 0f)
+        DarkStage.OMEN -> phase(tSec)
+        DarkStage.DEFENSE -> EnvPhase(
+            tone = 0.9f, ground = 0.85f, backdrop = 0f,
+            fog = 0.75f, decor = 0.85f, particle = 0.65f, pulse = 0f
+        )
+        DarkStage.RETREAT -> {
+            val k = hellAlpha(stage, tSec)
+            EnvPhase(0.9f * k, 0.85f * k, 0f, 0.75f * k, 0.85f * k, 0.65f * k, 0f)
+        }
     }
 
     /**
