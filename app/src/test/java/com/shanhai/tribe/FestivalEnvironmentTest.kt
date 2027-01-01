@@ -100,7 +100,7 @@ class FestivalEnvironmentTest {
 
     /** S16 素材清单：8 件分层素材齐全且命名唯一（文件存在性由构建/验收核对） */
     @Test fun s16AssetManifestComplete() {
-        assertEquals(8, FestivalEnvironment.ALL_ASSETS.size)
+        assertEquals(34, FestivalEnvironment.ALL_ASSETS.size) // 8 分层素材 + 16 视频远景帧 + 10 扑镜帧
         assertEquals(FestivalEnvironment.ALL_ASSETS.size,
             FestivalEnvironment.ALL_ASSETS.toSet().size)
         for (name in listOf("zhongyuan_backdrop", "zhongyuan_ground", "zhongyuan_fog",
@@ -131,6 +131,30 @@ class FestivalEnvironmentTest {
         assertTrue(bd.top < 120f) // 牌坊顶/血月完整入画
         // 鬼火上限加密但仍在过度绘制预算内
         assertTrue(FestivalEnvironment.ZHONGYUAN.particleCap in 160..220)
+    }
+
+    /** S17 视频帧：ping-pong 位置域内、速度爬升、高潮扑镜显现后退场 */
+    @Test fun s17VideoFrameClock() {
+        assertEquals(16, FestivalEnvironment.VID_FRAME_COUNT)
+        assertEquals(10, FestivalEnvironment.RUSH_FRAME_COUNT)
+        var t = 0f
+        while (t <= 15f) {
+            val pos = FestivalEnvironment.videoFramePos(t)
+            assertTrue("t=$t pos=$pos", pos in 0f..15f)
+            t += 0.1f
+        }
+        // 速度爬升：高潮 1 秒帧位移大于地震期 1 秒（未跨 ping-pong 折返段比较斜率近似）
+        val early = FestivalEnvironment.videoFramePos(1f) - FestivalEnvironment.videoFramePos(0f)
+        assertTrue(early in 2f..3.5f) // 0.35x * 8fps
+        // 扑镜：11s 前不可见，12.3s 峰值，15s 退场近零但不硬切为负
+        assertEquals(0f, FestivalEnvironment.rushAlpha(10.9f), 0.001f)
+        assertTrue(FestivalEnvironment.rushAlpha(12.3f) > 0.55f)
+        assertTrue(FestivalEnvironment.rushAlpha(15f) in 0.05f..0.2f)
+        assertEquals(0f, FestivalEnvironment.rushFramePos(11f), 0.001f)
+        assertEquals(9f, FestivalEnvironment.rushFramePos(15f), 0.001f)
+        // 帧资产命名唯一且在清单内
+        assertTrue(FestivalEnvironment.VID_ASSETS.all { it in FestivalEnvironment.ALL_ASSETS })
+        assertTrue(FestivalEnvironment.RUSH_ASSETS.all { it in FestivalEnvironment.ALL_ASSETS })
     }
 
     @Test fun climaxShakeOnlyAtEnd() {

@@ -36,6 +36,12 @@ import kotlin.math.sin
  *  建筑带幽蓝光晕 rim）→ L6 前景雾层素材+鬼火/纸钱粒子（屏幕坐标，
  *  OmenOverlay）→ L7 全局色调（屏幕坐标）。
  *
+ * S17：真机反馈 S16 生成素材仍不及原视频，改为把原视频本身融入动态地图——
+ * 抽取百鬼过牌坊段（0–2s，8fps 共 16 帧，1280×720）作远景动态层 ping-pong
+ * 慢放+帧间交叉淡化，羽化遮罩融边，建筑在前景遮挡；纸钱蓝火扑镜段
+ * （2.0–3.25s 共 10 帧）作高潮前景层径向溶解显现后退场；尾帧吞屏不使用。
+ * 视频帧缺失时回退 S16 静态远景素材，再缺失回退程序化剪影。
+ *
  * 扩展方式：[FestivalEnvConfig] 为统一配置，[REGISTRY] 注册 festivalId；
  * 本轮只注册中元，其余 8 节日暂保留视频不变，验证通过后逐个加配置。
  */
@@ -106,10 +112,18 @@ object FestivalEnvironment {
     const val ASSET_DECOR_BRAZIER = "decor_brazier"
     const val ASSET_DECOR_STELE = "decor_stele"
     const val ASSET_DECOR_PAPER = "decor_paper"
+    // S17 原视频序列帧：百鬼段远景 + 纸钱扑镜高潮前景（assets/art/festival/）
+    const val VID_FRAME_COUNT = 16
+    const val RUSH_FRAME_COUNT = 10
+    fun vidAsset(i: Int) = "zhongyuan_vid_%02d".format(i)
+    fun rushAsset(i: Int) = "zhongyuan_rush_%02d".format(i)
+    val VID_ASSETS: List<String> = (0 until VID_FRAME_COUNT).map { vidAsset(it) }
+    val RUSH_ASSETS: List<String> = (0 until RUSH_FRAME_COUNT).map { rushAsset(it) }
+
     val ALL_ASSETS: List<String> = listOf(
         ASSET_BACKDROP, ASSET_GROUND, ASSET_FOG, ASSET_PAPER_SHEET,
         ASSET_DECOR_LANTERN, ASSET_DECOR_BRAZIER, ASSET_DECOR_STELE, ASSET_DECOR_PAPER
-    )
+    ) + VID_ASSETS + RUSH_ASSETS
 
     private fun smoothstep(a: Float, b: Float, x: Float): Float {
         if (b <= a) return if (x >= b) 1f else 0f
@@ -154,6 +168,35 @@ object FestivalEnvironment {
     fun climaxShake(elapsedSec: Float): Float =
         smoothstep(13.5f, 15f, elapsedSec.coerceIn(0f, 15f)) * 0.45f
 
+    /**
+     * S17 视频远景帧位置（浮点帧号，ping-pong 于 0..15）：播放速度随时序爬升
+     * （地震期 0.35× 慢放→转化期 0.55×→高潮 1.0× 原速），百鬼逐渐逼近感
+     * 由帧内运动+远景矩形生长共同给出。纯函数可单测。
+     */
+    fun videoFramePos(elapsedSec: Float): Float {
+        val t = elapsedSec.coerceIn(0f, 15f)
+        // 分段积分：速率(帧/秒)=8fps×倍率
+        val clock = when {
+            t <= 2f -> t * 8f * 0.35f
+            t <= 11f -> 2f * 8f * 0.35f + (t - 2f) * 8f * 0.55f
+            else -> 2f * 8f * 0.35f + 9f * 8f * 0.55f + (t - 11f) * 8f * 1.0f
+        }
+        val span = (VID_FRAME_COUNT - 1).toFloat()
+        val cycle = clock.mod(span * 2f)
+        return if (cycle <= span) cycle else span * 2f - cycle
+    }
+
+    /** S17 高潮纸钱扑镜前景：帧位置（11s 起播 10 帧约 1.25s 后停末帧溶解）纯函数 */
+    fun rushFramePos(elapsedSec: Float): Float =
+        ((elapsedSec - 11f) * 8f).coerceIn(0f, (RUSH_FRAME_COUNT - 1).toFloat())
+
+    /** S17 高潮前景透明度：11–12.3s 溶解显现→峰值→14.2–15s 退场不硬切。纯函数 */
+    fun rushAlpha(elapsedSec: Float): Float {
+        val t = elapsedSec.coerceIn(0f, 15f)
+        if (t < 11f) return 0f
+        return 0.62f * smoothstep(11f, 12.3f, t) * (1f - 0.82f * smoothstep(14.2f, 15f, t))
+    }
+
     // ---------------- 世界坐标层（基地 Canvas 内，相机变换之下） ----------------
 
     private val center: Offset get() {
@@ -165,8 +208,8 @@ object FestivalEnvironment {
      *  鬼门（图内约 0.47,0.45）落在北侧、血月（0.62,0.24）完整可见。纯函数可单测 */
     fun backdropRect(): Rect {
         val c = center
-        val w = 2550f; val h = w * 900f / 1600f
-        return Rect(c.x - w / 2f, c.y + 430f - h, c.x + w / 2f, c.y + 430f)
+        val w = 2950f; val h = w * 9f / 16f
+        return Rect(c.x - w / 2f, c.y + 300f - h, c.x + w / 2f, c.y + 300f)
     }
 
     /** 地面纹理世界矩形：等距压扁 2:1 覆盖基地核心区，径向渐隐融边。纯函数可单测 */
@@ -185,21 +228,41 @@ object FestivalEnvironment {
         context: Context, visible: Rect
     ) {
         if (alpha <= 0.01f) return
-        val img = ArtAssets.festival(context, ASSET_BACKDROP)
-        if (img == null) { drawBackdropProcedural(cfg, alpha, tSec); return }
-        val r = backdropRect()
+        val r0 = backdropRect()
+        // 生长：异象显现时远景由 0.90 缓涨至 1.04（视频镜头推近感），底边锚定
+        val grow = 0.90f + 0.14f * alpha
+        val r = Rect(
+            r0.center.x - r0.width * grow / 2f, r0.bottom - r0.height * grow,
+            r0.center.x + r0.width * grow / 2f, r0.bottom
+        )
         // 轻微视差：镜头偏离基地中心时远景反向滞后，营造纵深（幅度封顶防露边）
         val px = ((visible.center.x - center.x) * -0.06f).coerceIn(-90f, 90f)
         val py = ((visible.center.y - center.y) * -0.04f).coerceIn(-50f, 50f)
-        drawImage(
-            img,
-            dstOffset = IntOffset((r.left + px).roundToInt(), (r.top + py).roundToInt()),
-            dstSize = IntSize(r.width.roundToInt(), r.height.roundToInt()),
-            alpha = 0.97f * alpha, filterQuality = FilterQuality.High
-        )
+        // S17 原视频百鬼段序列帧（ping-pong 慢放，帧间交叉淡化）；缺失回退静态远景
+        val pos = videoFramePos(tSec)
+        val i0 = pos.toInt().coerceIn(0, VID_FRAME_COUNT - 1)
+        val frac = (pos - i0).coerceIn(0f, 1f)
+        val dir = if (i0 >= VID_FRAME_COUNT - 1) -1 else 1
+        val f0 = ArtAssets.festival(context, vidAsset(i0))
+        val f1 = ArtAssets.festival(context, vidAsset((i0 + dir).coerceIn(0, VID_FRAME_COUNT - 1)))
+        val dstOff = IntOffset((r.left + px).roundToInt(), (r.top + py).roundToInt())
+        val dstSz = IntSize(r.width.roundToInt(), r.height.roundToInt())
+        if (f0 != null) {
+            drawImage(f0, dstOffset = dstOff, dstSize = dstSz,
+                alpha = 0.98f * alpha, filterQuality = FilterQuality.High)
+            if (f1 != null && frac > 0.02f) {
+                drawImage(f1, dstOffset = dstOff, dstSize = dstSz,
+                    alpha = 0.98f * alpha * frac, filterQuality = FilterQuality.High)
+            }
+        } else {
+            val img = ArtAssets.festival(context, ASSET_BACKDROP)
+            if (img == null) { drawBackdropProcedural(cfg, alpha, tSec); return }
+            drawImage(img, dstOffset = dstOff, dstSize = dstSz,
+                alpha = 0.97f * alpha, filterQuality = FilterQuality.High)
+        }
         // 鬼门内幽光呼吸（图内门洞约 0.465,0.60）+ 高潮增强
         val glow = 0.5f + 0.5f * sin(tSec * 1.7f)
-        val gate = Offset(r.left + px + r.width * 0.465f, r.top + py + r.height * 0.60f)
+        val gate = Offset(r.left + px + r.width * 0.50f, r.top + py + r.height * 0.42f)
         drawCircle(
             brush = Brush.radialGradient(
                 listOf(cfg.runeColor.copy(alpha = (0.16f + 0.13f * glow) * alpha), Color.Transparent),
@@ -275,7 +338,7 @@ object FestivalEnvironment {
                     tex,
                     dstOffset = IntOffset(gr.left.roundToInt(), gr.top.roundToInt()),
                     dstSize = IntSize(gr.width.roundToInt(), gr.height.roundToInt()),
-                    alpha = (0.78f * alpha * (1f + 0.25f * pulse)).coerceAtMost(0.92f),
+                    alpha = (0.46f * alpha * (1f + 0.25f * pulse)).coerceAtMost(0.6f), // S17 降地面层不遮百鬼
                     filterQuality = FilterQuality.High
                 )
             }
@@ -471,6 +534,28 @@ object FestivalEnvironment {
                     radius = size.width * 0.72f
                 )
             )
+        }
+        // S17 高潮前景：原视频纸钱蓝火扑镜段，径向溶解遮罩，盖满屏宽微放大推近
+        val ra = rushAlpha(tSec)
+        if (ra > 0.01f) {
+            val rp = rushFramePos(tSec)
+            val ri = rp.toInt().coerceIn(0, RUSH_FRAME_COUNT - 1)
+            val rfrac = (rp - ri).coerceIn(0f, 1f)
+            val zoom = 1.04f + 0.10f * smoothstep(11f, 15f, tSec)
+            val rw = size.width * zoom; val rh = rw * 9f / 16f
+            val roff = IntOffset(((size.width - rw) / 2f).roundToInt(),
+                ((size.height - rh) / 2f).roundToInt())
+            val rsz = IntSize(rw.roundToInt(), rh.roundToInt())
+            ArtAssets.festival(context, rushAsset(ri))?.let {
+                drawImage(it, dstOffset = roff, dstSize = rsz, alpha = ra,
+                    filterQuality = FilterQuality.High)
+            }
+            if (rfrac > 0.02f && ri < RUSH_FRAME_COUNT - 1) {
+                ArtAssets.festival(context, rushAsset(ri + 1))?.let {
+                    drawImage(it, dstOffset = roff, dstSize = rsz, alpha = ra * rfrac,
+                        filterQuality = FilterQuality.High)
+                }
+            }
         }
         if (phase.fog <= 0.01f) return
         val fogImg = ArtAssets.festival(context, ASSET_FOG)
