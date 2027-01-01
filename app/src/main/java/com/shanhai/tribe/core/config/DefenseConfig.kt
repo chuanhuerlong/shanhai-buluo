@@ -49,9 +49,10 @@ object DefenseConfig {
     /** 过场视频时长（放在征兆最后一段，播完直接开打） */
     const val OMEN_VIDEO_MS = 4_000L
     /**
-     * 九节日过场视频映射：festivalId → assets 路径（4 秒横版，征兆最后 4 秒全屏播放）。
-     * S18 中元恢复原视频全屏主导（基地黑雾转场衔接，见 FestivalEnvironment 转场状态机）；
-     * 视频文件缺失/播放失败时暗雾兜底过渡等待开打，不阻塞流程。
+     * 节日过场视频映射：festivalId → assets 路径（4 秒横版，征兆最后 4 秒全屏播放）。
+     * S20 中元彻底去掉全屏视频（用户决定：地图融合后突兀视频不用了），
+     * 15 秒全程地图事件演出，视频文件已从包移除；其余 8 节日暂不变。
+     * 视频文件缺失/播放失败时保持正常画面等待开打，不阻塞流程。
      */
     val OMEN_VIDEO_ASSETS: Map<String, String> = mapOf(
         "yuanxiao" to "video/yuanxiao_omen.mp4",
@@ -61,8 +62,7 @@ object DefenseConfig {
         "zhongqiu" to "video/zhongqiu_omen.mp4",
         "chongyang" to "video/chongyang_omen.mp4",
         "dongzhi" to "video/dongzhi_omen.mp4",
-        "chuxi" to "video/chuxi_omen.mp4",
-        "zhongyuan" to "video/zhongyuan_omen.mp4"
+        "chuxi" to "video/chuxi_omen.mp4"
     )
     /**
      * 经营产出单次结算封顶：最多按 3 个游戏日量发放（日期与兽潮队列不封顶）。
@@ -170,7 +170,7 @@ object DefenseConfig {
                 EnemyKind.SHAMAN to 7
             ),
             bossKind = EnemyKind.BOSS_GHOST_KING, bossShare = 0.25f, bossTier = 1.25f,
-            quakeAmplitudeDp = 9f, // S18 中元全屏原视频+基地黑雾转场
+            quakeAmplitudeDp = 9f, hasOmenVideo = false, // S20 中元无视频，全程地图事件
         ),
         Festival(
             "zhongqiu", "中秋", 35, 1.24f, "月华大盛，飞兽借月光夜袭",

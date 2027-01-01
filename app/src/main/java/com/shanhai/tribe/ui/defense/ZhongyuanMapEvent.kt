@@ -28,9 +28,10 @@ import kotlin.math.sin
  * Y 排序队列（能被建筑遮挡）；状态为 elapsedSec 的确定性纯函数，
  * 与 15 秒倒计时同一时间基准，关掉全屏视频前 11 秒演出自成立。
  *
- * 时序：T-15~13 地震村民回头→T-13~10 裂隙/坟地先雾后鬼 2–3 只钻出→
- * T-10~7 村民突变+边缘飞入+锚点依次亮鬼火→T-7~4 鬼影 6–10 只穿行
- * 建筑前后、纸钱从锚点扑镜→T-4 黑雾吞屏进全屏视频（S18）→溶解回基地。
+ * 时序（S20 无视频）：T-15~13 地震村民回头→T-13~10 裂隙/坟地先雾后鬼
+ * 钻出→T-10~7 村民突变+边缘飞入+锚点依次亮鬼火→T-7~4 鬼影穿行建筑
+ * 前后、纸钱从锚点扑镜→T-4~1.5 百鬼围城（14 只逼近大殿、锚点全开、
+ * 符文脉冲、镜头轻震）→T-1.5~0 黑雾稍退、鬼影散入基地周围→自动开打。
  * 素材：生成图抠图 assets/art/festival/ghost_*.webp、villager_*.webp，
  * 缺失回退程序化幽影/村民色块。
  */
@@ -105,10 +106,10 @@ object ZhongyuanMapEvent {
         return out
     }
 
-    /** 锚点强度 0..1：激活后 1.6 秒爬升，视频段（11s）后随黑雾退场 */
+    /** 锚点强度 0..1：激活后 1.6 秒爬升，高潮全开，散场（13.5s 后）稍退不消失 */
     fun anchorIntensity(a: Anchor, elapsedSec: Float): Float =
         smoothstep(a.activationSec, a.activationSec + 1.6f, elapsedSec) *
-            (1f - smoothstep(11f, 12f, elapsedSec))
+            (1f - 0.45f * smoothstep(13.5f, 15f, elapsedSec))
 
     // ---------------- 村民：平时游走，征兆突变 ----------------
 
@@ -169,7 +170,7 @@ object ZhongyuanMapEvent {
             gx = fx + (29.5f - fx) * flee * 0.55f
             gy = fy + (29.5f - fy) * flee * 0.55f
         }
-        val alpha = (1f - transform) * (1f - smoothstep(11f, 12f, t))
+        val alpha = 1f - transform // S20 无视频段，村民不退场（突变者已转鬼、惊逃者躲大殿）
         return VillagerState(index, gx, gy, fx > 29.5f, false, transform, alert, alpha)
     }
 
@@ -186,8 +187,8 @@ object ZhongyuanMapEvent {
     )
 
     /**
-     * 出生表：地面钻出 5（50%）/ 边缘飞入 2（20%）/ 村民突变 3（30%）。
-     * 数量爬升：T-10（5s）3 只 → T-7（8s）6 只 → T-4（11s）10 只。
+     * 出生表：地面钻出 8 / 边缘飞入 3 / 村民突变 3，共 14 只（S20 高潮补强）。
+     * 数量爬升：5s 时 3 只 → 8s 时 7 只 → 11s 时 11 只 → 高潮 12s 后 14 只。
      */
     val SPAWNS: List<GhostSpawn> = listOf(
         GhostSpawn(GhostSource.GROUND, 2.6f, 21f, 30f, wanderDx = 3f, wanderDy = -2f, seed = 1),
@@ -202,12 +203,17 @@ object ZhongyuanMapEvent {
         GhostSpawn(GhostSource.EDGE, 8.4f, 52f, 10f, wanderDx = -13f, wanderDy = 11f, seed = 8),
         GhostSpawn(GhostSource.GROUND, 9.0f, 15f, 30f, wanderDx = 4f, wanderDy = -1f, seed = 9),
         GhostSpawn(GhostSource.MUTANT, TRANSFORM_AT[2], 0f, 0f, villagerIndex = 2,
-            wanderDx = -3f, wanderDy = -2f, seed = 10)
+            wanderDx = -3f, wanderDy = -2f, seed = 10),
+        // S20 高潮补强：无视频段，11–12.2s 再钻出/飞入 4 只凑满百鬼围城
+        GhostSpawn(GhostSource.GROUND, 10.4f, 34f, 19f, wanderDx = -2f, wanderDy = 4f, seed = 11),
+        GhostSpawn(GhostSource.EDGE, 11.0f, 10f, 48f, wanderDx = 12f, wanderDy = -9f, seed = 12),
+        GhostSpawn(GhostSource.GROUND, 11.6f, 44f, 38f, wanderDx = -5f, wanderDy = -3f, seed = 13),
+        GhostSpawn(GhostSource.GROUND, 12.2f, 18f, 20f, wanderDx = 5f, wanderDy = 4f, seed = 14)
     )
 
     data class GhostState(
         val spawn: GhostSpawn, val gx: Float, val gy: Float,
-        /** 显现度 0..1（钻出/飞入/突变渐显，视频段退场） */
+        /** 显现度 0..1（钻出/飞入/突变渐显） */
         val emerge: Float, val alpha: Float, val facingLeft: Boolean,
         /** 离地高度（格，飞行型更高） */
         val lift: Float
@@ -218,15 +224,16 @@ object ZhongyuanMapEvent {
     /**
      * 鬼影状态（纯函数）：出生前不存在（null）；地面型由扁平钻出
      * （emerge 驱动纵向展开+抬升），边缘型自地图外飞入深度区，
-     * 突变型继承村民冻结坐标同朝向显现；11s 后随黑雾退场。
+     * 突变型继承村民冻结坐标同朝向显现；高潮（11–13.5s）向大殿逼近
+     * 收拢成围城圈，散场（13.5–15s）向外散入基地周围并稍淡，无硬切。
      */
     fun ghost(spawn: GhostSpawn, elapsedSec: Float, ambientSec: Float): GhostState? {
         val t = elapsedSec
         if (t < spawn.atSec) return null
         val age = t - spawn.atSec
         val emerge = smoothstep(0f, 1.2f, age)
-        val fadeOut = 1f - smoothstep(11f, 12.2f, t)
-        if (fadeOut <= 0.01f) return null
+        // S20 无视频退场：散场只稍淡至 0.55，开打瞬间由战斗接管
+        val fadeOut = 1f - 0.45f * smoothstep(13.5f, 15f, t)
         val (sx, sy) = if (spawn.source == GhostSource.MUTANT) {
             val v = villager(spawn.villagerIndex, ambientSec, t)
             v.gx to v.gy
@@ -234,8 +241,23 @@ object ZhongyuanMapEvent {
         // 游荡：出生后缓向目标偏移并正弦徘徊（沿建筑间穿行）
         val travel = smoothstep(0.8f, 5.5f, age)
         val sway = 0.7f * sin(age * 0.55f + spawn.seed * 1.93f)
-        val gx = sx + spawn.wanderDx * travel + sway * 0.6f
-        val gy = sy + spawn.wanderDy * travel + sway * 0.4f
+        var gx = sx + spawn.wanderDx * travel + sway * 0.6f
+        var gy = sy + spawn.wanderDy * travel + sway * 0.4f
+        // 高潮逼近大殿：收拢到大殿周围围城圈（半径按 seed 错开 6–10 格）
+        val siege = smoothstep(11f, 13.2f, t) * (1f - smoothstep(13.5f, 15f, t))
+        if (siege > 0.01f) {
+            val ang = spawn.seed * 2.39996f // 黄金角散布围城位
+            val rad = 6.5f + (spawn.seed % 4) * 1.3f
+            val tx = 29.5f + rad * cos(ang); val ty = 29.5f + rad * sin(ang)
+            gx += (tx - gx) * siege * 0.72f
+            gy += (ty - gy) * siege * 0.72f
+        }
+        // 散场：自围城位向外散入基地周围
+        val disperse = smoothstep(13.5f, 15f, t)
+        if (disperse > 0.01f) {
+            gx += (gx - 29.5f) * disperse * 0.35f
+            gy += (gy - 29.5f) * disperse * 0.35f
+        }
         val lift = when (spawn.source) {
             GhostSource.EDGE -> 1.6f * emerge + 0.25f * sin(age * 1.7f + spawn.seed)
             GhostSource.GROUND -> 0.35f * emerge + 0.12f * sin(age * 1.3f + spawn.seed)
@@ -265,7 +287,7 @@ object ZhongyuanMapEvent {
      * 锚点未激活或强度 0 时无粒子——无凭空出现。
      */
     fun anchoredParticles(
-        anchors: List<Anchor>, elapsedSec: Float, maxTotal: Int = 160
+        anchors: List<Anchor>, elapsedSec: Float, maxTotal: Int = 200
     ): List<AnchoredParticle> {
         val out = mutableListOf<AnchoredParticle>()
         for (a in anchors) {
@@ -307,8 +329,7 @@ object ZhongyuanMapEvent {
         for (a in anchors) {
             // 裂隙/坟地在鬼钻出前先冒雾：激活前 0.8 秒预兆
             val pre = smoothstep(a.activationSec - 0.8f, a.activationSec, elapsedSec)
-            val inten = maxOf(anchorIntensity(a, elapsedSec), pre * 0.45f *
-                (1f - smoothstep(11f, 12f, elapsedSec)))
+            val inten = maxOf(anchorIntensity(a, elapsedSec), pre * 0.45f)
             if (inten <= 0.02f) continue
             val w = a.world()
             val breathe = 0.85f + 0.15f * sin(elapsedSec * 1.9f + a.seed)

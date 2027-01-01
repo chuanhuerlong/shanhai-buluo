@@ -8,14 +8,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 
-/** S19 中元地图事件：鬼影三来源/锚点发射/村民突变纯逻辑验收 */
+/** S19/S20 中元地图事件：鬼影三来源/锚点发射/村民突变/无视频高潮纯逻辑验收 */
 class ZhongyuanMapEventTest {
 
     @Test fun spawnSourceRatio() {
         val by = ZhongyuanMapEvent.SPAWNS.groupBy { it.source }
-        assertEquals(5, by[ZhongyuanMapEvent.GhostSource.GROUND]!!.size) // 50%
-        assertEquals(2, by[ZhongyuanMapEvent.GhostSource.EDGE]!!.size)   // 20%
-        assertEquals(3, by[ZhongyuanMapEvent.GhostSource.MUTANT]!!.size) // 30%
+        assertEquals(8, by[ZhongyuanMapEvent.GhostSource.GROUND]!!.size)
+        assertEquals(3, by[ZhongyuanMapEvent.GhostSource.EDGE]!!.size)
+        assertEquals(3, by[ZhongyuanMapEvent.GhostSource.MUTANT]!!.size)
+        assertEquals(14, ZhongyuanMapEvent.SPAWNS.size)
     }
 
     @Test fun ghostCountRamp() {
@@ -24,9 +25,11 @@ class ZhongyuanMapEventTest {
         assertEquals(3, ZhongyuanMapEvent.ghostsAt(5f, amb).size)   // T-10: 2-3 只
         assertEquals(6, ZhongyuanMapEvent.ghostsAt(7.5f, amb).size) // T-7.5: 6 只
         assertEquals(7, ZhongyuanMapEvent.ghostsAt(8f, amb).size)
-        assertEquals(10, ZhongyuanMapEvent.ghostsAt(10.9f, amb).size) // T-4: 10 只
-        // 视频段退场，不与全屏视频叠鬼
-        assertEquals(0, ZhongyuanMapEvent.ghostsAt(12.5f, amb).size)
+        assertEquals(11, ZhongyuanMapEvent.ghostsAt(10.9f, amb).size)
+        assertEquals(12, ZhongyuanMapEvent.ghostsAt(11f, amb).size)
+        // S20 无视频：高潮 14 只全在场逼近大殿，散场仍可见不硬切消失
+        assertEquals(14, ZhongyuanMapEvent.ghostsAt(12.5f, amb).size)
+        assertEquals(14, ZhongyuanMapEvent.ghostsAt(14.9f, amb).size)
     }
 
     @Test fun ghostEmergesFromGroundNotPopIn() {
@@ -118,8 +121,10 @@ class ZhongyuanMapEventTest {
         // 纸钱只从坟地/祭坛锚点产生
         assertTrue(ps.filter { it.kind == 1 }
             .all { it.anchor.type == ZhongyuanMapEvent.AnchorType.GRAVE })
-        // 视频段粒子退场
-        assertTrue(ZhongyuanMapEvent.anchoredParticles(anchors, 12.5f).isEmpty())
+        // S20 无视频：高潮锚点全开粒子峰值，散场稍退仍有
+        assertTrue(ZhongyuanMapEvent.anchoredParticles(anchors, 12.5f).isNotEmpty())
+        assertTrue(ZhongyuanMapEvent.anchoredParticles(anchors, 14.9f).isNotEmpty())
+        assertTrue(ZhongyuanMapEvent.anchoredParticles(anchors, 12.5f).size <= 200)
     }
 
     @Test fun ghostDepthForYSort() {
@@ -132,5 +137,20 @@ class ZhongyuanMapEventTest {
         val south = ghosts.maxByOrNull { it.depth }!!
         assertTrue(north.depth < 59f && south.depth > north.depth)
         assertNotNull(ghosts.firstOrNull { it.spawn.source == ZhongyuanMapEvent.GhostSource.EDGE })
+    }
+
+    @Test fun siegeConvergesToHallThenDisperses() {
+        val amb = 777f
+        fun avgDist(t: Float) = ZhongyuanMapEvent.ghostsAt(t, amb)
+            .map { kotlin.math.hypot(it.gx - 29.5f, it.gy - 29.5f) }.average()
+        // 高潮逼近大殿：13.2s 平均距离明显小于扩散期 10s
+        assertTrue(avgDist(13.2f) < avgDist(10f) - 1.0)
+        assertTrue(avgDist(13.2f) < 11.0) // 围城圈内
+        // 散场向外散开
+        assertTrue(avgDist(15f) > avgDist(13.2f))
+        // 锚点高潮全开、散场稍退不消失
+        val anchors = ZhongyuanMapEvent.anchors(listOf(28 to 28, 33 to 30))
+        assertTrue(anchors.all { ZhongyuanMapEvent.anchorIntensity(it, 12.5f) > 0.9f })
+        assertTrue(anchors.all { ZhongyuanMapEvent.anchorIntensity(it, 15f) in 0.4f..0.7f })
     }
 }

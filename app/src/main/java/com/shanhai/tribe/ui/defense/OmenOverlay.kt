@@ -26,11 +26,12 @@ import kotlin.math.sin
 
 /**
  * 兽潮征兆（发动前 15 秒）：
- * - S18 中元（ChatGPT 方案 A）：全屏原视频主导 + 基地参与转场。地震→黑雾
- *   鬼火纸钱渐入→建筑剪影短暂保留+镜头轻推+黑雾吞满→全屏原视频（原始
- *   构图比例速度，6 秒起预加载）→尾帧黑雾溶解回基地开打。状态机见
+ * - S20 中元（用户决定）：彻底去掉全屏视频，15 秒全程地图事件——地震
+ *   村民回头→鬼影钻出锚点亮→突变飞入→百鬼围城逼近大殿→黑雾稍退
+ *   鬼影散开→自动开打，无吞屏硬切。地图实体层在 BaseScreen 世界坐标
+ *   绘制，本层只叠色调/水墨雾/边缘黑雾氛围。状态机见
  *   [FestivalEnvironment.transition]，与倒计时同一时间基准；基地不销毁。
- * - 其余节日保持原定稿：地震 2 秒→正常画面→最后 4 秒过场视频→开打；
+ * - 其余 8 节日保持原定稿：地震 2 秒→正常画面→最后 4 秒过场视频→开打；
  * - 普通兽潮（第 26 日）无视频、仅地震，等待至 15 秒结束直接开打。
  * 正式版到点与测试版手动触发走同一时序（GameStore.beginFinalOmen）。
  */
@@ -40,11 +41,11 @@ fun OmenOverlay(store: GameStore) {
     store.frame // 逐帧重组驱动时序判定
     val elapsedMs = DefenseConfig.FINAL_OMEN_MS - (store.finalOmenLeftSec * 1000f).toLong()
     if (FestivalEnvironment.resolveMode(inst.festival.id, DefenseConfig.OMEN_VIDEO_ASSETS) ==
-        FestivalEnvironment.OmenMode.VIDEO_TRANSITION
+        FestivalEnvironment.OmenMode.MAP_EVENT
     ) {
-        ZhongyuanTransitionOverlay(
+        // S20 中元无视频：不播、不预加载，只叠地图事件的屏幕氛围层
+        ZhongyuanMapEventOverlay(
             FestivalEnvironment.configFor(inst.festival.id)!!,
-            DefenseConfig.OMEN_VIDEO_ASSETS.getValue(inst.festival.id),
             elapsedMs / 1000f
         )
         return
@@ -66,40 +67,25 @@ fun OmenOverlay(store: GameStore) {
  * 纸钱独立轻量列表，上限 60，随 decor 阶段增密。
  */
 /**
- * S18 中元转场合成：辅助层（色调/雾/鬼火/纸钱，视频段被视频盖住）→
- * 全屏视频层（TextureView，预加载暂停在首帧，11 秒原速播放，alpha 溶解）
- * → 黑雾/剪影遮罩层（吞没与溶解）。视频失败时遮罩保持暗雾过渡，不卡流程。
+ * S20 中元地图事件屏幕氛围层：色调/水墨雾（FestivalEnvOverlay）+ 边缘
+ * 黑雾（峰值 0.55 永不吞满）。鬼影/村民/锚点粒子在基地世界坐标绘制，
+ * 本层无视频、无剪影压暗、无吞屏。
  */
 @Composable
-private fun ZhongyuanTransitionOverlay(cfg: FestivalEnvConfig, videoPath: String, elapsedSec: Float) {
+private fun ZhongyuanMapEventOverlay(cfg: FestivalEnvConfig, elapsedSec: Float) {
     val tr = FestivalEnvironment.transition(elapsedSec)
-    var videoFailed by remember(videoPath) { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         FestivalEnvOverlay(cfg, elapsedSec)
-        if (tr.preloadVideo && !videoFailed) {
-            OmenVideo(videoPath, alpha = tr.videoAlpha, play = tr.playVideo,
-                onError = { videoFailed = true })
-        }
-        // 黑雾吞没/溶解遮罩 + 建筑剪影压暗（视频之上，边缘更浓保主体还原）
-        Canvas(Modifier.fillMaxSize()) {
-            if (tr.silhouette > 0.01f) {
-                drawRect(Color(0xFF04060F).copy(alpha = 0.55f * tr.silhouette))
-            }
-            if (tr.blackFog > 0.01f) {
-                val a = if (tr.stage == FestivalEnvironment.OmenStage.VIDEO_PLAY)
-                    tr.blackFog * 0.5f else tr.blackFog
+        if (tr.blackFog > 0.01f) {
+            Canvas(Modifier.fillMaxSize()) {
                 drawRect(
                     brush = androidx.compose.ui.graphics.Brush.radialGradient(
-                        listOf(Color(0xFF05070F).copy(alpha = (a * 0.55f).coerceIn(0f, 1f)),
-                            Color(0xFF05070F).copy(alpha = a.coerceIn(0f, 1f))),
+                        listOf(Color.Transparent,
+                            Color(0xFF05070F).copy(alpha = tr.blackFog)),
                         center = Offset(size.width / 2f, size.height / 2f),
                         radius = size.width * 0.62f
                     )
                 )
-                if (videoFailed && tr.playVideo) {
-                    // 兜底：视频失败保持暗雾全屏，时序结束照常开打
-                    drawRect(Color(0xFF05070F).copy(alpha = 0.92f))
-                }
             }
         }
     }
@@ -120,7 +106,7 @@ private fun FestivalEnvOverlay(cfg: FestivalEnvConfig, elapsedSec: Float) {
 
 /**
  * 征兆地震抖屏偏移（像素）：开头 2 秒地震（幅度取 Festival.quakeAmplitudeDp，
- * 尾部衰减）；动态环境层节日最后 1.5 秒另有高潮轻震渐强；其余时间为零。
+ * 尾部衰减）；中元百鬼围城高潮（11–13.5 秒）另有镜头轻震；其余时间为零。
  */
 fun quakeOffset(store: GameStore, density: Float): IntOffset {
     val inst = store.finalOmenInst ?: return IntOffset.Zero

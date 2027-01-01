@@ -42,11 +42,12 @@ import kotlin.math.sin
  * （2.0–3.25s 共 10 帧）作高潮前景层径向溶解显现后退场；尾帧吞屏不使用。
  * 视频帧缺失时回退 S16 静态远景素材，再缺失回退程序化剪影。
  *
- * S18（ChatGPT 方案 A，用户选定）：放弃视频拆帧融地图（构图/透视/主体尺度
- * 全变、不还原），恢复全屏原视频主导 + 基地参与转场：地震→黑雾鬼火纸钱
- * 渐入→建筑剪影短暂保留+镜头轻推+黑雾吞满→全屏原视频（原始构图比例
- * 速度）→尾帧黑雾溶解回基地开打。本文件只保留纸钱/鬼火/黑雾辅助层与
- * 转场状态机，百鬼 16 帧远景融合停用（backdrop 恒 0、扑镜帧不再绘制）。
+ * S18（ChatGPT 方案 A）：全屏原视频主导 + 基地参与转场（已被 S19/S20 取代）。
+ * S19 地图事件：鬼影三来源/锚点发射/村民突变（ZhongyuanMapEvent）。
+ * S20（用户决定）：既然改为地图融合，突兀的全屏视频彻底不用——中元不播、
+ * 不预加载、视频文件移出包；15 秒全程地图事件：地震村民回头→鬼影钻出
+ * 锚点亮→突变飞入→百鬼围城逼近大殿（锚点/黑雾/纸钱峰值+符文脉冲+
+ * 镜头轻震）→黑雾稍退、鬼影散入基地周围→自动开打，无吞屏硬切。
  *
  * 扩展方式：[FestivalEnvConfig] 为统一配置，[REGISTRY] 注册 festivalId；
  * 本轮只注册中元，其余 8 节日暂保留原视频征兆不变。
@@ -96,76 +97,66 @@ object FestivalEnvironment {
 
     fun configFor(festivalId: String): FestivalEnvConfig? = REGISTRY[festivalId]
 
-    /** 征兆表现模式：全屏视频+基地转场（S18 中元）/ 全屏视频 / 仅地震等待 */
-    enum class OmenMode { VIDEO_TRANSITION, VIDEO, QUAKE_ONLY }
+    /** 征兆表现模式：地图事件全程演出（S20 中元，无视频）/ 全屏视频 / 仅地震等待 */
+    enum class OmenMode { MAP_EVENT, VIDEO, QUAKE_ONLY }
 
     /**
-     * 入口统一判定（手动触发/日历触发/断点恢复共用）：已注册转场配置的节日
-     * 走 VIDEO_TRANSITION（辅助层+全屏原视频）；其余有视频映射走 VIDEO。
+     * 入口统一判定（手动触发/日历触发/断点恢复共用）：已注册地图事件配置的
+     * 节日走 MAP_EVENT，即使残留视频映射也绝不播视频（S20 中元无视频）；
+     * 其余有视频映射走 VIDEO。
      */
     fun resolveMode(festivalId: String, videoAssets: Map<String, String>): OmenMode = when {
-        configFor(festivalId) != null && videoAssets.containsKey(festivalId) ->
-            OmenMode.VIDEO_TRANSITION
+        configFor(festivalId) != null -> OmenMode.MAP_EVENT
         videoAssets.containsKey(festivalId) -> OmenMode.VIDEO
         else -> OmenMode.QUAKE_ONLY
     }
 
-    // ---------------- S18 转场状态机（纯函数可单测） ----------------
+    // ---------------- S20 地图事件状态机（纯函数可单测） ----------------
 
-    /** 统一转场阶段，与 15 秒倒计时同一时间基准（elapsedSec 0..15） */
-    enum class OmenStage { BASE, EARTHQUAKE, FOG_BUILDUP, VIDEO_ENTER, VIDEO_PLAY, VIDEO_EXIT, BATTLE }
+    /** 统一演出阶段，与 15 秒倒计时同一时间基准（elapsedSec 0..15），全程无视频 */
+    enum class OmenStage { BASE, EARTHQUAKE, GHOST_EMERGE, MUTATION_SPREAD, SIEGE_CLIMAX, DISPERSE, BATTLE }
 
     fun stage(elapsedSec: Float): OmenStage = when {
         elapsedSec < 0f -> OmenStage.BASE
-        elapsedSec < 2f -> OmenStage.EARTHQUAKE      // T-15~13 地震
-        elapsedSec < 9f -> OmenStage.FOG_BUILDUP    // T-13~6 黑雾鬼火纸钱渐入扩散
-        elapsedSec < 11f -> OmenStage.VIDEO_ENTER   // T-6~4 剪影+轻推+黑雾吞满
-        elapsedSec < 14.5f -> OmenStage.VIDEO_PLAY  // T-4~0.5 全屏原视频
-        elapsedSec < 15f -> OmenStage.VIDEO_EXIT    // T-0.5~0 黑雾溶解回基地
+        elapsedSec < 2f -> OmenStage.EARTHQUAKE        // T-15~13 地震村民回头
+        elapsedSec < 6f -> OmenStage.GHOST_EMERGE      // T-13~9 鬼影钻出锚点亮
+        elapsedSec < 11f -> OmenStage.MUTATION_SPREAD  // T-9~4 突变+边缘飞入扩散
+        elapsedSec < 13.5f -> OmenStage.SIEGE_CLIMAX   // T-4~1.5 百鬼围城逼近大殿
+        elapsedSec < 15f -> OmenStage.DISPERSE         // T-1.5~0 黑雾稍退鬼影散开
         else -> OmenStage.BATTLE
     }
 
-    /** 转场各层强度（0..1，pushZoom 为镜头倍率 1.0..1.06），纯函数可单测 */
+    /**
+     * 演出各层强度（0..1，pushZoom 为镜头倍率）。S20 无视频：
+     * videoAlpha 恒 0、preloadVideo/playVideo 恒 false（单测断言防回退）；
+     * blackFog 只作边缘氛围峰值 0.55、永不吞满（无吞屏硬切）。
+     */
     data class TransitionPhase(
         val stage: OmenStage,
-        /** 黑雾吞没度：9–11s 吞满，视频段退为边缘，14.5–15s 溶解回落 */
+        /** 边缘黑雾氛围：爬升至高潮 0.55 后稍退，永不吞满画面 */
         val blackFog: Float,
-        /** 建筑剪影压暗：9s 起 0.5s 内升至峰值后随黑雾吞没淡出 */
+        /** 建筑剪影压暗：S20 不再使用，恒 0 */
         val silhouette: Float,
-        /** 镜头轻推倍率（只作用于绘制，不改玩家镜头状态） */
+        /** 镜头轻推倍率（高潮 1.04，散场回 1.0，只作用绘制） */
         val pushZoom: Float,
-        /** 全屏视频不透明度：11s 黑雾满时显现，14.5s 起溶解 */
+        /** S20 无视频，恒 0 */
         val videoAlpha: Float,
-        /** 视频预加载窗口（6s 起备好首帧，防 T-4 首帧停顿） */
+        /** S20 无视频不预加载，恒 false */
         val preloadVideo: Boolean,
-        /** 视频应播放（11s 起原速播放，同一时间基准） */
+        /** S20 无视频不播放，恒 false */
         val playVideo: Boolean
     )
 
     fun transition(elapsedSec: Float): TransitionPhase {
         val t = elapsedSec
-        val blackFog = when {
-            t < 9f -> 0.35f * smoothstep(6f, 9f, t)
-            t < 11f -> 0.35f + 0.65f * smoothstep(9f, 11f, t)
-            t < 14.5f -> 1f - 0.85f * smoothstep(11f, 11.6f, t) // 视频显现后只留边缘雾
-            else -> (0.15f + 0.85f * smoothstep(14.5f, 14.8f, t)) *
-                (1f - smoothstep(14.8f, 15f, t)) // 尾帧黑雾溶解回基地
-        }
-        val silhouette = if (t < 9f || t >= 11f) 0f
-            else smoothstep(9f, 9.5f, t) * (1f - smoothstep(10.2f, 11f, t))
-        val pushZoom = 1f + 0.06f * smoothstep(9f, 11f, t) *
-            (1f - smoothstep(14.5f, 15f, t))
-        val videoAlpha = when {
-            t < 11f -> 0f
-            t < 14.5f -> smoothstep(11f, 11.5f, t)
-            else -> 1f - smoothstep(14.5f, 15f, t)
-        }
+        val blackFog = 0.55f * smoothstep(6f, 11.5f, t) *
+            (1f - 0.45f * smoothstep(13.5f, 15f, t))
+        val pushZoom = 1f + 0.04f * smoothstep(9f, 12f, t) *
+            (1f - smoothstep(13.5f, 15f, t))
         return TransitionPhase(
             stage = stage(t), blackFog = blackFog.coerceIn(0f, 1f),
-            silhouette = silhouette, pushZoom = pushZoom,
-            videoAlpha = videoAlpha,
-            preloadVideo = t >= 6f && t < 15f,
-            playVideo = t >= 11f && t < 15f
+            silhouette = 0f, pushZoom = pushZoom,
+            videoAlpha = 0f, preloadVideo = false, playVideo = false
         )
     }
 
@@ -210,33 +201,31 @@ object FestivalEnvironment {
     }
 
     /**
-     * 时序（elapsedSec 为征兆已进行秒数 0..15，S16 不变）：
-     * T-15~13（0–2s）地震+能量波纹+色调初变+少量鬼火；
-     * T-13~8（2–7s）地面符文淡入、远景显现、低雾增强、色调插值；
-     * T-8~4（7–11s）幽冥灯装饰显现、鬼火密度爬升、光照变化；
-     * T-4~0（11–15s）高潮：粒子峰值、地面能量脉冲、镜头轻震→开打。
+     * 时序（elapsedSec 0..15，S20 全程地图事件、无视频段）：
+     * 地震村民回头→鬼影钻出锚点亮→突变飞入→百鬼围城高潮（11–13.5s
+     * 地面/装饰/粒子峰值+符文脉冲）→黑雾稍退散场（13.5–15s 各层回落
+     * 但不消失）→开打。backdrop 恒 0（拆帧远景停用）。
      */
     fun phase(elapsedSec: Float): EnvPhase {
         val t = elapsedSec.coerceIn(0f, 15f)
-        // S18：backdrop 恒 0（百鬼拆帧远景停用）；地面/装饰辅助层在视频段前
-        // 随黑雾吞没退场，色调/雾/鬼火爬升至 VIDEO_ENTER 峰值后保持（视频盖住）。
-        val auxOut = 1f - smoothstep(9f, 11f, t)
+        val recede = 1f - 0.35f * smoothstep(13.5f, 15f, t)
         return EnvPhase(
-            tone = ramp(t, 0f to 0f, 2f to 0.25f, 6f to 0.55f, 9f to 0.85f, 11f to 1f, 15f to 1f),
-            ground = ramp(t, 0f to 0f, 2f to 0f, 6f to 0.7f, 9f to 1f) * auxOut,
+            tone = ramp(t, 0f to 0f, 2f to 0.25f, 6f to 0.55f, 11f to 0.9f, 13.5f to 1f) * recede,
+            ground = ramp(t, 0f to 0f, 2f to 0f, 6f to 0.7f, 11f to 1f, 13.5f to 1f) * recede,
             backdrop = 0f,
-            fog = ramp(t, 0f to 0f, 2f to 0.15f, 6f to 0.55f, 9f to 0.9f, 11f to 1f, 15f to 1f),
-            decor = ramp(t, 0f to 0f, 6f to 0f, 9f to 1f) * auxOut,
-            particle = ramp(t, 0f to 0.06f, 2f to 0.22f, 6f to 0.5f, 9f to 0.8f, 11f to 1f, 15f to 1f),
-            pulse = if (t < 9f || t >= 11f) 0f else smoothstep(9f, 10f, t) *
-                (0.55f + 0.45f * sin((t - 9f) * PI.toFloat() * 1.5f)) * auxOut
+            fog = ramp(t, 0f to 0f, 2f to 0.15f, 6f to 0.55f, 11f to 0.95f, 13.5f to 1f) * recede,
+            decor = ramp(t, 0f to 0f, 6f to 0f, 9f to 0.85f, 11f to 1f, 13.5f to 1f) * recede,
+            particle = ramp(t, 0f to 0.06f, 2f to 0.22f, 6f to 0.5f, 11f to 0.9f, 13.5f to 1f) * recede,
+            pulse = if (t < 10.5f || t >= 14.8f) 0f
+                else smoothstep(10.5f, 11.5f, t) * (1f - smoothstep(14f, 14.8f, t)) *
+                    (0.6f + 0.4f * sin((t - 10.5f) * PI.toFloat() * 1.6f))
         )
     }
 
-    /** 转场镜头轻震（VIDEO_ENTER 黑雾吞没期渐强，视频段不震保还原） */
+    /** 高潮镜头轻震（S20 百鬼围城 11–13.5s 渐强，散场回落，无视频段） */
     fun climaxShake(elapsedSec: Float): Float {
         val t = elapsedSec.coerceIn(0f, 15f)
-        return smoothstep(9.5f, 11f, t) * (1f - smoothstep(11f, 11.4f, t)) * 0.45f
+        return smoothstep(10.8f, 12f, t) * (1f - smoothstep(13.5f, 14.5f, t)) * 0.4f
     }
 
     /**
@@ -474,7 +463,7 @@ object FestivalEnvironment {
             )
         }
         if (pulse > 0.01f) {
-            val frac = ((tSec - 11f) * 0.5f).mod(1f)
+            val frac = ((tSec - 10.5f) * 0.5f).mod(1f)
             val rx = 300f + frac * 1300f
             drawOval(
                 col.copy(alpha = 0.55f * pulse * (1f - frac)),
@@ -606,7 +595,7 @@ object FestivalEnvironment {
                 )
             )
         }
-        // S18：纸钱扑镜拆帧前景停用（视频本身全屏播放承担高潮）
+        // S20：纸钱扑镜拆帧前景停用（纸钱改由地图锚点发射，见 ZhongyuanMapEvent）
         val ra = 0f
         if (ra > 0.01f) {
             val rp = rushFramePos(tSec)
