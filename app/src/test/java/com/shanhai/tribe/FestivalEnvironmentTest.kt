@@ -9,7 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** S15 中元动态基地地图：15 秒连续时序与注册表验收 */
+/** S18 中元全屏视频转场：状态机/时序/注册表验收（拆帧融合已停用） */
 class FestivalEnvironmentTest {
 
     @Test fun onlyZhongyuanRegisteredOthersKeepVideo() {
@@ -31,14 +31,15 @@ class FestivalEnvironmentTest {
         assertEquals(0f, p2.ground, 0.001f)
         assertEquals(0f, p2.decor, 0.001f)
 
-        val p7 = FestivalEnvironment.phase(7f) // T-8
-        assertEquals(1f, p7.ground, 0.001f)
-        assertEquals(1f, p7.backdrop, 0.001f)
-        assertEquals(0f, p7.decor, 0.001f)
+        val p7 = FestivalEnvironment.phase(7f) // T-8 黑雾扩散期
+        assertTrue(p7.ground > 0.7f)
+        assertEquals(0f, p7.backdrop, 0.001f) // S18 拆帧远景停用恒 0
+        assertTrue(p7.decor > 0f)
         assertEquals(0f, p7.pulse, 0.001f)
 
-        val p11 = FestivalEnvironment.phase(11f) // T-4 高潮开始
-        assertEquals(1f, p11.decor, 0.001f)
+        val p11 = FestivalEnvironment.phase(11f) // T-4 视频开始，辅助层退场
+        assertEquals(0f, p11.decor, 0.001f)
+        assertEquals(0f, p11.ground, 0.001f)
         assertEquals(1f, p11.tone, 0.001f)
 
         val p15 = FestivalEnvironment.phase(15f)
@@ -52,12 +53,15 @@ class FestivalEnvironmentTest {
         while (t <= 15f) {
             val p = FestivalEnvironment.phase(t)
             // 各层只增不减、单步增量小（无硬切跳变）
-            for ((a, b) in listOf(prev.tone to p.tone, prev.ground to p.ground,
-                prev.backdrop to p.backdrop, prev.fog to p.fog,
-                prev.decor to p.decor, prev.particle to p.particle)) {
+            for ((a, b) in listOf(prev.tone to p.tone,
+                prev.fog to p.fog, prev.particle to p.particle)) {
                 assertTrue("t=$t", b >= a - 0.001f)
                 assertTrue("jump t=$t", b - a < 0.08f)
             }
+            // 地面/装饰辅助层升后退场，单步变化仍小（无硬切）
+            assertTrue("ground jump t=$t", kotlin.math.abs(p.ground - prev.ground) < 0.08f)
+            assertTrue("decor jump t=$t", kotlin.math.abs(p.decor - prev.decor) < 0.08f)
+            assertEquals(0f, p.backdrop, 0.001f)
             prev = p; t += 0.1f
         }
     }
@@ -70,13 +74,14 @@ class FestivalEnvironmentTest {
     }
 
     /** 集成链路：手动触发入口 festivalById→FestivalInstance→模式判定，中元必须动态层且无视频可播 */
-    @Test fun manualTriggerChainZhongyuanDynamicNoVideo() {
+    @Test fun manualTriggerChainZhongyuanVideoTransition() {
         val f = DefenseConfig.festivalById("zhongyuan")!!
         val inst = DefenseClock.FestivalInstance(f, 1, DefenseClock.defendedKey(1, f.day),
             DefenseClock.dayIndexOf(1, f.day), 0L)
-        assertEquals(FestivalEnvironment.OmenMode.DYNAMIC_ENV,
+        assertEquals(FestivalEnvironment.OmenMode.VIDEO_TRANSITION,
             FestivalEnvironment.resolveMode(inst.festival.id, DefenseConfig.OMEN_VIDEO_ASSETS))
-        assertNull(DefenseConfig.OMEN_VIDEO_ASSETS["zhongyuan"])
+        assertEquals("video/zhongyuan_omen.mp4", DefenseConfig.OMEN_VIDEO_ASSETS["zhongyuan"])
+        assertTrue(f.hasOmenVideo)
         assertNotNull(FestivalEnvironment.configFor(inst.festival.id))
     }
 
@@ -84,7 +89,7 @@ class FestivalEnvironmentTest {
     @Test fun calendarAndRestoreChainModes() {
         val zy = DefenseClock.instanceOfKey(DefenseClock.defendedKey(2, 31))!!
         assertEquals("zhongyuan", zy.festival.id)
-        assertEquals(FestivalEnvironment.OmenMode.DYNAMIC_ENV,
+        assertEquals(FestivalEnvironment.OmenMode.VIDEO_TRANSITION,
             FestivalEnvironment.resolveMode(zy.festival.id, DefenseConfig.OMEN_VIDEO_ASSETS))
         for (id in listOf("yuanxiao","qingming","duanwu","qixi","zhongqiu","chongyang","dongzhi","chuxi")) {
             assertEquals(id, FestivalEnvironment.OmenMode.VIDEO,
@@ -93,9 +98,11 @@ class FestivalEnvironmentTest {
         }
         assertEquals(FestivalEnvironment.OmenMode.QUAKE_ONLY,
             FestivalEnvironment.resolveMode("putong", DefenseConfig.OMEN_VIDEO_ASSETS))
-        // 即使视频映射残留中元，动态层优先（防回退）
-        assertEquals(FestivalEnvironment.OmenMode.DYNAMIC_ENV,
+        // 中元有转场配置+视频映射才走转场；缺视频映射降级仅地震不卡流程
+        assertEquals(FestivalEnvironment.OmenMode.VIDEO_TRANSITION,
             FestivalEnvironment.resolveMode("zhongyuan", mapOf("zhongyuan" to "video/zhongyuan_omen.mp4")))
+        assertEquals(FestivalEnvironment.OmenMode.QUAKE_ONLY,
+            FestivalEnvironment.resolveMode("zhongyuan", emptyMap()))
     }
 
     /** S16 素材清单：8 件分层素材齐全且命名唯一（文件存在性由构建/验收核对） */
@@ -157,9 +164,61 @@ class FestivalEnvironmentTest {
         assertTrue(FestivalEnvironment.RUSH_ASSETS.all { it in FestivalEnvironment.ALL_ASSETS })
     }
 
-    @Test fun climaxShakeOnlyAtEnd() {
-        assertEquals(0f, FestivalEnvironment.climaxShake(11f), 0.001f)
-        assertEquals(0f, FestivalEnvironment.climaxShake(13.5f), 0.001f)
-        assertTrue(FestivalEnvironment.climaxShake(15f) > 0.3f)
+    @Test fun climaxShakeOnlyAtVideoEnter() {
+        assertEquals(0f, FestivalEnvironment.climaxShake(9f), 0.001f)
+        assertTrue(FestivalEnvironment.climaxShake(11f) > 0.3f)
+        assertEquals(0f, FestivalEnvironment.climaxShake(12f), 0.001f) // 视频段不震保还原
+        assertEquals(0f, FestivalEnvironment.climaxShake(15f), 0.001f)
+    }
+
+    /** S18 状态机：七阶段边界与倒计时同一时间基准 */
+    @Test fun s18TransitionStages() {
+        val E = FestivalEnvironment.OmenStage.values()
+        assertEquals(FestivalEnvironment.OmenStage.BASE, FestivalEnvironment.stage(-0.1f))
+        assertEquals(FestivalEnvironment.OmenStage.EARTHQUAKE, FestivalEnvironment.stage(0f))
+        assertEquals(FestivalEnvironment.OmenStage.EARTHQUAKE, FestivalEnvironment.stage(1.99f))
+        assertEquals(FestivalEnvironment.OmenStage.FOG_BUILDUP, FestivalEnvironment.stage(2f))
+        assertEquals(FestivalEnvironment.OmenStage.FOG_BUILDUP, FestivalEnvironment.stage(8.99f))
+        assertEquals(FestivalEnvironment.OmenStage.VIDEO_ENTER, FestivalEnvironment.stage(9f))
+        assertEquals(FestivalEnvironment.OmenStage.VIDEO_ENTER, FestivalEnvironment.stage(10.99f))
+        assertEquals(FestivalEnvironment.OmenStage.VIDEO_PLAY, FestivalEnvironment.stage(11f))
+        assertEquals(FestivalEnvironment.OmenStage.VIDEO_PLAY, FestivalEnvironment.stage(14.49f))
+        assertEquals(FestivalEnvironment.OmenStage.VIDEO_EXIT, FestivalEnvironment.stage(14.5f))
+        assertEquals(FestivalEnvironment.OmenStage.BATTLE, FestivalEnvironment.stage(15f))
+        assertEquals(7, E.size)
+    }
+
+    /** S18 转场曲线：黑雾吞满→视频显现→溶解回基地；剪影短暂；轻推 1.03–1.08 内 */
+    @Test fun s18TransitionCurves() {
+        assertEquals(0f, FestivalEnvironment.transition(2f).blackFog, 0.001f)
+        assertTrue(FestivalEnvironment.transition(9f).blackFog in 0.3f..0.4f)
+        assertEquals(1f, FestivalEnvironment.transition(11f).blackFog, 0.001f)
+        assertTrue(FestivalEnvironment.transition(12f).blackFog < 0.2f) // 视频主体不被雾遮
+        assertEquals(0f, FestivalEnvironment.transition(15f).blackFog, 0.001f)
+        // 剪影只在 VIDEO_ENTER 短暂出现
+        assertEquals(0f, FestivalEnvironment.transition(8.9f).silhouette, 0.001f)
+        assertTrue(FestivalEnvironment.transition(9.5f).silhouette > 0.9f)
+        assertEquals(0f, FestivalEnvironment.transition(11f).silhouette, 0.001f)
+        // 镜头轻推
+        assertEquals(1f, FestivalEnvironment.transition(9f).pushZoom, 0.001f)
+        assertTrue(FestivalEnvironment.transition(11f).pushZoom in 1.03f..1.08f)
+        assertEquals(1f, FestivalEnvironment.transition(15f).pushZoom, 0.001f)
+        // 视频预加载/播放窗口与透明度
+        assertTrue(!FestivalEnvironment.transition(5.9f).preloadVideo)
+        assertTrue(FestivalEnvironment.transition(6f).preloadVideo)
+        assertTrue(!FestivalEnvironment.transition(10.9f).playVideo)
+        assertTrue(FestivalEnvironment.transition(11f).playVideo)
+        assertEquals(0f, FestivalEnvironment.transition(10.9f).videoAlpha, 0.001f)
+        assertEquals(1f, FestivalEnvironment.transition(11.5f).videoAlpha, 0.001f)
+        assertEquals(1f, FestivalEnvironment.transition(14.5f).videoAlpha, 0.001f)
+        assertEquals(0f, FestivalEnvironment.transition(15f).videoAlpha, 0.001f)
+        // 全程无硬切：单步变化有界
+        var prev = FestivalEnvironment.transition(0f); var t = 0.05f
+        while (t <= 15f) {
+            val cur = FestivalEnvironment.transition(t)
+            assertTrue("fog jump t=$t", kotlin.math.abs(cur.blackFog - prev.blackFog) < 0.4f) // 尾段0.5s溶解设计较快
+            assertTrue("video jump t=$t", kotlin.math.abs(cur.videoAlpha - prev.videoAlpha) < 0.2f)
+            prev = cur; t += 0.05f
+        }
     }
 }

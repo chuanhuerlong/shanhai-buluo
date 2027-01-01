@@ -463,7 +463,7 @@ private fun ChiefPanel(store: GameStore, onClose: () -> Unit) {
             }
             if (TestMode.enabled) {
                 Spacer(Modifier.height(14.dp))
-                Text("【测试版 v1.0.3】资源无限 · 手动触发兽潮（中元=动态地图·视频融入）", style = uiTextStyle(15.sp, C.GOLD, true))
+                Text("【测试版 v1.0.4】资源无限 · 手动触发兽潮（中元=全屏视频转场）", style = uiTextStyle(15.sp, C.GOLD, true))
                 Spacer(Modifier.height(8.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     DefenseConfig.FESTIVALS.chunked(3).forEach { row ->
@@ -595,7 +595,15 @@ private fun BaseCanvas(store: GameStore, tm: TextMeasurer, context: Context, sel
         val vp = Viewport.create(size.width, size.height)
         // 地形：无背景层，整片桃花谷地形随镜头一起动（空地是密林中开辟的一块）
         drawRect(Color(0xFF4F9448))
-        val cam = Camera(store.camZoom, store.camPan)
+        // S18 中元转场镜头轻推（1.0→1.06，只作用绘制不改玩家镜头状态）
+        val pushZoom = store.finalOmenInst?.takeIf {
+            com.shanhai.tribe.ui.defense.FestivalEnvironment.configFor(it.festival.id) != null
+        }?.let {
+            com.shanhai.tribe.ui.defense.FestivalEnvironment.transition(
+                (DefenseConfig.FINAL_OMEN_MS / 1000f - store.finalOmenLeftSec)
+            ).pushZoom
+        } ?: 1f
+        val cam = Camera(store.camZoom * pushZoom, store.camPan)
         val visible = vp.visibleDesignRect(GameConfig.BASE_W, GameConfig.BASE_H, cam, size.width, size.height)
         withWorldCamera(vp, GameConfig.BASE_W, GameConfig.BASE_H, cam) {
             drawScene(store, tm, context, visible)
