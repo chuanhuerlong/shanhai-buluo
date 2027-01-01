@@ -24,6 +24,28 @@ object ArtAssets {
     }
 
     fun beast(context: Context, id: String) = load(context, "beasts", "beast_$id")
+
+    private val partsCache = mutableMapOf<String, Map<String, ImageBitmap>?>()
+
+    /**
+     * 异兽关节部件图（assets/art/beasts/parts/<id>_<bone>.png，离线拆分）。
+     * 任一部件缺失返回 null，调用方回退整图绘制。
+     */
+    fun beastParts(
+        context: Context, id: String, bones: List<String>
+    ): Map<String, ImageBitmap>? {
+        if (partsCache.containsKey(id)) return partsCache[id]
+        val map = mutableMapOf<String, ImageBitmap>()
+        for (bone in bones) {
+            val img = load(context, "beasts/parts", "${id}_$bone") ?: run {
+                partsCache[id] = null
+                return null
+            }
+            map[bone] = img
+        }
+        partsCache[id] = map
+        return map
+    }
     /** 召唤单位图（assets/art/beasts/unit_<id>.png，如甲士 jiashi / 巨灵 juling） */
     fun unit(context: Context, id: String) = load(context, "beasts", "unit_$id")
     /** 异兽图缺失时回退到兜底异兽图（新兽无素材时不崩、不留空白）；仍缺失返回 null 走色块+首字 */

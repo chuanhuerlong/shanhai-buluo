@@ -123,9 +123,9 @@ class FreeAnimationTest {
             // 骨骼齐全：root/body/head/tail/双腿；部件绑定合法且覆盖头/身/尾
             val boneNames = cr.rig.bones.map { it.name }.toSet()
             assertTrue("$beast bones", boneNames.containsAll(
-                listOf("root", "body", "head", "tail", "legF", "legB")))
+                listOf("root", "body", "head", "legFR", "legFL")))
             val partBones = cr.parts.map { it.bone }.toSet()
-            assertTrue("$beast parts", partBones.containsAll(listOf("body", "head", "tail")))
+            assertTrue("$beast parts", partBones.containsAll(listOf("body", "head")))
             // 每个状态都能取到片段（skill 复用增强版 attack）
             for (state in CreatureAnimationState.entries) {
                 assertTrue("$beast clipFor $state", cr.clipFor(state).duration > 0f)
@@ -142,20 +142,30 @@ class FreeAnimationTest {
     }
 
     @Test fun beastSpecificRigFeatures() {
-        // 九尾狐多尾骨 + 序列帧步进；应龙/朱雀/穷奇有翼；烛龙分段；玄武少动
+        // 九尾狐 9 尾 × 2 段独立骨骼；应龙/朱雀/穷奇双段翼；烛龙分段；饕餮下颚；玄武蛇头颈
         val fox = CreatureRigs.of(BeastType.NINE_TAIL_FOX)
-        assertTrue(fox.rig.bone("tail2") != null)
-        eps(12f, fox.steppedFps)
+        for (i in 1..9) {
+            assertTrue("fox tail$i", fox.rig.bone("tail$i") != null)
+            assertTrue("fox tailTip$i", fox.rig.bone("tailTip$i") != null)
+            assertEquals("tail$i", fox.rig.bone("tailTip$i")!!.parent)
+        }
         for (b in listOf(BeastType.YINGLONG, BeastType.ZHUQUE, BeastType.QIONGQI)) {
-            assertTrue("$b wing", CreatureRigs.of(b).rig.bone("wing") != null)
+            val cr = CreatureRigs.of(b)
+            assertTrue("$b wing", cr.rig.bone("wing") != null)
+            assertTrue("$b wingTip", cr.rig.bone("wingTip") != null)
+            assertEquals("wing", cr.rig.bone("wingTip")!!.parent)
         }
         assertTrue(CreatureRigs.of(BeastType.ZHULONG).rig.bone("seg") != null)
-        fun idleTailAmp(b: BeastType): Float {
+        assertTrue(CreatureRigs.of(BeastType.TAOTIE).rig.bone("jaw") != null)
+        assertEquals("head", CreatureRigs.of(BeastType.TAOTIE).rig.bone("jaw")!!.parent)
+        assertTrue(CreatureRigs.of(BeastType.XUANWU).rig.bone("snake") != null)
+        // 玄武 idle 头摆幅小于九尾狐（沉稳）
+        fun idleHeadAmp(b: BeastType): Float {
             val cr = CreatureRigs.of(b)
-            return cr.rig.clip("idle")!!.tracks.getValue("tail").maxOf { abs(it.rotDeg) }
+            return cr.rig.clip("idle")!!.tracks.getValue("head").maxOf { abs(it.rotDeg) }
         }
-        assertTrue("xuanwu moves less than fox",
-            idleTailAmp(BeastType.XUANWU) < idleTailAmp(BeastType.NINE_TAIL_FOX))
+        assertTrue("xuanwu steadier than fox",
+            idleHeadAmp(BeastType.XUANWU) < idleHeadAmp(BeastType.NINE_TAIL_FOX))
         // skill 是 attack 增强：时长更长、身体前冲更大
         val cr = CreatureRigs.of(BeastType.QILIN)
         fun maxBodyDx(name: String) =
@@ -167,6 +177,63 @@ class FreeAnimationTest {
             .tracks.getValue("root").maxOf { it.rotDeg }
         assertTrue(deathRot(BeastType.QILIN) > 50f)
         assertTrue(deathRot(BeastType.XUANWU) < deathRot(BeastType.QILIN))
+    }
+
+    @Test fun jointAnimationAcceptance() {
+        // 禁止整图/躯干缩放挤压：全部异兽全部片段关键帧 scale 恒为 1
+        for (beast in BeastType.entries) {
+            val cr = CreatureRigs.of(beast)
+            for ((clipName, clip) in cr.rig.clips) {
+                for ((bone, keys) in clip.tracks) {
+                    for (k in keys) {
+                        assertEquals("$beast $clipName $bone scale", 1f, k.scale, 0.0001f)
+                    }
+                }
+            }
+            // 部件枢轴在精灵范围内、部件骨骼唯一、四肢齐全（朱雀双腿）
+            assertEquals("$beast part bones unique",
+                cr.parts.size, cr.parts.map { it.bone }.toSet().size)
+            for (part in cr.parts) {
+                assertTrue("$beast ${part.bone} pivot x", part.pivotX in 0f..1f)
+                assertTrue("$beast ${part.bone} pivot y", part.pivotY in 0f..1f)
+            }
+            val bones = cr.rig.bones.map { it.name }.toSet()
+            assertTrue("$beast front legs", bones.containsAll(listOf("legFR", "legFL")))
+            if (beast != BeastType.ZHUQUE) {
+                assertTrue("$beast hind legs", bones.containsAll(listOf("legHR", "legHL")))
+            }
+        }
+        // 九尾独立不同步：idle 某时刻 9 条尾转角互不相同（相位差波浪）
+        val fox = CreatureRigs.of(BeastType.NINE_TAIL_FOX)
+        val idle = fox.rig.clip("idle")!!
+        val tailRots = (1..9).map {
+            BoneSolver.sampleLocal(fox.rig, idle, 0.4f).getValue("tail$it").rotDeg
+        }
+        assertTrue("fox tails phase spread",
+            tailRots.max() - tailRots.min() > 8f)
+        assertEquals(9, tailRots.map { (it * 10).toInt() }.toSet().size)
+        // 穷奇翼独立扇动：walk 中翼根/翼尖转角随时间变化且翼尖相位滞后
+        val qq = CreatureRigs.of(BeastType.QIONGQI)
+        val walk = qq.rig.clip("walk")!!
+        val wingAt = { t: Float -> BoneSolver.sampleLocal(qq.rig, walk, t).getValue("wing").rotDeg }
+        val tipAt = { t: Float -> BoneSolver.sampleLocal(qq.rig, walk, t).getValue("wingTip").rotDeg }
+        assertTrue("wing flaps", abs(wingAt(0.1f) - wingAt(0.35f)) > 10f)
+        assertTrue("wingTip follows with lag", abs(tipAt(0f) - wingAt(0f)) > 2f)
+        // 四肢对角步态：右前与左前反相（某时刻转角异号）
+        val qilin = CreatureRigs.of(BeastType.QILIN)
+        val qwalk = qilin.rig.clip("walk")!!
+        val pose = BoneSolver.sampleLocal(qilin.rig, qwalk, qwalk.duration * 0.25f)
+        val fr = pose.getValue("legFR").rotDeg
+        val fl = pose.getValue("legFL").rotDeg
+        val hl = pose.getValue("legHL").rotDeg
+        assertTrue("diagonal gait FR vs FL opposite", fr * fl < 0f)
+        assertTrue("diagonal gait FR with HL", fr * hl > 0f)
+        // 饕餮攻击下颚先张后合：蓄力转角为正（张）、打击转角为负（合）
+        val tt = CreatureRigs.of(BeastType.TAOTIE)
+        val atk = tt.rig.clip("attack")!!
+        val jawWind = BoneSolver.sampleLocal(tt.rig, atk, atk.duration * 0.33f).getValue("jaw").rotDeg
+        val jawHit = BoneSolver.sampleLocal(tt.rig, atk, atk.duration * 0.58f).getValue("jaw").rotDeg
+        assertTrue("jaw opens then snaps", jawWind > 8f && jawHit < 0f)
     }
 
     @Test fun stateMappingUnchanged() {

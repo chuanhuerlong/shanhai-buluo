@@ -501,7 +501,7 @@ private fun DrawScope.drawBattleUnit(u: BattleEngine.Unit, battleT: Float, tm: T
             else -> u.stateTime
         }
         val drawn = drawBeastRig(
-            img, u.x, u.y - lift, w, battleT + u.id * 0.37f,
+            ArtAssets.beastParts(context, cfg.art, rig.parts.map { it.bone }), u.x, u.y - lift, w, battleT + u.id * 0.37f,
             facing = if (cfg.artFacesRight) -u.facing else u.facing,
             state = animState, stateTime = u.stateTime, rig = rig,
             alpha = if (animState == CreatureAnimationState.DEATH) 1f else pose.alpha,

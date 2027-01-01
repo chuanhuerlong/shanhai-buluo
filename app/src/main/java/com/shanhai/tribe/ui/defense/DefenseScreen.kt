@@ -418,7 +418,7 @@ private fun DrawScope.drawUnit(u: DefenseEngine.Unit, context: android.content.C
             else -> elapsed
         }
         val drawn = drawBeastRig(
-            img, cx, cy - lift, size, elapsed + u.id * 0.41f,
+            ArtAssets.beastParts(context, cfg.art, rig.parts.map { it.bone }), cx, cy - lift, size, elapsed + u.id * 0.41f,
             facing = if (cfg.artFacesRight) -u.facing else u.facing,
             state = animState, stateTime = elapsed, rig = rig,
             alpha = pose.alpha, flash = pose.flashAlpha, clipTime = clipTime
