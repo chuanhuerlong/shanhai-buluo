@@ -844,6 +844,25 @@ private fun DrawScope.drawScene(store: GameStore, tm: TextMeasurer, context: Con
     val now = System.currentTimeMillis()
     // 桃花谷地形后层：地面+后排密林（建筑之前）
     with(TerrainRenderer) { drawTerrainBack(context, TerrainRenderer.BASE, visible, store.camZoom) }
+    // S15 节日动态环境层（中元验证）：远景+地面符文在建筑之前（世界坐标），
+    // 幽冥灯装饰进下方同一 Y 排序队列；屏幕色调/雾/粒子在 OmenOverlay。
+    val envCfg = store.finalOmenInst?.let {
+        com.shanhai.tribe.ui.defense.FestivalEnvironment.configFor(it.festival.id)
+    }
+    val envElapsed = if (envCfg != null)
+        (DefenseConfig.FINAL_OMEN_MS / 1000f - store.finalOmenLeftSec).coerceIn(0f, 15f) else 0f
+    val envPhase = if (envCfg != null)
+        com.shanhai.tribe.ui.defense.FestivalEnvironment.phase(envElapsed) else null
+    if (envCfg != null && envPhase != null) {
+        with(com.shanhai.tribe.ui.defense.FestivalEnvironment) {
+            drawBackdrop(envCfg, envPhase.backdrop, envElapsed)
+            drawGround(
+                envCfg, envPhase.ground, envElapsed, visible,
+                pulse = envPhase.pulse,
+                quakeWave = if (envElapsed < 2f) envElapsed / 2f else 0f
+            )
+        }
+    }
     // 建筑与障碍物实体同深度排序绘制（后 → 前）；移动中的建筑跳过原位
     val selUid = store.selectedBuildingUid
     val moving = store.move
@@ -864,6 +883,15 @@ private fun DrawScope.drawScene(store: GameStore, tm: TextMeasurer, context: Con
                 drawBuildingIso(b, now, tm, context, b.uid == selUid, flipX = flip)
             })
         }
+    if (envCfg != null && envPhase != null && envPhase.decor > 0.01f) {
+        com.shanhai.tribe.ui.defense.FestivalEnvironment.DECOR_CELLS.forEach { (gx, gy) ->
+            drawables.add((gx + gy) to {
+                with(com.shanhai.tribe.ui.defense.FestivalEnvironment) {
+                    drawLantern(envCfg, gx, gy, envPhase.decor, envElapsed)
+                }
+            })
+        }
+    }
     drawables.sortedBy { it.first }.forEach { it.second() }
     // 地形前层：南侧前排树遮挡建筑脚（部落冲突式遮边）
     with(TerrainRenderer) { drawTerrainFront(context, TerrainRenderer.BASE, visible, store.camZoom) }

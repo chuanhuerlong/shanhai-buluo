@@ -218,6 +218,10 @@ class GameStore(private val context: Context) {
      */
     private fun beginFinalOmen(inst: DefenseClock.FestivalInstance) {
         DefenseClock.lockBudget(state, inst)
+        // S15 动态环境层节日（中元）：异象长在基地地图上，征兆开始切回基地画面保证连续
+        if (com.shanhai.tribe.ui.defense.FestivalEnvironment.configFor(inst.festival.id) != null &&
+            screen != Screen.BASE
+        ) goto(Screen.BASE)
         finalOmenInst = inst
         finalOmenLeftSec = DefenseConfig.FINAL_OMEN_MS / 1000f
         showToast("${inst.festival.name}兽潮将至！")

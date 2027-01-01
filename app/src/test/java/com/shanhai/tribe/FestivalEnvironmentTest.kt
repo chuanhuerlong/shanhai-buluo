@@ -1,0 +1,75 @@
+package com.shanhai.tribe
+
+import com.shanhai.tribe.ui.defense.FestivalEnvironment
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** S15 中元动态基地地图：15 秒连续时序与注册表验收 */
+class FestivalEnvironmentTest {
+
+    @Test fun onlyZhongyuanRegisteredOthersKeepVideo() {
+        assertNotNull(FestivalEnvironment.configFor("zhongyuan"))
+        for (id in listOf("yuanxiao", "qingming", "duanwu", "qixi",
+            "zhongqiu", "chongyang", "dongzhi", "chuxi", "putong")) {
+            assertNull(id, FestivalEnvironment.configFor(id))
+        }
+    }
+
+    @Test fun phaseTimelineSegments() {
+        val p0 = FestivalEnvironment.phase(0f)
+        assertEquals(0f, p0.tone, 0.001f)
+        assertEquals(0f, p0.ground, 0.001f)
+        assertTrue(p0.particle in 0.01f..0.15f) // 地震期少量鬼火
+
+        val p2 = FestivalEnvironment.phase(2f) // T-13
+        assertEquals(0.25f, p2.tone, 0.001f)
+        assertEquals(0f, p2.ground, 0.001f)
+        assertEquals(0f, p2.decor, 0.001f)
+
+        val p7 = FestivalEnvironment.phase(7f) // T-8
+        assertEquals(1f, p7.ground, 0.001f)
+        assertEquals(1f, p7.backdrop, 0.001f)
+        assertEquals(0f, p7.decor, 0.001f)
+        assertEquals(0f, p7.pulse, 0.001f)
+
+        val p11 = FestivalEnvironment.phase(11f) // T-4 高潮开始
+        assertEquals(1f, p11.decor, 0.001f)
+        assertEquals(1f, p11.tone, 0.001f)
+
+        val p15 = FestivalEnvironment.phase(15f)
+        assertEquals(1f, p15.particle, 0.001f)
+        assertEquals(1f, p15.fog, 0.001f)
+    }
+
+    @Test fun phaseMonotonicNoHardCut() {
+        var prev = FestivalEnvironment.phase(0f)
+        var t = 0.1f
+        while (t <= 15f) {
+            val p = FestivalEnvironment.phase(t)
+            // 各层只增不减、单步增量小（无硬切跳变）
+            for ((a, b) in listOf(prev.tone to p.tone, prev.ground to p.ground,
+                prev.backdrop to p.backdrop, prev.fog to p.fog,
+                prev.decor to p.decor, prev.particle to p.particle)) {
+                assertTrue("t=$t", b >= a - 0.001f)
+                assertTrue("jump t=$t", b - a < 0.08f)
+            }
+            prev = p; t += 0.1f
+        }
+    }
+
+    @Test fun particleCapAndDecorCells() {
+        val cap = FestivalEnvironment.ZHONGYUAN.particleCap
+        assertTrue(cap in 100..200)
+        assertEquals(16, FestivalEnvironment.DECOR_CELLS.size)
+        assertTrue(FestivalEnvironment.DECOR_CELLS.all { (x, y) -> x in 0..59 && y in 0..59 })
+    }
+
+    @Test fun climaxShakeOnlyAtEnd() {
+        assertEquals(0f, FestivalEnvironment.climaxShake(11f), 0.001f)
+        assertEquals(0f, FestivalEnvironment.climaxShake(13.5f), 0.001f)
+        assertTrue(FestivalEnvironment.climaxShake(15f) > 0.3f)
+    }
+}
