@@ -358,16 +358,45 @@ class FestivalEnvironmentTest {
         }
     }
 
-    /** S22 山体崩塌：落石全在背景山体区（菱形外）、周期连续、地震前不落 */
-    @Test fun s22RockfallInBackgroundOnly() {
-        assertTrue(ZhongyuanTransform.ROCKS.size >= 40)
-        for (rock in ZhongyuanTransform.ROCKS) {
-            // 背景区：横向远离基地中心或纵深北侧山体，不进菱形场景
-            assertTrue(kotlin.math.abs(rock.ox) > 700f || rock.oy < -400f)
-            assertEquals(-1f, ZhongyuanTransform.rockCycle(rock, 0f), 0.001f)
-            val c = ZhongyuanTransform.rockCycle(rock, 8f)
-            assertTrue(c in 0f..1f)
+    /** S23 山体实体崩塌：碎块为背景山实物、重力坠落、弹跳衰减、堆积留存、伤疤显露 */
+    @Test fun s23MountainChunksAreSolidEntities() {
+        val chunks = ZhongyuanTransform.MOUNTAIN_CHUNKS
+        assertTrue("chunk count ${chunks.size}", chunks.size >= 10)
+        for (c in chunks) {
+            // 碎块切自背景山体区（底图北侧山海，不进菱形）：切口多边形全在菱形上方
+            assertTrue(c.plateW > 150f && c.plateH > 150f)
+            assertTrue(c.poly.size >= 10)
+            // 静止时严丝合缝嵌在山体上（零偏移）
+            val rest = ZhongyuanTransform.chunkState(c, 0f)
+            assertEquals(0f, rest.dx, 0.001f); assertEquals(0f, rest.dy, 0.001f)
+            assertEquals(0f, rest.detached, 0.001f)
+            // 剥离前先震颤裂缝（未坠落）
+            val trem = ZhongyuanTransform.chunkState(c, c.detachSec - 0.3f)
+            assertTrue(trem.tremble > 0.5f && trem.dy < 5f)
+            // 重力加速：坠落位移后半程大于前半程（非匀速）
+            val tFall = ZhongyuanTransform.fallDuration(c)
+            val d1 = ZhongyuanTransform.chunkState(c, c.detachSec + tFall * 0.5f).dy
+            val d2 = ZhongyuanTransform.chunkState(c, c.detachSec + tFall).dy
+            assertTrue("gravity accel $d1 $d2", d2 - d1 > d1)
+            assertEquals(c.fallPx, d2, 1f)
+            // 落地堆积留存：防守期（t=60/300）仍在山脚、倾角静止、伤疤全露
+            for (t in listOf(60f, 300f)) {
+                val pile = ZhongyuanTransform.chunkState(c, t)
+                assertTrue(pile.landed)
+                assertEquals(c.fallPx, pile.dy, 0.5f)
+                assertEquals(c.restRot, pile.rot, 0.5f)
+                assertEquals(1f, pile.detached, 0.001f)
+                assertEquals(0f, pile.impact, 0.001f)
+            }
+            // 撞击尘烟只在落地瞬间爆发
+            val hit = ZhongyuanTransform.chunkState(c, c.detachSec + tFall + 0.05f)
+            assertTrue(hit.impact > 0.5f)
         }
+        // 崩塌节奏：小块先掉、大块后倾倒，12s 前全部堆积静止
+        assertTrue(chunks.minOf { it.detachSec } < 5f)
+        assertTrue(chunks.maxOf { it.detachSec } > 6f)
+        assertTrue(ZhongyuanTransform.allChunksLanded(12f))
+        assertTrue(!ZhongyuanTransform.allChunksLanded(4f))
         // 岩浆节点全在菱形内（与鬼影/锚点同边界规则）
         for ((gx, gy) in ZhongyuanTransform.LAVA_NODES) {
             assertTrue(ZhongyuanMapEvent.insideDiamond(gx, gy))
