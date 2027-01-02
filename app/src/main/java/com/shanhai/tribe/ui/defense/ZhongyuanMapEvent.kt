@@ -31,7 +31,7 @@ import kotlin.math.sin
  * 时序（S20 无视频）：T-15~13 地震村民回头→T-13~10 裂隙/坟地先雾后鬼
  * 钻出→T-10~7 村民突变+边缘飞入+锚点依次亮鬼火→T-7~4 鬼影穿行建筑
  * 前后、纸钱从锚点扑镜→T-4~1.5 百鬼围城（14 只逼近大殿、锚点全开、
- * 符文脉冲、镜头轻震）→T-1.5~0 黑雾稍退、鬼影散入基地周围→自动开打。
+ * 岩浆喷涌、镜头轻震）→T-1.5~0 黑雾稍退、鬼影散入基地周围→自动开打。
  * 素材：生成图抠图 assets/art/festival/ghost_*.webp、villager_*.webp，
  * 缺失回退程序化幽影/村民色块。
  * S21 效果边界：全部实体/粒子位置经 [clampToDiamond] 钳制在基地菱形
@@ -387,7 +387,7 @@ object ZhongyuanMapEvent {
             )
             when (a.type) {
                 AnchorType.CRACK -> {
-                    // 地面裂口：暗裂线+幽蓝裂光，鬼由此钻出
+                    // 地面裂口：暗裂线+岩浆裂光，鬼由此钻出
                     val crack = Path().apply {
                         moveTo(w.x - 62f, w.y + 8f); lineTo(w.x - 24f, w.y - 6f)
                         lineTo(w.x + 6f, w.y + 10f); lineTo(w.x + 40f, w.y - 8f)
@@ -397,7 +397,8 @@ object ZhongyuanMapEvent {
                     }
                     drawPath(crack, Color.Black.copy(alpha = 0.75f * inten),
                         style = Stroke(width = 7f))
-                    drawPath(crack, cfg.runeColor.copy(alpha = 0.55f * inten * breathe),
+                    // S22 裂口透岩浆光（原幽蓝裂光改熔岩橙，与地面破裂同源）
+                    drawPath(crack, Color(0xFFFF7A18).copy(alpha = 0.6f * inten * breathe),
                         style = Stroke(width = 2.4f))
                 }
                 AnchorType.BUILDING_SHADOW, AnchorType.POND -> {

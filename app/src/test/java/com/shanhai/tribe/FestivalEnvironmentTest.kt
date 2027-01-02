@@ -4,6 +4,7 @@ import com.shanhai.tribe.core.config.DefenseConfig
 import com.shanhai.tribe.core.engine.DefenseClock
 import com.shanhai.tribe.ui.defense.FestivalEnvironment
 import com.shanhai.tribe.ui.defense.ZhongyuanMapEvent
+import com.shanhai.tribe.ui.defense.ZhongyuanTransform
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -122,7 +123,7 @@ class FestivalEnvironmentTest {
         assertEquals(35, FestivalEnvironment.ALL_ASSETS.size) // 9 分层素材（含S21地狱底图） + 16 视频远景帧 + 10 扑镜帧
         assertEquals(FestivalEnvironment.ALL_ASSETS.size,
             FestivalEnvironment.ALL_ASSETS.toSet().size)
-        for (name in listOf("zhongyuan_backdrop", "zhongyuan_ground", "zhongyuan_fog",
+        for (name in listOf("zhongyuan_backdrop", "zhongyuan_cracked_ground", "zhongyuan_fog",
             "paper_sheet", "decor_lantern_ghost", "decor_brazier",
             "decor_stele", "decor_paper")) {
             assertTrue(name, name in FestivalEnvironment.ALL_ASSETS)
@@ -297,5 +298,79 @@ class FestivalEnvironmentTest {
         // 地狱底图素材已注册清单
         assertTrue(FestivalEnvironment.ALL_ASSETS.contains(
             FestivalEnvironment.ASSET_HELL_PLATE))
+    }
+
+    /** S22 删圆圈：焦土裂纹纹理替代符文地面，旧符文纹理不再注册 */
+    @Test fun s22NoRuneGroundAsset() {
+        assertTrue("zhongyuan_cracked_ground" in FestivalEnvironment.ALL_ASSETS)
+        assertTrue("zhongyuan_ground" !in FestivalEnvironment.ALL_ASSETS)
+        assertEquals(ZhongyuanTransform.ASSET_CRACKED_GROUND,
+            FestivalEnvironment.ASSET_GROUND)
+    }
+
+    /** S22 地质灾变时序：崩塌/破裂/岩浆依次起、全程连续无硬切、防守保持 */
+    @Test fun s22TransformTimelineContinuous() {
+        assertEquals(0f, ZhongyuanTransform.crackProgress(0f), 0.001f)
+        assertEquals(0f, ZhongyuanTransform.collapseIntensity(0f), 0.001f)
+        assertEquals(0f, ZhongyuanTransform.lavaIntensity(2f), 0.001f)
+        assertTrue(ZhongyuanTransform.crackProgress(5f) in 0.2f..0.8f)
+        assertEquals(1f, ZhongyuanTransform.crackProgress(12f), 0.001f)
+        assertTrue(ZhongyuanTransform.collapseIntensity(6f) > 0.9f)
+        assertTrue(ZhongyuanTransform.lavaIntensity(12f) > 0.9f)
+        // 防守期（t>15）岩浆保持涌动、裂纹全开，不消退
+        assertTrue(ZhongyuanTransform.lavaIntensity(120f) > 0.9f)
+        assertEquals(1f, ZhongyuanTransform.crackProgress(120f), 0.001f)
+        // 帧间连续：0.1s 步进各强度增量 <0.05（丝滑无跳变）
+        var t = 0f
+        var pc = 0f; var pk = 0f; var pl = 0f; var ps = 0f
+        while (t <= 15f) {
+            val c = ZhongyuanTransform.crackProgress(t)
+            val k = ZhongyuanTransform.collapseIntensity(t)
+            val l = ZhongyuanTransform.lavaIntensity(t)
+            val sc = ZhongyuanTransform.scorchedAlpha(t)
+            assertTrue("crack jump t=$t", kotlin.math.abs(c - pc) < 0.05f)
+            assertTrue("collapse jump t=$t", kotlin.math.abs(k - pk) < 0.05f)
+            assertTrue("lava jump t=$t", kotlin.math.abs(l - pl) < 0.05f)
+            assertTrue("scorched jump t=$t", kotlin.math.abs(sc - ps) < 0.05f)
+            pc = c; pk = k; pl = l; ps = sc; t += 0.1f
+        }
+    }
+
+    /** S22 裂纹网络：逐段蔓延（非整网同时出现）、全钳制菱形内、张开滞后显现 */
+    @Test fun s22CrackNetworkSpreadsInsideDiamond() {
+        val cracks = ZhongyuanTransform.CRACKS
+        assertTrue("crack count ${cracks.size}", cracks.size > 150)
+        for (seg in cracks) {
+            assertTrue(ZhongyuanMapEvent.insideDiamond(seg.x0, seg.y0))
+            assertTrue(ZhongyuanMapEvent.insideDiamond(seg.x1, seg.y1))
+            assertTrue(seg.width > 0f)
+        }
+        // 蔓延：2s 只显现一小部分，6s 过半，12s 全部
+        fun revealed(t: Float) = cracks.count {
+            ZhongyuanTransform.segReveal(it, t) > 0.5f }
+        assertTrue(revealed(2f) < cracks.size / 3)
+        assertTrue(revealed(6f) > cracks.size / 3)
+        assertEquals(cracks.size, revealed(12f))
+        // 张开滞后于显现（裂口先出现、后张开透岩浆）
+        for (seg in cracks) {
+            assertTrue(ZhongyuanTransform.segOpen(seg, seg.revealSec) < 0.2f)
+            assertEquals(1f, ZhongyuanTransform.segOpen(seg, seg.revealSec + 3f), 0.001f)
+        }
+    }
+
+    /** S22 山体崩塌：落石全在背景山体区（菱形外）、周期连续、地震前不落 */
+    @Test fun s22RockfallInBackgroundOnly() {
+        assertTrue(ZhongyuanTransform.ROCKS.size >= 40)
+        for (rock in ZhongyuanTransform.ROCKS) {
+            // 背景区：横向远离基地中心或纵深北侧山体，不进菱形场景
+            assertTrue(kotlin.math.abs(rock.ox) > 700f || rock.oy < -400f)
+            assertEquals(-1f, ZhongyuanTransform.rockCycle(rock, 0f), 0.001f)
+            val c = ZhongyuanTransform.rockCycle(rock, 8f)
+            assertTrue(c in 0f..1f)
+        }
+        // 岩浆节点全在菱形内（与鬼影/锚点同边界规则）
+        for ((gx, gy) in ZhongyuanTransform.LAVA_NODES) {
+            assertTrue(ZhongyuanMapEvent.insideDiamond(gx, gy))
+        }
     }
 }

@@ -27,11 +27,11 @@ import kotlin.math.sin
  *
  * S16：全程序化剪影精细度不足（真机反馈与原视频差距大），改为分层美术素材
  * （AI 生成 + 抠图羽化，assets/art/festival/）：远景鬼门牌坊/百鬼/血月/山影、
- * 地面符文纸钱纹理、幽冥灯/火盆/残碑/纸钱装饰件、水墨雾层；程序化只保留
- * 符文环转动/能量波纹/光晕脉冲等动态。素材缺失时逐层回退 S15 程序化绘制。
+ * 幽冥灯/火盆/残碑/纸钱装饰件、水墨雾层。S22 起地面符文环/扩散环等
+ * 圆圈全部删除，变幻改地质灾变（见 ZhongyuanTransform）。
  *
  * 渲染分层（自下而上）：
- *  L2 远景素材（世界坐标，轻微视差）→ L3 地面纹理+符文环（世界坐标、
+ *  L2 远景素材（世界坐标，轻微视差）→ L3 地面破裂岩浆（世界坐标、
  *  只绘可见区）→ L4 建筑异兽（原有 Y 排序，装饰件进同一排序队列，
  *  建筑带幽蓝光晕 rim）→ L6 前景雾层素材+鬼火/纸钱粒子（屏幕坐标，
  *  OmenOverlay）→ L7 全局色调（屏幕坐标）。
@@ -46,7 +46,7 @@ import kotlin.math.sin
  * S19 地图事件：鬼影三来源/锚点发射/村民突变（ZhongyuanMapEvent）。
  * S20（用户决定）：既然改为地图融合，突兀的全屏视频彻底不用——中元不播、
  * 不预加载、视频文件移出包；15 秒全程地图事件：地震村民回头→鬼影钻出
- * 锚点亮→突变飞入→百鬼围城逼近大殿（锚点/黑雾/纸钱峰值+符文脉冲+
+ * 锚点亮→突变飞入→百鬼围城逼近大殿（锚点/黑雾/纸钱峰值+岩浆喷涌+
  * 镜头轻震）→黑雾稍退、鬼影散入基地周围→自动开打，无吞屏硬切。
  * S21（用户决定）：效果边界钳制在基地菱形内（鬼影/村民/锚点粒子不穿
  * 背景，见 ZhongyuanMapEvent.clampToDiamond）；背景恢宏山海同步黑化为
@@ -61,7 +61,7 @@ data class FestivalEnvConfig(
     /** 全局色调（夜幕幽蓝） */
     val toneColor: Color,
     val toneMaxAlpha: Float,
-    /** 地面符文主色 */
+    /** 幽蓝主色（鬼火/锚点光，S22 后不再画符文环） */
     val runeColor: Color,
     /** 鬼火粒子色 */
     val particleColor: Color,
@@ -167,7 +167,7 @@ object FestivalEnvironment {
     // ---------------- S16 分层美术素材（assets/art/festival/<name>.webp） ----------------
     const val ASSET_HELL_PLATE = "zhongyuan_hell_plate" // S21 刀山火海地狱底图（与世界底图同标定）
     const val ASSET_BACKDROP = "zhongyuan_backdrop"   // 鬼门牌坊+百鬼+血月+幽冥山影
-    const val ASSET_GROUND = "zhongyuan_ground"       // 等距幽蓝符文/纸钱地面纹理
+    const val ASSET_GROUND = ZhongyuanTransform.ASSET_CRACKED_GROUND // S22 焦土裂纹岩浆纹理（无圆圈无符文）
     const val ASSET_FOG = "zhongyuan_fog"             // 水墨黑雾（亮度转 alpha）
     const val ASSET_PAPER_SHEET = "paper_sheet"       // 纸钱单张（飘落粒子）
     const val ASSET_DECOR_LANTERN = "decor_lantern_ghost"
@@ -208,7 +208,7 @@ object FestivalEnvironment {
     /**
      * 时序（elapsedSec 0..15，S20 全程地图事件、无视频段）：
      * 地震村民回头→鬼影钻出锚点亮→突变飞入→百鬼围城高潮（11–13.5s
-     * 地面/装饰/粒子峰值+符文脉冲）→黑雾稍退散场（13.5–15s 各层回落
+     * 地面/装饰/粒子峰值+岩浆喷涌）→黑雾稍退散场（13.5–15s 各层回落
      * 但不消失）→开打。backdrop 恒 0（拆帧远景停用）。
      */
     fun phase(elapsedSec: Float): EnvPhase {
@@ -422,98 +422,20 @@ object FestivalEnvironment {
     }
 
     /**
-     * L3 地面（S16 素材+程序化动态）：幽蓝符文/纸钱纹理贴图（世界坐标、径向渐隐、
-     * 只绘可见区相交时）+ 三重等距符文环（刻度缓转，降透明作动态点缀）
-     * + 散布小符文呼吸 + 地震/高潮能量波纹扩散环。
+     * L3 地面变幻（S22，用户反馈删圆圈）：原三重符文环/散布小符文/能量
+     * 波纹扩散环/符文地面纹理全部删除——与场景无关的几何符号不再出现。
+     * 改为电影级地质灾变（ZhongyuanTransform）：山体崩塌落石尘烟（背景区）
+     * + 地面裂纹逐段蔓延张开 + 裂口岩浆涌动喷涌 + 焦土纹理溶解渐入，
+     * 全程连续无硬切。pulse 语义改为岩浆高潮强度（由时序内部驱动）。
      */
     fun DrawScope.drawGround(
         cfg: FestivalEnvConfig, alpha: Float, tSec: Float,
         visible: Rect, pulse: Float, quakeWave: Float, context: Context
     ) {
-        if (alpha <= 0.01f && quakeWave <= 0.01f) return
-        val c = center
-        val col = cfg.runeColor
-        if (alpha > 0.01f) {
-            val tex = ArtAssets.festival(context, ASSET_GROUND)
-            val gr = groundRect()
-            if (tex != null && gr.overlaps(visible)) {
-                drawImage(
-                    tex,
-                    dstOffset = IntOffset(gr.left.roundToInt(), gr.top.roundToInt()),
-                    dstSize = IntSize(gr.width.roundToInt(), gr.height.roundToInt()),
-                    alpha = (0.46f * alpha * (1f + 0.25f * pulse)).coerceAtMost(0.6f), // S17 降地面层不遮百鬼
-                    filterQuality = FilterQuality.High
-                )
-            }
-            // 鬼门背光在地面的紫色反射（北侧向中心晕开，呼应血月/幽冥）
-            drawOval(
-                brush = Brush.radialGradient(
-                    listOf(Color(0xFF7A4FD8).copy(alpha = 0.16f * alpha * (1f + 0.5f * pulse)),
-                        Color.Transparent),
-                    center = Offset(c.x, c.y - 430f), radius = 1050f
-                ),
-                topLeft = Offset(c.x - 1050f, c.y - 430f - 525f),
-                size = Size(2100f, 1050f)
-            )
-            // 符文环：等距椭圆（ry=rx/2 与网格 48×24 同比例）
-            for ((idx, rx) in listOf(520f, 880f, 1240f).withIndex()) {
-                val a = alpha * (0.34f - idx * 0.07f) * (1f + 0.6f * pulse)
-                drawOval(
-                    col.copy(alpha = a.coerceAtMost(0.8f)),
-                    topLeft = Offset(c.x - rx, c.y - rx / 2f),
-                    size = Size(rx * 2f, rx),
-                    style = Stroke(width = 5f - idx)
-                )
-                val ticks = 24 + idx * 12
-                val rot = tSec * 0.03f * (if (idx % 2 == 0) 1f else -1f)
-                for (k in 0 until ticks) {
-                    val ang = rot + k * 2f * PI.toFloat() / ticks
-                    val px = c.x + rx * cos(ang); val py = c.y + rx / 2f * sin(ang)
-                    if (!visible.contains(Offset(px, py))) continue
-                    val s = 13f - idx * 2f
-                    val diamond = Path().apply {
-                        moveTo(px, py - s / 2f); lineTo(px + s, py)
-                        lineTo(px, py + s / 2f); lineTo(px - s, py); close()
-                    }
-                    drawPath(diamond, col.copy(alpha = (a * 1.5f).coerceAtMost(0.9f)))
-                }
-            }
-            // 散布小符文：网格哈希确定性位置，呼吸明暗，只绘可见区
-            for (gx in 2 until GameConfig.GRID_N - 2 step 3) {
-                for (gy in 2 until GameConfig.GRID_N - 2 step 3) {
-                    val h = (gx * 73856093) xor (gy * 19349663)
-                    if ((h and 3) != 0) continue
-                    val (wx, wy) = GameConfig.gridToWorld(gx.toFloat(), gy.toFloat())
-                    if (!visible.contains(Offset(wx, wy))) continue
-                    val breathe = 0.5f + 0.5f * sin(tSec * 1.3f + (h % 17))
-                    val s = 16f
-                    val p = Path().apply {
-                        moveTo(wx, wy - s / 2f); lineTo(wx + s, wy)
-                        lineTo(wx, wy + s / 2f); lineTo(wx - s, wy); close()
-                    }
-                    drawPath(p, col.copy(alpha = alpha * (0.18f + 0.3f * breathe)),
-                        style = Stroke(width = 2.5f))
-                }
-            }
-        }
-        // 能量波纹：地震期（quakeWave 0..1 进度）与高潮脉冲各扩散一圈
-        if (quakeWave > 0.01f) {
-            val rx = 200f + quakeWave * 1500f
-            drawOval(
-                col.copy(alpha = 0.5f * (1f - quakeWave)),
-                topLeft = Offset(c.x - rx, c.y - rx / 2f),
-                size = Size(rx * 2f, rx), style = Stroke(width = 7f)
-            )
-        }
-        if (pulse > 0.01f) {
-            val frac = ((tSec - 10.5f) * 0.5f).mod(1f)
-            val rx = 300f + frac * 1300f
-            drawOval(
-                col.copy(alpha = 0.55f * pulse * (1f - frac)),
-                topLeft = Offset(c.x - rx, c.y - rx / 2f),
-                size = Size(rx * 2f, rx), style = Stroke(width = 8f)
-            )
-        }
+        // 地震期（alpha 尚小）裂纹已开始蔓延：取 alpha 与破裂进度的较大者
+        val a = if (tSec < 15f) maxOf(alpha, ZhongyuanTransform.crackProgress(tSec) * 0.9f) else alpha // 防守保持/渐退由 alpha 驱动，渐退时裂纹岩浆同步消散
+        if (a <= 0.01f) return
+        with(ZhongyuanTransform) { drawTransform(a, tSec, visible, context) }
     }
 
     /** 装饰件网格位置（环绕基地中心两圈），深度=gx+gy 进 Y 排序 */
