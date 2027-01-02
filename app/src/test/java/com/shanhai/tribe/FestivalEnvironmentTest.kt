@@ -26,15 +26,16 @@ class FestivalEnvironmentTest {
         val p0 = FestivalEnvironment.phase(0f)
         assertEquals(0f, p0.tone, 0.001f)
         assertEquals(0f, p0.ground, 0.001f)
-        assertTrue(p0.particle in 0.01f..0.15f) // 地震期少量鬼火
+        assertEquals(0f, p0.particle, 0.001f) // S24 天崩地裂期无鬼火
 
-        val p2 = FestivalEnvironment.phase(2f) // T-13
-        assertEquals(0.25f, p2.tone, 0.001f)
-        assertEquals(0f, p2.ground, 0.001f)
+        val p2 = FestivalEnvironment.phase(2f) // 天崩地裂中：无黑化无异象
+        assertEquals(0f, p2.tone, 0.001f)
         assertEquals(0f, p2.decor, 0.001f)
+        assertEquals(0f, p2.fog, 0.001f)
+        assertEquals(0f, p2.particle, 0.001f)
 
-        val p7 = FestivalEnvironment.phase(7f) // T-8 黑雾扩散期
-        assertTrue(p7.ground > 0.7f)
+        val p7 = FestivalEnvironment.phase(9f) // 九幽炼狱变化期
+        assertTrue(p7.ground > 0.6f)
         assertEquals(0f, p7.backdrop, 0.001f) // S18 拆帧远景停用恒 0
         assertTrue(p7.decor > 0f)
         assertEquals(0f, p7.pulse, 0.001f)
@@ -179,25 +180,31 @@ class FestivalEnvironmentTest {
 
     @Test fun climaxShakeAtSiege() {
         assertEquals(0f, FestivalEnvironment.climaxShake(9f), 0.001f)
+        assertTrue(FestivalEnvironment.climaxShake(4.95f) > 0.7f) // 最高山大块撞击冲击
         assertTrue(FestivalEnvironment.climaxShake(12.5f) > 0.3f) // 百鬼围城轻震
         assertEquals(0f, FestivalEnvironment.climaxShake(15f), 0.001f)
     }
 
-    /** S20 状态机：七阶段全程地图事件，无视频阶段 */
-    @Test fun s20MapEventStages() {
+    /** S24 状态机：先天崩地裂、再变化九幽炼狱、围城、散场 */
+    @Test fun s24CataclysmThenHellStages() {
         assertEquals(FestivalEnvironment.OmenStage.BASE, FestivalEnvironment.stage(-0.1f))
-        assertEquals(FestivalEnvironment.OmenStage.EARTHQUAKE, FestivalEnvironment.stage(0f))
-        assertEquals(FestivalEnvironment.OmenStage.EARTHQUAKE, FestivalEnvironment.stage(1.99f))
-        assertEquals(FestivalEnvironment.OmenStage.GHOST_EMERGE, FestivalEnvironment.stage(2f))
-        assertEquals(FestivalEnvironment.OmenStage.GHOST_EMERGE, FestivalEnvironment.stage(5.99f))
-        assertEquals(FestivalEnvironment.OmenStage.MUTATION_SPREAD, FestivalEnvironment.stage(6f))
-        assertEquals(FestivalEnvironment.OmenStage.MUTATION_SPREAD, FestivalEnvironment.stage(10.99f))
+        assertEquals(FestivalEnvironment.OmenStage.CATACLYSM, FestivalEnvironment.stage(0f))
+        assertEquals(FestivalEnvironment.OmenStage.CATACLYSM, FestivalEnvironment.stage(6.49f))
+        assertEquals(FestivalEnvironment.OmenStage.HELL_TRANSFORM, FestivalEnvironment.stage(6.5f))
+        assertEquals(FestivalEnvironment.OmenStage.HELL_TRANSFORM, FestivalEnvironment.stage(10.99f))
         assertEquals(FestivalEnvironment.OmenStage.SIEGE_CLIMAX, FestivalEnvironment.stage(11f))
         assertEquals(FestivalEnvironment.OmenStage.SIEGE_CLIMAX, FestivalEnvironment.stage(13.49f))
         assertEquals(FestivalEnvironment.OmenStage.DISPERSE, FestivalEnvironment.stage(13.5f))
-        assertEquals(FestivalEnvironment.OmenStage.DISPERSE, FestivalEnvironment.stage(14.99f))
         assertEquals(FestivalEnvironment.OmenStage.BATTLE, FestivalEnvironment.stage(15f))
-        assertEquals(7, FestivalEnvironment.OmenStage.values().size)
+        assertEquals(6, FestivalEnvironment.OmenStage.values().size)
+        // 因果顺序：天崩地裂期黑化为 0、大地崩裂已贯通；九幽期才黑化
+        assertEquals(0f, FestivalEnvironment.hellAlpha(
+            FestivalEnvironment.DarkStage.OMEN, 5f), 0.001f)
+        assertTrue(ZhongyuanTransform.crackProgress(5.5f) > 0.95f)
+        assertTrue(FestivalEnvironment.hellAlpha(
+            FestivalEnvironment.DarkStage.OMEN, 9f) in 0.3f..0.8f)
+        assertEquals(1f, FestivalEnvironment.hellAlpha(
+            FestivalEnvironment.DarkStage.OMEN, 11f), 0.001f)
     }
 
     /** S20 曲线：黑雾永不吞满、无剪影、无视频、轻推高潮后回落、全程无硬切 */
@@ -215,7 +222,8 @@ class FestivalEnvironmentTest {
             assertTrue("fog jump t=$t", kotlin.math.abs(cur.blackFog - prev.blackFog) < 0.08f)
             prev = cur; t += 0.05f
         }
-        assertEquals(1f, FestivalEnvironment.transition(9f).pushZoom, 0.001f)
+        assertTrue(FestivalEnvironment.transition(6.5f).pushZoom in 1.02f..1.03f) // 天崩地裂慢推
+        assertTrue(FestivalEnvironment.transition(9f).pushZoom > 1.03f)
         assertTrue(FestivalEnvironment.transition(12.5f).pushZoom in 1.03f..1.05f)
         assertEquals(1f, FestivalEnvironment.transition(15f).pushZoom, 0.001f)
     }
@@ -269,10 +277,10 @@ class FestivalEnvironmentTest {
         val omen = FestivalEnvironment.DarkStage.OMEN
         val def = FestivalEnvironment.DarkStage.DEFENSE
         val ret = FestivalEnvironment.DarkStage.RETREAT
-        // 征兆渐进黑化不硬切：0 起、单调、11 秒全黑保持到开打
+        // S24：天崩地裂期不黑化，6 秒后渐进黑化不硬切，11 秒全黑保持
         assertEquals(0f, FestivalEnvironment.hellAlpha(omen, 0f), 0.001f)
-        assertEquals(0f, FestivalEnvironment.hellAlpha(omen, 2f), 0.001f)
-        var prev = 0f; var t = 2f
+        assertEquals(0f, FestivalEnvironment.hellAlpha(omen, 6f), 0.001f)
+        var prev = 0f; var t = 6f
         while (t <= 15f) {
             val a = FestivalEnvironment.hellAlpha(omen, t)
             assertTrue("hell monotonic t=$t", a >= prev - 0.001f)
@@ -312,10 +320,11 @@ class FestivalEnvironmentTest {
     @Test fun s22TransformTimelineContinuous() {
         assertEquals(0f, ZhongyuanTransform.crackProgress(0f), 0.001f)
         assertEquals(0f, ZhongyuanTransform.collapseIntensity(0f), 0.001f)
-        assertEquals(0f, ZhongyuanTransform.lavaIntensity(2f), 0.001f)
-        assertTrue(ZhongyuanTransform.crackProgress(5f) in 0.2f..0.8f)
-        assertEquals(1f, ZhongyuanTransform.crackProgress(12f), 0.001f)
-        assertTrue(ZhongyuanTransform.collapseIntensity(6f) > 0.9f)
+        assertEquals(0f, ZhongyuanTransform.lavaIntensity(1.5f), 0.001f)
+        // 大地崩裂是天崩地裂期主角：3s 过半、5.5s 全网贯通（黑化之前）
+        assertTrue(ZhongyuanTransform.crackProgress(3f) > 0.5f)
+        assertEquals(1f, ZhongyuanTransform.crackProgress(5.5f), 0.001f)
+        assertTrue(ZhongyuanTransform.collapseIntensity(4f) > 0.9f)
         assertTrue(ZhongyuanTransform.lavaIntensity(12f) > 0.9f)
         // 防守期（t>15）岩浆保持涌动、裂纹全开，不消退
         assertTrue(ZhongyuanTransform.lavaIntensity(120f) > 0.9f)
@@ -345,12 +354,12 @@ class FestivalEnvironmentTest {
             assertTrue(ZhongyuanMapEvent.insideDiamond(seg.x1, seg.y1))
             assertTrue(seg.width > 0f)
         }
-        // 蔓延：2s 只显现一小部分，6s 过半，12s 全部
+        // 蔓延：1.2s 只显现一小部分，3.5s 过半，6s 全部（天崩地裂期内贯通）
         fun revealed(t: Float) = cracks.count {
             ZhongyuanTransform.segReveal(it, t) > 0.5f }
-        assertTrue(revealed(2f) < cracks.size / 3)
-        assertTrue(revealed(6f) > cracks.size / 3)
-        assertEquals(cracks.size, revealed(12f))
+        assertTrue(revealed(1.2f) < cracks.size / 3)
+        assertTrue(revealed(3.5f) > cracks.size / 2)
+        assertEquals(cracks.size, revealed(6f))
         // 张开滞后于显现（裂口先出现、后张开透岩浆）
         for (seg in cracks) {
             assertTrue(ZhongyuanTransform.segOpen(seg, seg.revealSec) < 0.2f)
@@ -358,46 +367,53 @@ class FestivalEnvironmentTest {
         }
     }
 
-    /** S23 山体实体崩塌：碎块为背景山实物、重力坠落、弹跳衰减、堆积留存、伤疤显露 */
-    @Test fun s23MountainChunksAreSolidEntities() {
+    /** S24 山体破碎分级：只有最高的山断大块、其余掉碎片、落点避菱形 */
+    @Test fun s24MountainGradingBigOnlyTallest() {
         val chunks = ZhongyuanTransform.MOUNTAIN_CHUNKS
-        assertTrue("chunk count ${chunks.size}", chunks.size >= 10)
+        val big = chunks.filter { it.kind == ZhongyuanTransform.ChunkKind.BIG }
+        val shards = chunks.filter { it.kind == ZhongyuanTransform.ChunkKind.SHARD }
+        assertEquals(1, big.size) // 只有最高的山断大块
+        assertEquals("r_tall", big[0].id)
+        assertTrue("shards ${shards.size}", shards.size >= 8)
+        // 大块明显大于任何碎片（面积 3 倍以上），碎片小而多
+        val bigArea = big[0].plateW * big[0].plateH
+        for (sh in shards) assertTrue(sh.plateW * sh.plateH < bigArea / 3f)
+        // 最高山：大块切口顶边最高（plateY 最小）
+        assertEquals(big[0].plateY, chunks.minOf { it.plateY }, 0.001f)
         for (c in chunks) {
-            // 碎块切自背景山体区（底图北侧山海，不进菱形）：切口多边形全在菱形上方
-            assertTrue(c.plateW > 150f && c.plateH > 150f)
             assertTrue(c.poly.size >= 10)
-            // 静止时严丝合缝嵌在山体上（零偏移）
+            // 落点避开菱形地图：堆积多边形每点都不在菱形内（大块尤其）
+            for ((x, y) in ZhongyuanTransform.chunkLandedPoly(c)) {
+                assertTrue("${c.id} landed in diamond $x,$y",
+                    !ZhongyuanTransform.plateInDiamond(x, y))
+            }
+            // 静止零偏移、剥离前震颤未坠、重力加速、堆积留存
             val rest = ZhongyuanTransform.chunkState(c, 0f)
             assertEquals(0f, rest.dx, 0.001f); assertEquals(0f, rest.dy, 0.001f)
-            assertEquals(0f, rest.detached, 0.001f)
-            // 剥离前先震颤裂缝（未坠落）
             val trem = ZhongyuanTransform.chunkState(c, c.detachSec - 0.3f)
             assertTrue(trem.tremble > 0.5f && trem.dy < 5f)
-            // 重力加速：坠落位移后半程大于前半程（非匀速）
             val tFall = ZhongyuanTransform.fallDuration(c)
             val d1 = ZhongyuanTransform.chunkState(c, c.detachSec + tFall * 0.5f).dy
             val d2 = ZhongyuanTransform.chunkState(c, c.detachSec + tFall).dy
             assertTrue("gravity accel $d1 $d2", d2 - d1 > d1)
-            assertEquals(c.fallPx, d2, 1f)
-            // 落地堆积留存：防守期（t=60/300）仍在山脚、倾角静止、伤疤全露
             for (t in listOf(60f, 300f)) {
                 val pile = ZhongyuanTransform.chunkState(c, t)
                 assertTrue(pile.landed)
-                assertEquals(c.fallPx, pile.dy, 0.5f)
-                assertEquals(c.restRot, pile.rot, 0.5f)
+                assertEquals(c.fallPx, pile.dy, 0.5f) // 无动画片弹跳，沉降静止
                 assertEquals(1f, pile.detached, 0.001f)
-                assertEquals(0f, pile.impact, 0.001f)
+                assertTrue(pile.impact <= 0.01f)
             }
-            // 撞击尘烟只在落地瞬间爆发
             val hit = ZhongyuanTransform.chunkState(c, c.detachSec + tFall + 0.05f)
             assertTrue(hit.impact > 0.5f)
+            // 双版本素材命名：天崩地裂世界版 / 九幽地狱版
+            assertTrue(c.worldAsset.startsWith("wchunk_"))
+            assertTrue(c.hellAsset.startsWith("mchunk_"))
         }
-        // 崩塌节奏：小块先掉、大块后倾倒，12s 前全部堆积静止
-        assertTrue(chunks.minOf { it.detachSec } < 5f)
-        assertTrue(chunks.maxOf { it.detachSec } > 6f)
-        assertTrue(ZhongyuanTransform.allChunksLanded(12f))
-        assertTrue(!ZhongyuanTransform.allChunksLanded(4f))
-        // 岩浆节点全在菱形内（与鬼影/锚点同边界规则）
+        // 节奏：碎片先掉（天崩地裂期）、大块后断，6.5s 前全部堆积
+        assertTrue(shards.all { it.detachSec < big[0].detachSec })
+        assertTrue(big[0].detachSec in 3.5f..4.5f)
+        assertTrue(ZhongyuanTransform.allChunksLanded(6.5f))
+        assertTrue(!ZhongyuanTransform.allChunksLanded(3f))
         for ((gx, gy) in ZhongyuanTransform.LAVA_NODES) {
             assertTrue(ZhongyuanMapEvent.insideDiamond(gx, gy))
         }

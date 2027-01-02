@@ -117,16 +117,18 @@ object FestivalEnvironment {
 
     // ---------------- S20 地图事件状态机（纯函数可单测） ----------------
 
-    /** 统一演出阶段，与 15 秒倒计时同一时间基准（elapsedSec 0..15），全程无视频 */
-    enum class OmenStage { BASE, EARTHQUAKE, GHOST_EMERGE, MUTATION_SPREAD, SIEGE_CLIMAX, DISPERSE, BATTLE }
+    /**
+     * 统一演出阶段（S24 顺序，用户定）：先天崩地裂、再变化九幽炼狱。
+     * 与 15 秒倒计时同一时间基准，全程无视频。
+     */
+    enum class OmenStage { BASE, CATACLYSM, HELL_TRANSFORM, SIEGE_CLIMAX, DISPERSE, BATTLE }
 
     fun stage(elapsedSec: Float): OmenStage = when {
         elapsedSec < 0f -> OmenStage.BASE
-        elapsedSec < 2f -> OmenStage.EARTHQUAKE        // T-15~13 地震村民回头
-        elapsedSec < 6f -> OmenStage.GHOST_EMERGE      // T-13~9 鬼影钻出锚点亮
-        elapsedSec < 11f -> OmenStage.MUTATION_SPREAD  // T-9~4 突变+边缘飞入扩散
-        elapsedSec < 13.5f -> OmenStage.SIEGE_CLIMAX   // T-4~1.5 百鬼围城逼近大殿
-        elapsedSec < 15f -> OmenStage.DISPERSE         // T-1.5~0 黑雾稍退鬼影散开
+        elapsedSec < 6.5f -> OmenStage.CATACLYSM       // 天崩地裂：地震/大地崩裂岩浆/山崩
+        elapsedSec < 11f -> OmenStage.HELL_TRANSFORM   // 九幽炼狱：黑化刀山火海/鬼影突变
+        elapsedSec < 13.5f -> OmenStage.SIEGE_CLIMAX   // 百鬼围城逼近大殿
+        elapsedSec < 15f -> OmenStage.DISPERSE         // 黑雾稍退鬼影散开
         else -> OmenStage.BATTLE
     }
 
@@ -153,10 +155,13 @@ object FestivalEnvironment {
 
     fun transition(elapsedSec: Float): TransitionPhase {
         val t = elapsedSec
-        val blackFog = 0.55f * smoothstep(6f, 11.5f, t) *
+        val blackFog = 0.55f * smoothstep(7.5f, 11.5f, t) *
             (1f - 0.45f * smoothstep(13.5f, 15f, t))
-        val pushZoom = 1f + 0.04f * smoothstep(9f, 12f, t) *
-            (1f - smoothstep(13.5f, 15f, t))
+        // 电影镜头：天崩地裂期缓慢推近（1→1.025），九幽变化继续推至
+        // 围城 1.05，散场回落——全程单向慢推，无动画片式跳切
+        val pushZoom = 1f + 0.025f * smoothstep(0.5f, 6.5f, t) +
+            0.025f * smoothstep(6.5f, 12f, t) * (1f - smoothstep(13.5f, 15f, t)) -
+            0.025f * smoothstep(13.5f, 15f, t)
         return TransitionPhase(
             stage = stage(t), blackFog = blackFog.coerceIn(0f, 1f),
             silhouette = 0f, pushZoom = pushZoom,
@@ -214,23 +219,30 @@ object FestivalEnvironment {
     fun phase(elapsedSec: Float): EnvPhase {
         val t = elapsedSec.coerceIn(0f, 15f)
         val recede = 1f - 0.35f * smoothstep(13.5f, 15f, t)
+        // S24：天崩地裂期（<6.5s）色调/雾/装饰/鬼火全为 0——先地质灾变，
+        // 九幽炼狱变化（6.5–11s）才黑化与异象登场
         return EnvPhase(
-            tone = ramp(t, 0f to 0f, 2f to 0.25f, 6f to 0.55f, 11f to 0.9f, 13.5f to 1f) * recede,
-            ground = ramp(t, 0f to 0f, 2f to 0f, 6f to 0.7f, 11f to 1f, 13.5f to 1f) * recede,
+            tone = ramp(t, 0f to 0f, 6.5f to 0f, 9f to 0.55f, 11f to 0.9f, 13.5f to 1f) * recede,
+            ground = ramp(t, 0f to 0f, 6f to 0.1f, 9f to 0.7f, 11f to 1f, 13.5f to 1f) * recede,
             backdrop = 0f,
-            fog = ramp(t, 0f to 0f, 2f to 0.15f, 6f to 0.55f, 11f to 0.95f, 13.5f to 1f) * recede,
-            decor = ramp(t, 0f to 0f, 6f to 0f, 9f to 0.85f, 11f to 1f, 13.5f to 1f) * recede,
-            particle = ramp(t, 0f to 0.06f, 2f to 0.22f, 6f to 0.5f, 11f to 0.9f, 13.5f to 1f) * recede,
+            fog = ramp(t, 0f to 0f, 6.5f to 0f, 9f to 0.55f, 11f to 0.95f, 13.5f to 1f) * recede,
+            decor = ramp(t, 0f to 0f, 7.5f to 0f, 10f to 0.85f, 11f to 1f, 13.5f to 1f) * recede,
+            particle = ramp(t, 0f to 0f, 6.5f to 0f, 9f to 0.5f, 11f to 0.9f, 13.5f to 1f) * recede,
             pulse = if (t < 10.5f || t >= 14.8f) 0f
                 else smoothstep(10.5f, 11.5f, t) * (1f - smoothstep(14f, 14.8f, t)) *
                     (0.6f + 0.4f * sin((t - 10.5f) * PI.toFloat() * 1.6f))
         )
     }
 
-    /** 高潮镜头轻震（S20 百鬼围城 11–13.5s 渐强，散场回落，无视频段） */
+    /**
+     * 镜头震动（电影冲击，非持续抖）：天崩地裂主震 0–2s、最高山大块
+     * 撞击冲击波约 4.9s 脉冲、百鬼围城 11–13.5s 轻震；其余时间静稳。
+     */
     fun climaxShake(elapsedSec: Float): Float {
         val t = elapsedSec.coerceIn(0f, 15f)
-        return smoothstep(10.8f, 12f, t) * (1f - smoothstep(13.5f, 14.5f, t)) * 0.4f
+        val impact = kotlin.math.exp(-kotlin.math.abs(t - 4.95f) * 2.6f) * 0.85f
+        val siege = smoothstep(10.8f, 12f, t) * (1f - smoothstep(13.5f, 14.5f, t)) * 0.4f
+        return maxOf(if (t in 3.8f..6.5f) impact else 0f, siege)
     }
 
     // ---------------- S21 暗黑持续：征兆→防守全程，成功后渐退 ----------------
@@ -248,7 +260,8 @@ object FestivalEnvironment {
      */
     fun hellAlpha(stage: DarkStage, tSec: Float): Float = when (stage) {
         DarkStage.NONE -> 0f
-        DarkStage.OMEN -> smoothstep(2f, 11f, tSec)
+        DarkStage.OMEN -> smoothstep(ZhongyuanTransform.HELL_START_SEC,
+            ZhongyuanTransform.HELL_END_SEC, tSec) // S24 天崩地裂后才黑化
         DarkStage.DEFENSE -> 1f
         DarkStage.RETREAT -> 1f - smoothstep(0f, RETREAT_SEC, tSec)
     }
@@ -430,12 +443,13 @@ object FestivalEnvironment {
      */
     fun DrawScope.drawGround(
         cfg: FestivalEnvConfig, alpha: Float, tSec: Float,
-        visible: Rect, pulse: Float, quakeWave: Float, context: Context
+        visible: Rect, pulse: Float, quakeWave: Float, context: Context,
+        hellAlpha: Float = 0f
     ) {
-        // 地震期（alpha 尚小）裂纹已开始蔓延：取 alpha 与破裂进度的较大者
-        val a = if (tSec < 15f) maxOf(alpha, ZhongyuanTransform.crackProgress(tSec) * 0.9f) else alpha // 防守保持/渐退由 alpha 驱动，渐退时裂纹岩浆同步消散
+        // 天崩地裂期大地崩裂是主角（alpha 尚小）：取 alpha 与破裂进度较大者
+        val a = if (tSec < 15f) maxOf(alpha, ZhongyuanTransform.crackProgress(tSec) * 0.95f) else alpha // 防守保持/渐退由 alpha 驱动，渐退时裂纹岩浆同步消散
         if (a <= 0.01f) return
-        with(ZhongyuanTransform) { drawTransform(a, tSec, visible, context) }
+        with(ZhongyuanTransform) { drawTransform(a, tSec, visible, context, hellAlpha) }
     }
 
     /** 装饰件网格位置（环绕基地中心两圈），深度=gx+gy 进 Y 排序 */

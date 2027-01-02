@@ -28,13 +28,16 @@ import kotlin.random.Random
  * S22 中元地图变幻（用户真机反馈）：删掉一切圆圈/符文环/扩散环——与场景
  * 无关的几何符号全部移除。变幻改为有因果的电影级地质灾变，全程连续无硬切：
  *
- *  1. 山体实体崩塌（S23）：背景山切成带岩层断面的实物碎块，整块剥离
- *     倾倒、重力加速滚落、撞击弹跳、堆积山脚留存，露出断面伤疤；
- *     粒子只作撞击尘烟辅助。只发生在背景山海区，不进菱形。
- *  2. 地面破裂：裂纹自裂隙锚点与大殿四周地面逐段蔓延（确定性分支网络，
- *     按蔓延距离逐帧显现、裂口随时间张开），钳制在基地菱形内。
- *  3. 岩浆喷涌：裂口深处先透暗红、继而岩浆光涌动（流动亮斑沿裂纹行进）、
- *     节点处岩浆池不规则胀缩、火星与熔岩滴喷溅升腾。
+ * S24 顺序（用户定）：先天崩地裂、再变化九幽炼狱，因果分明——
+ *  0–6.5s 天崩地裂（正常山海上发生）：地震→大地崩裂（裂纹蔓延张开、
+ *     岩浆喷涌，菱形内主角）→山体破碎分级（只有最高的山断大块整块
+ *     倾倒、落点避开菱形；其余山只掉碎片）→尘烟沉降。此时无鬼影、
+ *     无黑化。
+ *  6–11s 九幽炼狱：背景山海黑化刀山火海/森罗地狱（碎块/伤疤纹理由
+ *     世界版交叉溶解为地狱版），鬼影/村民突变/锚点此时才登场
+ *     （见 ZhongyuanMapEvent/FestivalEnvironment 时序）。
+ * 电影质感：重力坠落、单次撞击沉降（无动画片式多次弹跳）、尘烟
+ * 体积光、镜头慢推+冲击震，杜绝扁平夸张。
  *
  * 全部状态为 elapsedSec 确定性纯函数（防守期 t>15 保持全开持续涌动，
  * 成功渐退由调用方 alpha 等比缩放）。焦土裂纹纹理为生成美术素材
@@ -53,19 +56,25 @@ object ZhongyuanTransform {
 
     // ---------------- 变幻阶段强度（纯函数，帧间连续） ----------------
 
-    /** 山体崩塌强度：地震后 1.2s 起、3.5–9s 最盛、高潮后转入持续余崩 */
+    /** 天崩地裂阶段终点（秒）：此前只有地质灾变，无黑化无鬼影 */
+    const val CATACLYSM_END_SEC = 6.5f
+    /** 九幽炼狱变化窗口（秒）：背景黑化与鬼影登场 */
+    const val HELL_START_SEC = 6.0f
+    const val HELL_END_SEC = 11.0f
+
+    /** 山体崩塌强度：天崩地裂期 0.8s 起、2.5–5s 最盛、尘烟沉降后转余尘 */
     fun collapseIntensity(tSec: Float): Float =
-        smoothstep(1.0f, 4.2f, tSec) * (1f - 0.45f * smoothstep(11f, 14f, tSec))
+        smoothstep(0.5f, 3.6f, tSec) * (1f - 0.55f * smoothstep(5.5f, 8f, tSec))
 
-    /** 地面破裂总进度 0..1：1.0s 第一道裂纹，9.5s 全网贯通 */
-    fun crackProgress(tSec: Float): Float = smoothstep(1.0f, 9.5f, tSec)
+    /** 大地崩裂总进度 0..1：0.6s 第一道裂纹，5.2s 全网贯通（主角，先于黑化） */
+    fun crackProgress(tSec: Float): Float = smoothstep(0.6f, 5.2f, tSec)
 
-    /** 岩浆涌动强度：裂口张开后 3.5s 起涌，11s 高潮峰值，防守全程保持 */
+    /** 岩浆涌动强度：裂口张开后 2.0s 起涌，5s 峰值，防守全程保持 */
     fun lavaIntensity(tSec: Float): Float =
-        smoothstep(3.5f, 8f, tSec) * (0.82f + 0.18f * smoothstep(10.5f, 12.5f, tSec))
+        smoothstep(2.0f, 5.0f, tSec) * (0.85f + 0.15f * smoothstep(10.5f, 12.5f, tSec))
 
-    /** 焦土纹理溶解：2.5–10s 渐进吞没草地（不硬切） */
-    fun scorchedAlpha(tSec: Float): Float = 0.68f * smoothstep(1.8f, 8.5f, tSec)
+    /** 焦土纹理溶解：崩裂后 3.0–8.0s 渐进吞没草地（不硬切） */
+    fun scorchedAlpha(tSec: Float): Float = 0.78f * smoothstep(2.2f, 7.0f, tSec)
 
     // ---------------- 裂纹网络（确定性生成，菱形内） ----------------
 
@@ -77,8 +86,8 @@ object ZhongyuanTransform {
 
     /** 裂纹源头：四处裂隙锚点 + 大殿四周地面（地震震中） */
     private val CRACK_SOURCES = listOf(
-        21f to 30f, 38f to 26f, 27f to 40f, 34f to 19f,
-        25f to 25f, 34f to 34f, 24f to 35f, 36f to 24f
+        16f to 22f, 44f to 20f, 20f to 42f, 42f to 40f,
+        29f to 29f, 24f to 24f, 35f to 34f, 29f to 15f
     )
 
     /**
@@ -90,23 +99,23 @@ object ZhongyuanTransform {
         val out = mutableListOf<CrackSeg>()
         CRACK_SOURCES.forEachIndexed { si, (sx, sy) ->
             val rnd = Random(9100 + si * 131)
-            val startSec = 1.0f + si * 0.4f
+            val startSec = 0.6f + si * 0.2f
             repeat(3) { branch ->
                 var x = sx; var y = sy
                 var ang = rnd.nextFloat() * 2f * PI.toFloat()
                 var dist = 0f
-                val steps = 13 + rnd.nextInt(7)
+                val steps = 18 + rnd.nextInt(9)
                 repeat(steps) { step ->
                     ang += (rnd.nextFloat() - 0.5f) * 1.25f
-                    val len = 0.75f + rnd.nextFloat() * 0.95f
+                    val len = 1.0f + rnd.nextFloat() * 1.05f
                     val nx = x + cos(ang) * len
                     val ny = y + sin(ang) * len * 0.82f
                     val (cx, cy) = ZhongyuanMapEvent.clampToDiamond(nx, ny)
                     dist += len
                     out += CrackSeg(
                         x, y, cx, cy,
-                        revealSec = startSec + dist * 0.3f,
-                        width = (5.6f - step * 0.3f).coerceAtLeast(1.7f),
+                        revealSec = startSec + dist * 0.085f,
+                        width = (9.2f - step * 0.34f).coerceAtLeast(2.6f),
                         seed = si * 100 + branch * 20 + step
                     )
                     // 分叉细枝
@@ -124,8 +133,8 @@ object ZhongyuanTransform {
                             bdist += bl
                             out += CrackSeg(
                                 bx, by, bcx, bcy,
-                                revealSec = startSec + bdist * 0.3f,
-                                width = (2.6f - bs * 0.45f).coerceAtLeast(1.0f),
+                                revealSec = startSec + bdist * 0.085f,
+                                width = (3.4f - bs * 0.5f).coerceAtLeast(1.3f),
                                 seed = si * 100 + 60 + branch * 10 + bs
                             )
                             bx = bcx; by = bcy
@@ -144,7 +153,7 @@ object ZhongyuanTransform {
 
     /** 裂口张开度 0..1：显现后 2.5 秒内逐渐张开（岩浆随之涌出） */
     fun segOpen(seg: CrackSeg, tSec: Float): Float =
-        smoothstep(seg.revealSec + 0.3f, seg.revealSec + 2.8f, tSec)
+        smoothstep(seg.revealSec + 0.25f, seg.revealSec + 2.2f, tSec)
 
     // ---------------- 山体实体崩塌（S23：背景山切成实物碎块） ----------------
 
@@ -155,35 +164,55 @@ object ZhongyuanTransform {
      * 原位露出断面伤疤（暗岩内层+岩浆裂纹）。粒子只作撞击尘烟辅助，
      * 不再用落石粒子冒充崩塌。坐标为底图像素（2816×1408）。
      */
+    /** 山体破碎分级（S24 用户定）：只有最高的山断大块，其余只掉碎片 */
+    enum class ChunkKind { BIG, SHARD }
+
     data class MountainChunk(
-        val id: String, val plateX: Float, val plateY: Float,
+        val id: String, val kind: ChunkKind,
+        val plateX: Float, val plateY: Float,
         val plateW: Float, val plateH: Float,
-        /** 切口多边形（底图坐标，伤疤绘制用） */
+        /** 切口多边形（底图坐标，落点避菱形断言用） */
         val poly: FloatArray,
-        /** 剥离时刻（小块先掉、大块后倾倒） */
+        /** 剥离时刻（碎片 1.9–3.5s 先掉、最高山大块 4.1s 断裂倾倒） */
         val detachSec: Float,
-        /** 坠落高度（底图 px，落点即山脚堆积处） */
+        /** 坠落高度（底图 px） */
         val fallPx: Float,
-        /** 横向漂移（顺坡向外） */
+        /** 横向漂移（顺坡向外；大块向东落背景山脚，避开菱形） */
         val driftX: Float,
         /** 静止堆积倾角 */
         val restRot: Float
-    )
+    ) {
+        /** 世界版素材（天崩地裂期，正常山体） */
+        val worldAsset: String get() = "wchunk_$id"
+        /** 地狱版素材（九幽炼狱期，刀山碎块） */
+        val hellAsset: String get() = "mchunk_$id"
+        val worldScar: String get() = "wscar_$id"
+        val hellScar: String get() = "mscar_$id"
+    }
 
     val MOUNTAIN_CHUNKS: List<MountainChunk> = listOf(
-        MountainChunk("mchunk_l_peak", 140f, 205f, 540f, 415f, floatArrayOf(150f,330f,208f,286f,262f,229f,330f,205f,406f,209f,456f,226f,520f,250f,550f,292f,590f,332f,640f,400f,609f,455f,584f,487f,540f,560f,446f,586f,361f,569f,250f,580f,227f,551f,158f,519f,140f,470f,118f,414f,130f,374f), 7.8f, 240f, -105f, -13.2f),
-        MountainChunk("mchunk_l_slope", 520f, 320f, 506f, 376f, floatArrayOf(560f,400f,631f,372f,693f,345f,800f,320f,864f,385f,942f,421f,990f,470f,985f,542f,969f,577f,920f,650f,813f,652f,732f,658f,640f,660f,619f,633f,571f,590f,520f,540f,526f,499f,555f,449f), 9.0f, 200f, -60f, 10.5f),
-        MountainChunk("mchunk_l_ridge", 800f, 225f, 444f, 399f, floatArrayOf(830f,300f,920f,259f,961f,264f,1040f,225f,1108f,292f,1151f,353f,1210f,400f,1161f,469f,1135f,509f,1120f,580f,1052f,594f,953f,605f,900f,590f,879f,551f,846f,491f,800f,450f,804f,403f,821f,357f), 7.0f, 224f, 82f, 14.9f),
-        MountainChunk("mchunk_r_tall", 1800f, 0f, 356f, 706f, floatArrayOf(1840f,10f,1909f,19f,1957f,17f,2030f,0f,2065f,88f,2081f,185f,2110f,300f,2103f,396f,2064f,521f,2050f,620f,1973f,633f,1958f,630f,1880f,660f,1833f,548f,1847f,448f,1800f,360f,1801f,237f,1808f,117f), 9.5f, 192f, 97f, 11.6f),
-        MountainChunk("mchunk_r_spire1", 2140f, 190f, 318f, 548f, floatArrayOf(2170f,300f,2195f,271f,2270f,245f,2310f,190f,2334f,259f,2394f,354f,2420f,430f,2396f,519f,2388f,606f,2380f,680f,2304f,675f,2288f,687f,2210f,700f,2174f,639f,2170f,540f,2140f,480f,2152f,427f,2142f,367f), 8.3f, 216f, 120f, -16.0f),
-        MountainChunk("mchunk_r_spire2", 2470f, 215f, 328f, 533f, floatArrayOf(2510f,330f,2562f,289f,2600f,243f,2640f,215f,2655f,306f,2734f,372f,2760f,470f,2755f,537f,2752f,617f,2720f,700f,2647f,710f,2590f,725f,2540f,710f,2518f,639f,2493f,565f,2470f,500f,2485f,460f,2516f,375f), 7.5f, 208f, 105f, 13.8f),
-        MountainChunk("mchunk_l_foot", 230f, 510f, 460f, 320f, floatArrayOf(280f,560f,374f,543f,472f,542f,540f,510f,592f,571f,632f,621f,660f,680f,623f,712f,609f,765f,560f,800f,503f,782f,417f,804f,320f,790f,287f,746f,264f,731f,230f,680f,267f,639f,272f,608f), 5.7f, 152f, -127f, -9.4f),
-        MountainChunk("mchunk_r_foot", 1970f, 550f, 440f, 330f, floatArrayOf(2030f,600f,2135f,572f,2165f,562f,2270f,550f,2301f,624f,2365f,679f,2380f,730f,2316f,775f,2312f,796f,2260f,850f,2178f,858f,2124f,830f,2050f,830f,2031f,771f,2008f,747f,1970f,710f,2004f,685f,1992f,636f), 6.2f, 144f, 135f, 8.8f),
-        MountainChunk("mchunk_l_shard", 640f, 210f, 264f, 284f, floatArrayOf(640f,250f,698f,242f,748f,231f,790f,210f,813f,250f,855f,297f,880f,340f,854f,377f,807f,409f,790f,470f,720f,465f,697f,425f,650f,430f,672f,390f,665f,312f), 5.0f, 264f, -75f, -20.9f),
-        MountainChunk("mchunk_r_shard", 2030f, 330f, 254f, 314f, floatArrayOf(2050f,380f,2083f,362f,2129f,345f,2180f,330f,2207f,379f,2213f,450f,2260f,500f,2233f,550f,2183f,589f,2140f,620f,2108f,594f,2084f,548f,2030f,520f,2013f,459f,2038f,426f), 5.4f, 256f, 90f, 19.8f),
-        MountainChunk("mchunk_l_shard2", 80f, 420f, 272f, 322f, floatArrayOf(90f,470f,147f,436f,211f,434f,240f,420f,250f,461f,304f,520f,330f,580f,278f,617f,241f,691f,220f,720f,198f,720f,139f,665f,80f,660f,96f,585f,103f,553f), 4.7f, 192f, -90f, 17.1f),
-        MountainChunk("mchunk_r_shard2", 2360f, 470f, 262f, 332f, floatArrayOf(2380f,520f,2417f,483f,2494f,493f,2520f,470f,2534f,509f,2558f,570f,2600f,640f,2548f,683f,2496f,732f,2480f,780f,2427f,739f,2375f,698f,2360f,680f,2374f,627f,2355f,558f), 5.9f, 176f, 112f, -12.1f),
+        MountainChunk("r_tall", ChunkKind.BIG, 1800f, 0f, 340f, 690f, floatArrayOf(1840f,10f,1909f,19f,1957f,17f,2030f,0f,2065f,88f,2081f,185f,2110f,300f,2103f,396f,2064f,521f,2050f,620f,1973f,633f,1958f,630f,1880f,660f,1833f,548f,1847f,448f,1800f,360f,1801f,237f,1808f,117f), 4.1f, 170f, 310f, 7.0f),
+        MountainChunk("shard_l_peak", ChunkKind.SHARD, 383f, 307f, 109f, 105f, floatArrayOf(475f,350f,470f,371f,454f,395f,423f,387f,399f,379f,383f,361f,394f,341f,399f,320f,422f,308f,452f,307f,459f,334f), 2.2f, 151f, -96f, -18f),
+        MountainChunk("shard_l_ridge", ChunkKind.SHARD, 923f, 319f, 94f, 94f, floatArrayOf(1000f,360f,998f,381f,979f,396f,955f,388f,941f,379f,923f,369f,925f,351f,927f,326f,953f,319f,978f,324f,996f,339f), 2.8f, 151f, -160f, 14f),
+        MountainChunk("shard_l_foot", ChunkKind.SHARD, 398f, 600f, 85f, 98f, floatArrayOf(463f,640f,466f,660f,448f,674f,423f,681f,409f,660f,398f,648f,400f,632f,408f,618f,423f,600f,442f,615f,463f,621f), 1.9f, 122f, -88f, 16f),
+        MountainChunk("shard_l_far", ChunkKind.SHARD, 159f, 457f, 92f, 112f, floatArrayOf(227f,500f,234f,525f,216f,541f,193f,552f,179f,526f,170f,509f,159f,486f,173f,465f,195f,463f,217f,457f,228f,478f), 2.5f, 136f, -64f, -20f),
+        MountainChunk("shard_mid_hill", ChunkKind.SHARD, 1076f, 261f, 108f, 89f, floatArrayOf(1167f,300f,1141f,312f,1137f,333f,1115f,324f,1088f,331f,1095f,306f,1076f,288f,1093f,273f,1113f,261f,1140f,261f,1145f,285f), 3.2f, 136f, -144f, 12f),
+        MountainChunk("shard_r_spire1", ChunkKind.SHARD, 2236f, 391f, 98f, 100f, floatArrayOf(2317f,430f,2314f,454f,2296f,470f,2274f,474f,2254f,463f,2236f,444f,2246f,418f,2250f,391f,2275f,398f,2295f,393f,2311f,407f), 2.6f, 158f, 88f, -16f),
+        MountainChunk("shard_r_spire2", ChunkKind.SHARD, 2574f, 432f, 105f, 106f, floatArrayOf(2662f,470f,2661f,498f,2642f,521f,2614f,507f,2588f,508f,2574f,483f,2576f,456f,2599f,444f,2615f,439f,2636f,432f,2660f,442f), 3.0f, 144f, 64f, 15f),
+        MountainChunk("shard_r_foot", ChunkKind.SHARD, 2184f, 662f, 87f, 71f, floatArrayOf(2249f,690f,2254f,709f,2233f,716f,2215f,715f,2196f,714f,2184f,698f,2185f,681f,2196f,666f,2215f,662f,2232f,665f,2254f,670f), 2.0f, 115f, 104f, 10f),
+        MountainChunk("shard_r_tallfrag", ChunkKind.SHARD, 1919f, 246f, 93f, 90f, floatArrayOf(1995f,280f,1991f,304f,1973f,316f,1955f,319f,1940f,307f,1919f,294f,1933f,270f,1943f,256f,1956f,246f,1971f,249f,1984f,261f), 3.5f, 172f, 152f, 20f),
+        MountainChunk("shard_r_hill", ChunkKind.SHARD, 2435f, 609f, 108f, 84f, floatArrayOf(2526f,640f,2514f,657f,2497f,671f,2473f,676f,2459f,659f,2441f,649f,2435f,629f,2450f,612f,2474f,609f,2492f,618f,2509f,624f), 2.4f, 108f, 80f, -12f),
     )
+
+    /** 底图坐标是否在基地菱形内（中心 1404,700 半宽 670 半高 345.5） */
+    fun plateInDiamond(x: Float, y: Float): Boolean =
+        abs(x - 1404f) / 670f + abs(y - 700f) / 345.5f < 1f
+
+    /** 碎块堆积落点多边形（平移后）：大块与碎片全避开菱形（单测断言） */
+    fun chunkLandedPoly(chunk: MountainChunk): List<Pair<Float, Float>> =
+        (chunk.poly.indices step 2).map {
+            (chunk.poly[it] + chunk.driftX) to (chunk.poly[it + 1] + chunk.fallPx)
+        }
 
     /** 碎块运动状态（底图 px 偏移/倾角/阶段强度，确定性纯函数） */
     data class ChunkState(
@@ -209,7 +238,7 @@ object ZhongyuanTransform {
         if (tSec < chunk.detachSec) {
             // 裂缝震动：振幅渐强、微倾，整块仍嵌在山体上
             val k = smoothstep(trembleStart, chunk.detachSec, tSec)
-            val shake = sin(tSec * 34f + chunk.plateX) * 2.6f * k
+            val shake = sin(tSec * 26f + chunk.plateX) * 1.7f * k
             return ChunkState(shake, abs(shake) * 0.4f, chunk.restRot * 0.045f * k,
                 k, k * 0.25f, 0f, false)
         }
@@ -226,21 +255,16 @@ object ZhongyuanTransform {
                 tremble = 1f, detached = detached, impact = 0f, landed = false
             )
         }
-        // 撞击山脚：两次弹跳衰减（抛物回弹）+ 倾角收敛，尘烟爆发衰减
-        var bt = tau - tFall
+        // 撞击山脚（电影物理）：巨岩不弹跳——单次沉降压实（微回弹 1.6%
+        // 一次）+ 倾角阻尼收敛，冲击尘烟爆发后长衰减
+        val bt = tau - tFall
         var bounceY = 0f; var impact = 0f
-        val amps = floatArrayOf(0.075f, 0.032f, 0.012f)
-        val durs = floatArrayOf(0.42f, 0.32f, 0.24f)
-        for (i in amps.indices) {
-            if (bt < durs[i]) {
-                val u = bt / durs[i]
-                bounceY = -chunk.fallPx * amps[i] * 4f * u * (1f - u)
-                impact = (1f - u) * (1f - i * 0.35f)
-                break
-            }
-            bt -= durs[i]
+        if (bt < 0.55f) {
+            val u = bt / 0.55f
+            bounceY = -chunk.fallPx * 0.016f * 4f * u * (1f - u)
         }
-        val settle = smoothstep(0f, 1.0f, tau - tFall)
+        impact = kotlin.math.exp(-bt * 1.35f) // 尘烟长尾沉降，非瞬间消失
+        val settle = smoothstep(0f, 1.4f, bt)
         return ChunkState(
             dx = chunk.driftX, dy = chunk.fallPx + bounceY,
             rot = chunk.restRot * (0.85f + 0.15f * settle),
@@ -250,14 +274,14 @@ object ZhongyuanTransform {
 
     /** 全部碎块是否已堆积静止（防守期恒真，堆积留存） */
     fun allChunksLanded(tSec: Float): Boolean =
-        MOUNTAIN_CHUNKS.all { chunkState(it, tSec).landed && chunkState(it, tSec).impact <= 0.01f }
+        MOUNTAIN_CHUNKS.all { chunkState(it, tSec).landed && chunkState(it, tSec).impact <= 0.15f }
 
     // ---------------- 岩浆节点（池/喷溅源，菱形内） ----------------
 
     /** 岩浆池节点 = 裂纹源头（裂口交汇处岩浆汇聚喷涌） */
     val LAVA_NODES: List<Pair<Float, Float>> = CRACK_SOURCES
 
-    fun nodeActiveSec(index: Int): Float = 3.2f + index * 0.7f
+    fun nodeActiveSec(index: Int): Float = 2.4f + index * 0.45f
 
     // ---------------- 绘制 ----------------
 
@@ -273,10 +297,11 @@ object ZhongyuanTransform {
      * 无任何圆圈/符文环/扩散环。
      */
     fun DrawScope.drawTransform(
-        alpha: Float, tSec: Float, visible: Rect, context: Context
+        alpha: Float, tSec: Float, visible: Rect, context: Context,
+        hellAlpha: Float = 0f
     ) {
         if (alpha <= 0.01f) return
-        drawMountainCollapse(alpha, tSec, visible, context)
+        drawMountainCollapse(alpha, tSec, visible, context, hellAlpha)
         drawScorchedGround(alpha, tSec, visible, context)
         drawCracks(alpha, tSec, visible)
         drawLavaNodes(alpha, tSec, visible)
@@ -341,10 +366,14 @@ object ZhongyuanTransform {
             val by = ay + (by0 - ay) * reveal
             if (!visible.contains(Offset(ax, ay)) && !visible.contains(Offset(bx, by))) continue
             val a = Offset(ax, ay); val b = Offset(bx, by)
-            val w = seg.width * (2.2f + 5.2f * open)
+            val w = seg.width * (1.5f + 2.9f * open)
             // 岩浆热晕（裂口周围地面被烤亮，宽而淡）
-            if (lava > 0.02f) drawLine(Color(0xFFFF5A10).copy(alpha = 0.13f * alpha * lava * open),
-                a, b, strokeWidth = w * 2.6f, cap = StrokeCap.Round)
+            if (lava > 0.02f) drawLine(Color(0xFFFF5A10).copy(alpha = 0.20f * alpha * lava * open),
+                a, b, strokeWidth = w * 3.0f, cap = StrokeCap.Round)
+            // 抬升断层受光边（裂口一侧地层翘起，电影光影非扁平线条）
+            drawLine(Color(0xFF8A6A4E).copy(alpha = 0.5f * alpha * open),
+                Offset(a.x, a.y - w * 0.42f), Offset(b.x, b.y - w * 0.42f),
+                strokeWidth = w * 0.22f, cap = StrokeCap.Round)
             // 焦黑裂口（带暖色晕边）
             drawLine(Color(0xFF1A0D08).copy(alpha = 0.88f * alpha), a, b,
                 strokeWidth = w, cap = StrokeCap.Round)
@@ -354,10 +383,10 @@ object ZhongyuanTransform {
                 val flow = 0.72f + 0.28f * sin(tSec * 2.1f + seg.seed * 1.37f)
                 // 暗红熔岩层
                 drawLine(Color(0xFFB83A08).copy(alpha = 0.85f * alpha * lava * open), a, b,
-                    strokeWidth = w * 0.55f, cap = StrokeCap.Round)
+                    strokeWidth = w * 0.34f, cap = StrokeCap.Round)
                 // 亮橙岩浆芯（涌动呼吸）
                 drawLine(Color(0xFFFF7A18).copy(alpha = 0.9f * alpha * lava * open * flow), a, b,
-                    strokeWidth = w * 0.3f, cap = StrokeCap.Round)
+                    strokeWidth = w * 0.16f, cap = StrokeCap.Round)
                 // 流动亮斑：沿段行进的炽白熔岩滴（涌动感）
                 val fp = (tSec * 0.45f + seg.seed * 0.618f).mod(1f)
                 val fx = ax + (bx - ax) * fp; val fy = ay + (by - ay) * fp
@@ -382,7 +411,7 @@ object ZhongyuanTransform {
             if (!visible.contains(Offset(wx, wy))) return
             val inten = alpha * lava * act
             val breathe = 0.88f + 0.12f * sin(tSec * 1.6f + idx * 2.3f)
-            val rw = (58f + 30f * act) * breathe
+            val rw = (54f + 28f * act) * breathe
             // 熔岩池：噪声多边形（等距压扁），外暗红内亮橙
             for ((scale, col, ca) in listOf(
                 Triple(1f, Color(0xFF8A2406), 0.75f),
@@ -439,30 +468,37 @@ object ZhongyuanTransform {
      * 重合（同素材），随 hellAlpha 同步显现，无贴图感跳变。
      */
     private fun DrawScope.drawMountainCollapse(
-        alpha: Float, tSec: Float, visible: Rect, context: Context
+        alpha: Float, tSec: Float, visible: Rect, context: Context,
+        hellAlpha: Float = 0f
     ) {
         if (alpha <= 0.02f) return
-        // 1) 断面伤疤：烘焙岩层内层纹理（暗岩+岩浆脉、不规则侵蚀边），
-        //    碎块离开后渐露——不是几何多边形、没有辐条线
+        val hell = hellAlpha.coerceIn(0f, 1f)
+        // 1) 断面伤疤：世界版（新鲜断面）→地狱版（岩浆脉）随黑化交叉溶解
         for (chunk in MOUNTAIN_CHUNKS) {
             val st = chunkState(chunk, tSec)
             if (st.detached <= 0.02f) continue
-            val scar = ArtAssets.festival(context, chunk.id.replace("mchunk", "mscar")) ?: continue
             val origin = plateToWorld(chunk.plateX, chunk.plateY)
             val w = chunk.plateW * plateScaleX
             val h = chunk.plateH * plateScaleY
             if (!Rect(origin.x, origin.y, origin.x + w, origin.y + h).overlaps(visible)) continue
-            drawImage(
-                scar,
-                dstOffset = IntOffset(origin.x.roundToInt(), origin.y.roundToInt()),
-                dstSize = IntSize(w.roundToInt(), h.roundToInt()),
-                alpha = alpha * st.detached, filterQuality = FilterQuality.High
-            )
+            for ((asset, aMul) in listOf(chunk.worldScar to (1f - hell),
+                                         chunk.hellScar to hell)) {
+                if (aMul <= 0.01f) continue
+                val scar = ArtAssets.festival(context, asset) ?: continue
+                drawImage(
+                    scar,
+                    dstOffset = IntOffset(origin.x.roundToInt(), origin.y.roundToInt()),
+                    dstSize = IntSize(w.roundToInt(), h.roundToInt()),
+                    alpha = alpha * st.detached * aMul, filterQuality = FilterQuality.High
+                )
+            }
         }
-        // 2) 碎块实体（按底图 Y 排序，堆积后互相遮挡自然）
+        // 2) 碎块实体：静止时不绘制（底图山体本身即实物，零贴图感）；
+        //    震颤分离起淡入，世界版→地狱版随九幽变化交叉溶解
         for (chunk in MOUNTAIN_CHUNKS.sortedBy { it.plateY + it.plateH }) {
             val st = chunkState(chunk, tSec)
-            val img = ArtAssets.festival(context, chunk.id) ?: continue
+            val emerge = maxOf(st.tremble, st.detached)
+            if (emerge <= 0.02f) continue
             val origin = plateToWorld(chunk.plateX + st.dx, chunk.plateY + st.dy)
             val w = chunk.plateW * plateScaleX
             val h = chunk.plateH * plateScaleY
@@ -470,13 +506,18 @@ object ZhongyuanTransform {
             if (!rect.overlaps(visible)) continue
             val pivot = Offset(origin.x + w / 2f, origin.y + h * 0.62f)
             rotate(degrees = st.rot, pivot = pivot) {
-                drawImage(
-                    img,
-                    dstOffset = IntOffset(origin.x.roundToInt(), origin.y.roundToInt()),
-                    dstSize = IntSize(w.roundToInt(), h.roundToInt()),
-                    alpha = alpha, filterQuality = FilterQuality.High
-                )
-                // 剥离前裂缝：碎块表面 jagged 裂纹随震颤显现
+                for ((asset, aMul) in listOf(chunk.worldAsset to (1f - hell),
+                                             chunk.hellAsset to hell)) {
+                    if (aMul <= 0.01f) continue
+                    val img = ArtAssets.festival(context, asset) ?: continue
+                    drawImage(
+                        img,
+                        dstOffset = IntOffset(origin.x.roundToInt(), origin.y.roundToInt()),
+                        dstSize = IntSize(w.roundToInt(), h.roundToInt()),
+                        alpha = alpha * emerge * aMul, filterQuality = FilterQuality.High
+                    )
+                }
+                // 剥离前裂缝：碎块表面 jagged 裂纹随震颤显现（暗裂+微光）
                 if (st.tremble > 0.03f && st.detached < 0.9f) {
                     val rnd = Random(chunk.id.hashCode())
                     repeat(5) {
@@ -485,38 +526,46 @@ object ZhongyuanTransform {
                         repeat(4) {
                             val nx = px + (rnd.nextFloat() - 0.5f) * w * 0.22f
                             val ny = py + h * (0.1f + rnd.nextFloat() * 0.12f)
-                            drawLine(Color(0xFF0A0503).copy(alpha = 0.75f * alpha * st.tremble),
+                            drawLine(Color(0xFF0A0503).copy(alpha = 0.8f * alpha * st.tremble),
                                 Offset(px, py), Offset(nx, ny),
                                 strokeWidth = 3.6f, cap = StrokeCap.Round)
-                            drawLine(Color(0xFFFF7A18).copy(alpha = 0.4f * alpha * st.tremble),
-                                Offset(px, py), Offset(nx, ny),
-                                strokeWidth = 1.5f, cap = StrokeCap.Round)
                             px = nx; py = ny
                         }
                     }
                 }
             }
-            // 3) 撞击尘烟+碎石飞溅（辅助，落点山脚）
+            // 3) 撞击尘烟（体积尘团长衰减+碎石飞溅，辅助非主体）
             if (st.impact > 0.02f) {
                 val foot = Offset(origin.x + w / 2f, origin.y + h * 0.94f)
-                val rw = w * (0.34f + 0.5f * (1f - st.impact))
+                val grow = 1f - st.impact
+                val rw = w * (0.30f + 0.85f * grow)
+                val dustCol = if (hell > 0.5f) Color(0xFF5A4034) else Color(0xFF9A8468)
                 drawOval(
                     brush = Brush.radialGradient(
-                        listOf(Color(0xFF7A5A44).copy(alpha = 0.42f * alpha * st.impact),
+                        listOf(dustCol.copy(alpha = 0.50f * alpha * st.impact),
                             Color.Transparent),
                         center = foot, radius = rw
                     ),
-                    topLeft = Offset(foot.x - rw, foot.y - rw * 0.36f),
-                    size = Size(rw * 2f, rw * 0.72f)
+                    topLeft = Offset(foot.x - rw, foot.y - rw * 0.40f),
+                    size = Size(rw * 2f, rw * 0.80f)
                 )
-                for (s in 0 until 7) {
-                    val dir = sin((chunk.id.hashCode() + s * 7) * 2.1f)
-                    val u = 1f - st.impact
+                drawOval(
+                    brush = Brush.radialGradient(
+                        listOf(dustCol.copy(alpha = 0.32f * alpha * st.impact),
+                            Color.Transparent),
+                        center = Offset(foot.x, foot.y - rw * 0.35f), radius = rw * 0.7f
+                    ),
+                    topLeft = Offset(foot.x - rw * 0.7f, foot.y - rw * 0.35f - rw * 0.28f),
+                    size = Size(rw * 1.4f, rw * 0.56f)
+                )
+                for (sp in 0 until 7) {
+                    val dir = sin((chunk.id.hashCode() + sp * 7) * 2.1f)
+                    val u = grow.coerceAtMost(0.55f) / 0.55f
                     drawCircle(
                         Color(0xFF4A382C).copy(alpha = 0.85f * alpha * st.impact),
-                        radius = 4f + (s % 3) * 2.4f,
-                        center = Offset(foot.x + dir * w * 0.42f * u,
-                            foot.y - 90f * u * (1f - u) * 2f)
+                        radius = 4f + (sp % 3) * 2.4f,
+                        center = Offset(foot.x + dir * w * 0.45f * u,
+                            foot.y - 110f * u * (1f - u) * 2f)
                     )
                 }
             }

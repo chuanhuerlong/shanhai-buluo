@@ -113,19 +113,19 @@ object ZhongyuanMapEvent {
         FestivalEnvironment.DECOR_CELLS.forEachIndexed { i, (gx, gy) ->
             when (FestivalEnvironment.DECOR_KINDS[i]) {
                 FestivalEnvironment.DecorKind.STELE ->
-                    out += Anchor(AnchorType.GRAVE, gx.toFloat(), gy.toFloat(), 3.0f + i * 0.22f, i)
+                    out += Anchor(AnchorType.GRAVE, gx.toFloat(), gy.toFloat(), 7.0f + i * 0.22f, i)
                 FestivalEnvironment.DecorKind.BRAZIER ->
-                    out += Anchor(AnchorType.GRAVE, gx.toFloat(), gy.toFloat(), 4.2f + i * 0.18f, 40 + i)
+                    out += Anchor(AnchorType.GRAVE, gx.toFloat(), gy.toFloat(), 8.0f + i * 0.18f, 40 + i)
                 else -> {}
             }
         }
         // 地面裂隙：道路/荒地空地（基地核心外环）
         listOf(21f to 30f, 38f to 26f, 27f to 40f, 34f to 19f).forEachIndexed { i, (gx, gy) ->
-            out += Anchor(AnchorType.CRACK, gx, gy, 2.2f + i * 1.1f, 80 + i)
+            out += Anchor(AnchorType.CRACK, gx, gy, 6.8f + i * 0.8f, 80 + i)
         }
         // 水池：西南池塘边蓝鬼火低雾
-        out += Anchor(AnchorType.POND, 17f, 37f, 5.0f, 90)
-        out += Anchor(AnchorType.POND, 41f, 35f, 6.2f, 91)
+        out += Anchor(AnchorType.POND, 17f, 37f, 8.6f, 90)
+        out += Anchor(AnchorType.POND, 41f, 35f, 9.4f, 91)
         // 建筑阴影：取离中心较近的至多 6 栋建筑背侧，先蓝光后探头
         buildingCells
             .sortedBy { abs(it.first - 29) + abs(it.second - 29) }
@@ -134,7 +134,7 @@ object ZhongyuanMapEvent {
                 out += Anchor(
                     AnchorType.BUILDING_SHADOW,
                     (gx - 1).toFloat(), (gy - 1).toFloat(),
-                    3.6f + i * 0.7f, 100 + i
+                    7.6f + i * 0.55f, 100 + i
                 )
             }
         // S21：锚点全部钳制在菱形内，特效来处不越界
@@ -160,7 +160,7 @@ object ZhongyuanMapEvent {
 
     const val VILLAGER_COUNT = 4
     /** 突变时刻（村民 0/1/2）；村民 3 不突变，惊逃向大殿 */
-    val TRANSFORM_AT = listOf(5.6f, 7.8f, 9.6f)
+    val TRANSFORM_AT = listOf(7.6f, 8.9f, 10.2f) // S24 九幽变化期才突变
 
     // 游走环路（绕大殿的道路圈，格坐标），各村民相位错开
     private val WAYPOINTS = listOf(
@@ -230,24 +230,24 @@ object ZhongyuanMapEvent {
      * 数量爬升：5s 时 3 只 → 8s 时 7 只 → 11s 时 11 只 → 高潮 12s 后 14 只。
      */
     val SPAWNS: List<GhostSpawn> = listOf(
-        GhostSpawn(GhostSource.GROUND, 2.6f, 21f, 30f, wanderDx = 3f, wanderDy = -2f, seed = 1),
-        GhostSpawn(GhostSource.GROUND, 3.4f, 44f, 29f, wanderDx = -3f, wanderDy = 2f, seed = 2),
-        GhostSpawn(GhostSource.GROUND, 4.4f, 27f, 40f, wanderDx = 2f, wanderDy = -3f, seed = 3),
+        // S24：天崩地裂期无鬼影；九幽炼狱变化（6.5s 后）才钻出/飞入/突变
+        GhostSpawn(GhostSource.GROUND, 6.7f, 21f, 30f, wanderDx = 3f, wanderDy = -2f, seed = 1),
+        GhostSpawn(GhostSource.GROUND, 7.2f, 44f, 29f, wanderDx = -3f, wanderDy = 2f, seed = 2),
         GhostSpawn(GhostSource.MUTANT, TRANSFORM_AT[0], 0f, 0f, villagerIndex = 0,
             wanderDx = -2f, wanderDy = 3f, seed = 4),
-        GhostSpawn(GhostSource.EDGE, 6.4f, 3f, 24f, wanderDx = 16f, wanderDy = 5f, seed = 5), // S21 自菱形西边缘飞入,
-        GhostSpawn(GhostSource.GROUND, 7.0f, 38f, 26f, wanderDx = -4f, wanderDy = 1f, seed = 6),
+        GhostSpawn(GhostSource.GROUND, 8.0f, 27f, 40f, wanderDx = 2f, wanderDy = -3f, seed = 3),
+        GhostSpawn(GhostSource.EDGE, 8.5f, 3f, 24f, wanderDx = 16f, wanderDy = 5f, seed = 5),
         GhostSpawn(GhostSource.MUTANT, TRANSFORM_AT[1], 0f, 0f, villagerIndex = 1,
             wanderDx = 3f, wanderDy = 2f, seed = 7),
-        GhostSpawn(GhostSource.EDGE, 8.4f, 24f, 3f, wanderDx = 5f, wanderDy = 16f, seed = 8), // S21 自菱形北边缘飞入,
-        GhostSpawn(GhostSource.GROUND, 9.0f, 15f, 30f, wanderDx = 4f, wanderDy = -1f, seed = 9),
+        GhostSpawn(GhostSource.GROUND, 9.3f, 38f, 26f, wanderDx = -4f, wanderDy = 1f, seed = 6),
+        GhostSpawn(GhostSource.EDGE, 9.8f, 24f, 3f, wanderDx = 5f, wanderDy = 16f, seed = 8),
         GhostSpawn(GhostSource.MUTANT, TRANSFORM_AT[2], 0f, 0f, villagerIndex = 2,
             wanderDx = -3f, wanderDy = -2f, seed = 10),
-        // S20 高潮补强：无视频段，11–12.2s 再钻出/飞入 4 只凑满百鬼围城
-        GhostSpawn(GhostSource.GROUND, 10.4f, 34f, 19f, wanderDx = -2f, wanderDy = 4f, seed = 11),
-        GhostSpawn(GhostSource.EDGE, 11.0f, 56f, 34f, wanderDx = -16f, wanderDy = -4f, seed = 12), // S21 自菱形东边缘飞入,
-        GhostSpawn(GhostSource.GROUND, 11.6f, 44f, 38f, wanderDx = -5f, wanderDy = -3f, seed = 13),
-        GhostSpawn(GhostSource.GROUND, 12.2f, 18f, 20f, wanderDx = 5f, wanderDy = 4f, seed = 14)
+        GhostSpawn(GhostSource.GROUND, 10.5f, 15f, 30f, wanderDx = 4f, wanderDy = -1f, seed = 9),
+        GhostSpawn(GhostSource.EDGE, 11.0f, 56f, 34f, wanderDx = -16f, wanderDy = -4f, seed = 12),
+        GhostSpawn(GhostSource.GROUND, 11.3f, 34f, 19f, wanderDx = -2f, wanderDy = 4f, seed = 11),
+        GhostSpawn(GhostSource.GROUND, 11.7f, 44f, 38f, wanderDx = -5f, wanderDy = -3f, seed = 13),
+        GhostSpawn(GhostSource.GROUND, 12.1f, 18f, 20f, wanderDx = 5f, wanderDy = 4f, seed = 14)
     )
 
     data class GhostState(

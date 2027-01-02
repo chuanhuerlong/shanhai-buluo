@@ -309,7 +309,7 @@ private fun DefenseCanvas(
             if (darkStage != FestivalEnvironment.DarkStage.NONE) {
                 with(FestivalEnvironment) {
                     drawGround(darkCfg, darkPhase.ground, 12f + engine.elapsed,
-                        visible, pulse = 0f, quakeWave = 0f, context = context)
+                        visible, pulse = 0f, quakeWave = 0f, context = context, hellAlpha = hellAlpha)
                 }
                 with(ZhongyuanMapEvent) {
                     // 锚点地面层残留（elapsed 固定高潮段，强度随渐退缩放）

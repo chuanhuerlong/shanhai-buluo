@@ -21,12 +21,13 @@ class ZhongyuanMapEventTest {
 
     @Test fun ghostCountRamp() {
         val amb = 1000f
+        // S24：天崩地裂期（<6.5s）无鬼影，九幽变化期才登场爬升
         assertEquals(0, ZhongyuanMapEvent.ghostsAt(2f, amb).size)
-        assertEquals(3, ZhongyuanMapEvent.ghostsAt(5f, amb).size)   // T-10: 2-3 只
-        assertEquals(6, ZhongyuanMapEvent.ghostsAt(7.5f, amb).size) // T-7.5: 6 只
-        assertEquals(7, ZhongyuanMapEvent.ghostsAt(8f, amb).size)
-        assertEquals(11, ZhongyuanMapEvent.ghostsAt(10.9f, amb).size)
-        assertEquals(12, ZhongyuanMapEvent.ghostsAt(11f, amb).size)
+        assertEquals(0, ZhongyuanMapEvent.ghostsAt(6.5f, amb).size)
+        assertEquals(3, ZhongyuanMapEvent.ghostsAt(7.7f, amb).size)
+        assertEquals(6, ZhongyuanMapEvent.ghostsAt(9f, amb).size)
+        assertEquals(10, ZhongyuanMapEvent.ghostsAt(10.9f, amb).size)
+        assertEquals(11, ZhongyuanMapEvent.ghostsAt(11f, amb).size)
         // S20 无视频：高潮 14 只全在场逼近大殿，散场仍可见不硬切消失
         assertEquals(14, ZhongyuanMapEvent.ghostsAt(12.5f, amb).size)
         assertEquals(14, ZhongyuanMapEvent.ghostsAt(14.9f, amb).size)
@@ -49,7 +50,7 @@ class ZhongyuanMapEventTest {
             it.source == ZhongyuanMapEvent.GhostSource.EDGE
         }
         val early = ZhongyuanMapEvent.ghost(spawn, spawn.atSec + 0.3f, 0f)!!
-        val late = ZhongyuanMapEvent.ghost(spawn, spawn.atSec + 5f, 0f)!!
+        val late = ZhongyuanMapEvent.ghost(spawn, spawn.atSec + 3f, 0f)!!
         // 自地图边缘向基地中心移动，离地飞行
         assertTrue(abs(late.gx - 29.5f) < abs(early.gx - 29.5f))
         assertTrue(late.lift > 1f)
@@ -96,20 +97,19 @@ class ZhongyuanMapEventTest {
         // 建筑阴影锚点在建筑背侧
         val shadow = anchors.first { it.type == ZhongyuanMapEvent.AnchorType.BUILDING_SHADOW }
         assertTrue(shadow.gx <= 32f && shadow.gy <= 33f)
-        // 激活错开爬升，非同时全亮
+        // S24：锚点九幽期才激活（天崩地裂期无鬼火），错开爬升
         val acts = anchors.map { it.activationSec }
-        assertTrue(acts.min() < 3f && acts.max() > 5f)
-        // 未激活锚点强度为 0
+        assertTrue(acts.min() >= 6.5f && acts.max() > 8f)
         val late = anchors.maxByOrNull { it.activationSec }!!
-        assertEquals(0f, ZhongyuanMapEvent.anchorIntensity(late, 1f), 0.001f)
-        assertTrue(ZhongyuanMapEvent.anchorIntensity(late, 10f) > 0.5f)
+        assertEquals(0f, ZhongyuanMapEvent.anchorIntensity(late, 6f), 0.001f)
+        assertTrue(ZhongyuanMapEvent.anchorIntensity(late, 12f) > 0.5f)
     }
 
     @Test fun particlesOnlyFromAnchors() {
         val anchors = ZhongyuanMapEvent.anchors(listOf(28 to 28, 33 to 30))
-        // 征兆初起无锚点激活 → 无粒子（无凭空出现）
-        assertTrue(ZhongyuanMapEvent.anchoredParticles(anchors, 1f).isEmpty())
-        val ps = ZhongyuanMapEvent.anchoredParticles(anchors, 9f)
+        // 天崩地裂期无锚点激活 → 无鬼火粒子（无凭空出现）
+        assertTrue(ZhongyuanMapEvent.anchoredParticles(anchors, 6f).isEmpty())
+        val ps = ZhongyuanMapEvent.anchoredParticles(anchors, 10f)
         assertTrue(ps.isNotEmpty())
         assertTrue(ps.size <= 160)
         // 每颗粒子都源自某个锚点且在其附近（纸钱扑镜可飘远至 ~4 格）
@@ -129,7 +129,7 @@ class ZhongyuanMapEventTest {
 
     @Test fun ghostDepthForYSort() {
         val amb = 500f
-        val ghosts = ZhongyuanMapEvent.ghostsAt(9f, amb)
+        val ghosts = ZhongyuanMapEvent.ghostsAt(10f, amb)
         assertTrue(ghosts.isNotEmpty())
         for (g in ghosts) assertEquals(g.gx + g.gy, g.depth, 0.001f)
         // 北侧鬼影深度小于南侧建筑（会被建筑遮挡），南侧鬼影深度更大
@@ -143,8 +143,8 @@ class ZhongyuanMapEventTest {
         val amb = 777f
         fun avgDist(t: Float) = ZhongyuanMapEvent.ghostsAt(t, amb)
             .map { kotlin.math.hypot(it.gx - 29.5f, it.gy - 29.5f) }.average()
-        // 高潮逼近大殿：13.2s 平均距离明显小于扩散期 10s
-        assertTrue(avgDist(13.2f) < avgDist(10f) - 1.0)
+        // 高潮逼近大殿：13.2s 平均距离明显小于九幽扩散期 10.5s
+        assertTrue(avgDist(13.2f) < avgDist(10.5f) - 1.0)
         assertTrue(avgDist(13.2f) < 11.0) // 围城圈内
         // 散场向外散开
         assertTrue(avgDist(15f) > avgDist(13.2f))

@@ -908,7 +908,7 @@ private fun DrawScope.drawScene(store: GameStore, tm: TextMeasurer, context: Con
                 envCfg, envPhase.ground, envElapsed, visible,
                 pulse = envPhase.pulse,
                 quakeWave = if (envElapsed < 2f) envElapsed / 2f else 0f,
-                context = context
+                context = context, hellAlpha = hellAlpha
             )
         }
     }
