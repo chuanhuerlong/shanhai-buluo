@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
             if (crashFile.exists()) crashFile.readText().takeIf { it.isNotBlank() } else null
         }.getOrNull()
         store = retainedStore ?: GameStore(applicationContext).also { retainedStore = it }
+        handleDebugIntent(intent)
         setContent {
             var showCrash by remember { mutableStateOf(lastCrash != null) }
             if (showCrash && lastCrash != null) {
@@ -117,6 +118,24 @@ class MainActivity : ComponentActivity() {
             }
         }
         hideSystemBars()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (::store.isInitialized) handleDebugIntent(intent)
+    }
+
+    /**
+     * 调试触发入口（shanhai-debug CLI）：解析 debug_festival extra 触发兽潮征兆。
+     * 双重守卫：仅测试版包名（.test）才调用，正式版收到 extra 直接忽略；
+     * debugTriggerDefense 内部另有 TestMode 判定。处理后移除 extra 防重建重触发。
+     */
+    private fun handleDebugIntent(intent: Intent?) {
+        val festivalId = intent?.getStringExtra("debug_festival") ?: return
+        intent.removeExtra("debug_festival")
+        if (!packageName.endsWith(".test")) return
+        store.debugTriggerDefense(festivalId)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

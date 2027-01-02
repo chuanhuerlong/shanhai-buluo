@@ -14,8 +14,8 @@ android {
         applicationId = "com.shanhai.tribe"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.0.7"
+        versionCode = 9
+        versionName = "1.0.8"
     }
 
     // 测试版与正式版并存：test flavor 包名加 .test 后缀、独立存档，
@@ -23,7 +23,7 @@ android {
     flavorDimensions += "edition"
     productFlavors {
         create("formal") { dimension = "edition" }
-        create("test") {
+        create("beta") {
             dimension = "edition"
             applicationIdSuffix = ".test"
             resValue("string", "app_name", "山海部落测试版")
